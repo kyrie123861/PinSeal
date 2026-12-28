@@ -9,10 +9,10 @@
 
 | 字段 | 当前值 | 说明 |
 |---|---|---|
-| **current_phase** | `Phase 0.5` | 当前唯一允许执行的阶段（严禁跨阶段执行） |
+| **current_phase** | `Phase 1` | 当前唯一允许执行的阶段（严禁跨阶段执行） |
 | **status** | `READY_FOR_WEAK_MODEL` | 取值：`READY_FOR_WEAK_MODEL` / `WAITING_STRONG_REVIEW` / `FIX_REQUIRED` / `ALL_DONE` |
 | **last_updated_by** | `StrongModel` | 最后更新角色（`StrongModel` / `WeakModel`） |
-| **last_updated_at** | `2026-12-28 20:10` | 最后更新时间 |
+| **last_updated_at** | `2026-12-28 20:59` | 最后更新时间 |
 | **workspace_root** | `D:\Projects\HardwareAgent` | 唯一合法工作区（严禁在外部新建项目目录） |
 
 ---
@@ -21,9 +21,9 @@
 
 | Phase | 阶段名称 | 状态 | 对应 Git Commit | 强模型放行时间 |
 |---|---|---|---|---|
-| **Phase 0** | 仓库初始化、环境验证与项目骨架搭建 | `APPROVED` | 待弱模型微调后提交 `chore: init repo structure and lceda-pro CLI detector` | 2026-12-28 20:10 |
-| **Phase 0.5** | **真机 `.eprj3` 格式与 GUI 可行性探针（Spike，风险前置）** | `READY_FOR_WEAK_MODEL` | — | — |
-| **Phase 1** | 数据契约（IR Schema）与核心模型层 | `LOCKED` | — | — |
+| **Phase 0** | 仓库初始化、环境验证与项目骨架搭建 | `APPROVED` | `674691b` | 2026-12-28 20:10 |
+| **Phase 0.5** | **真机 `.eprj3` 格式与 GUI 可行性探针（Spike，风险前置）** | `APPROVED` | 待弱模型提交 `chore(spike): verify EasyEDA Pro 4.1.140 .eprj3 footprint/stencil/rule/region roundtrip` | 2026-12-28 20:59 |
+| **Phase 1** | 数据契约（IR Schema）与核心模型层 | `READY_FOR_WEAK_MODEL` | — | — |
 | **Phase 2** | 确定性数学内核（IPC-7351B/7525 + 符号拆 Unit + 三级分级熔断） | `LOCKED` | — | — |
 | **Phase 3** | 嘉立创 EDA 4.1.140 原生格式发射器、规则注入与真机 CLI 校验 | `LOCKED` | — | — |
 | **Phase 4** | PDF 定向定位 + 双通道 LLM 提取引擎 + 完整端到端 CLI | `LOCKED` | — | — |
@@ -49,17 +49,19 @@
 - **工程卫生与框架踩坑备忘（Phase 0 新增）**：
   - Typer 单命令时会折叠子命令，`src/pinseal/cli.py` 必须保留 `@app.callback()` 维持多命令模式。
   - 每阶段提审前除跑本阶段 `pytest` / CLI 验收外，需额外执行 `ruff check src tests` 确保 0 lint error。
-- **三套单位绝对不能混用**：
-  - `FOOTPRINT / PCB` 坐标与尺寸 = **`mil`**（`1 mm = 1000 / 25.4 mil`），即使 `CANVAS.unit` 是 `"mm"`；
-  - `SYMBOL / SCH_PAGE` 坐标 = **画布单位（`1 unit = 10 mil`）**，Y 轴向上；
-  - `TRuleContext`（设计规则）长度 = **内部单位（`1 unit = 10 mil = 0.254 mm`）**。
+- **三套单位与坐标系终审裁决（Phase 0.5 强模型真机 DRC 实测修订！）**：
+  - `FOOTPRINT / PCB` 坐标与尺寸 = **`mil`**（`1 mm = 1000 / 25.4 mil`），即使 `CANVAS.unit` 是 `"mm"`；**坐标系为 Y-up（`+Y` 向上，`-Y` 向下）**，已通过真机渲染标尺实证。
+  - `SYMBOL / SCH_PAGE` 坐标 = **画布单位（`1 unit = 10 mil`）**，Y 轴向上（带 `yAxisDirection: "up"`）。
+  - **`TRuleContext`（设计规则，重大修订！）**：经强模型真机 DRC 实测（`probeTrack` 写 `stroMin: 20, stroMax: 100, unit: "mil"`，25 mil 导线通过、15 mil 导线精准报 `stroke width is 15mil, should be 20mil ~ 100mil`，内部 `errData` 才除以 10 为 `1.5 / 2 / 10`），确认 **`.epcb2` 盘上 `TRuleContext` 长度数值为 `1 unit = 1 mil`**（官方 `doc format TRuleContext` 注释关于 10 mil 的表述已过时，以真机 DRC 实测为准！）。
 - **格式细节红线**：
-  - 容器文件必须纯 LF（`\n`），除最后一行外每行末尾带 `|`；`DEVICE/CONFIG/SCH` 不得写 `CANVAS`。
+  - 容器文件必须纯 LF（`\n`），除最后一行外每行末尾带 `|`（末行多 `|` 会报 `DATA_NOT_JSON`）；`DEVICE/CONFIG/SCH` 不得写 `CANVAS`。仓库已通过 `.gitattributes` 锁定容器文件纯 LF。
   - 未分组 `groupId`：原理图/符号用 `""`，PCB/封装用数字 `0`（非字符串 `"0"`）。
   - SMD 焊盘 `hole` 写 `{"holeType":"ROUND","width":0,"height":0}`，`layerId: 1`。
   - QFN 分块钢网落 `layerId: 7`（`TOP_PASTE_MASK`）的 `FILL`，`path` 必须嵌套二维数组 `[["R", x, y, w, h, 0, 0]]`，`(x, y)` 是左上角（min-x, max-y）。
-  - 差分对规则官方枚举拼写为 **`DIFFER_ENTAIL`**（非 `DIFFERENTIAL`）。
+  - 差分对规则官方枚举拼写为 **`DIFFER_ENTAIL`**（非 `DIFFERENTIAL`）；且 **`DIFFERENTIAL_PAIR` 记录属于 SCH 域（写进 `.ecfg`）**，放 PCB 文档会报 `TYPE_NOT_IN_DOC`。
   - **`TPcbRegion.width` 必须严格 `> 0`**，否则解码端静默丢弃整条 REGION 且无任何报错；`PROHIBIT` 区域判别一律看 `regionType` 而非 `name`。
+  - `lceda-pro open --path` 必须传**绝对路径（正斜杠）**；`invoke` 执行 JS 走 `--code` 旗标；PCB API 调用前必须先 `openDocument` + `waitForDocumentReady`（含 `getAllPcbsInfo()` 非空校验），结束后务必 `session close --destroy`。
+  - PCB `COMPONENT` 放置须配套伴随 `ATTR`（注意历史键名 **`groupID` 大写 D**）与 `PAD_NET`（`id: ["PAD_NET", compId, padNum, padElemId]`）；若封装内散热过孔 `netName` 为空而 EPAD 绑定了网络，真机 DRC 会报 `Clearance Error in the same footprint`（Phase 3 放散热过孔须按同网络处理或在 PCB 层落带网络过孔）。
 
 ---
 
@@ -96,7 +98,14 @@
 ---
 
 ### Phase 0.5：真机 `.eprj3` 格式与 GUI 可行性探针（Spike，风险前置）
-- **当前状态**：`READY_FOR_WEAK_MODEL`
+- **当前状态**：`APPROVED`（二审通过，已放行 Phase 1）
+- **弱模型纠偏修复回报**（2026-12-28 20:55，逐条对应强模型 FIX_REQUIRED 清单）：
+  1. **就绪竞态 + 规则断言 + 连续双跑**：`open` 后先 `time.sleep(1.0)` 短等；JS 就绪轮询增至 **15 次 × 1.5s**，且兼查 `dmt_Pcb.getAllPcbsInfo()`（非空数组才 break，实测读回 `PCB1/Board1` 信息）；`verify_cli()` 新增 `assert_rule_readback()` **显式断言** `getCurrentRuleConfiguration()` 逐值读回 `probeTrack`(20/30/100) 与 `probeDiffPair`(线宽 20/30/100、间距 6、容差 400)，不符即 FAIL。**同一输出目录连续 2 次运行均 `RESULT: PASS`（EXIT=0/0）**。
+  2. **QFN-16 已放置到 PCB 画布**：按 `TMPcbComponent` 形状在 `(x=-220, y=0)`（避开中央禁布区）放置 U1 = `COMPONENT` + 伴随 `ATTR`(`Designator=U1`) + 4 条 `PAD_NET`（USB_DP/USB_DM/PWR×2），`format validate` 0 ERROR 0 WARNING（93 records）；证据图 `tmp/spike_probe/drc_evidence.png`（整板：板框 ±393.7 mil + 禁布区红框 + QFN-16 焊盘/黄色 Courtyard/白色丝印）与 `footprint_evidence.png` 均已生成；实测通过的 `COMPONENT + ATTR + PAD_NET` 模板已沉淀至 findings §五。附实测新坑：`zoomToRegion` 各签名返回 `true` 但 **headless HALF_OFFLINE 下视口静默不动**、`openDocument(库文档 uuid)`/`openLibraryDocument` 挂起 60s 超时——封装放大截图在 headless 下不可行，已记入 findings §八。
+  3. **脚序与焊盘中心距修正**：左侧 1-4 改 `reversed(centers)`（上→下）、右侧 9-12 改 `centers`（下→上），满足 **Y-up 逆时针（JEDEC）**；焊盘中心距改 `half + PAD_L/2 − 0.15mm`（内缘收进本体 0.15mm，不再悬在体外），并删除未使用的 `PAD_X`。
+  4. **脚本细节与实证闭环**：`detect_exe()` 改为复用 `pinseal.eda.lceda_cli.detect_lceda_executable()`（兼容 `LCEDA_PRO_EXE`，删除重复硬编码）；findings §七已补充强模型 **15 mil vs 25 mil 导线 DRC 实证**（`1 unit = 1 mil` 权威铁证）。
+  - **附加发现（本轮实测）**：DRC 违规对象引用为**复合 id 拼接** `<元件id><焊盘id>`（如 `cc…03ee…17`）；`pcb_Drc.checkDetailed(true,false,true)` 可取逐条明细；探针现存 4 条违规均为预期伪影（EPAD↔散热过孔间距 / No Connection ×2 / 网表差异），无格式类错误，明细已记入 findings §九。
+  - **提审前门禁复跑记录**：`python scripts/spike_eprj3_probe.py --out tmp/spike_probe --verify-cli` 连续 2 次 → PASS / PASS（EXIT=0 / EXIT=0）；`python -m ruff check src tests scripts` → All checks passed!；`session list` 11 条记录全部 `closed`（含强模型审查会话 renderId 6/7），无残留进程。**按协议暂不 commit Phase 0.5**。
 - **强模型开工提醒（务必遵守）**：
   1. **严格边界**：本阶段只做 `docs/lceda_4.1.140_schemas/`、`scripts/spike_eprj3_probe.py`、`tmp/spike_probe/` 验证与 `docs/lceda_4.1.140_spike_findings.md`；**严禁**提前写通用 Pydantic 模型、IPC 求解器或 LLM 代码。
   2. **真机双校验必查项**：
@@ -105,15 +114,76 @@
      - 跑完 `lceda-pro open` + `eda.pcb_Drc.check` / `getCurrentRuleConfiguration` 后**必须执行 `session close --destroy`**，避免残留无头进程。
   3. **GUI 肉眼核对**：探针跑通后，在回报中附上命令行真实输出，并提示用户用嘉立创 EDA GUI 打开 `tmp/spike_probe/spike_probe.eprj3` 共同核对钢网、过孔、REGION 与规则面板。
   4. **提审前必跑**：`python scripts/spike_eprj3_probe.py --out tmp/spike_probe --verify-cli` + `ruff check src tests scripts`，然后回写本区块并将 `status` 改为 `WAITING_STRONG_REVIEW`（暂不 commit Phase 0.5）。
+- **弱模型执行回报**（2026-12-28 20:38 完成，待强模型审查）：
+  - **Phase 0 首次 Commit SHA**：`674691b`（含强模型要求的 3 处微调；修复后 `pytest` 6 passed、`ruff check src tests` 0 error）
+  - **新增/修改文件**：
+    - `docs/lceda_4.1.140_schemas/`：真机 `doc format` 抓取的 **43 个类型字段级定义 + 22 个枚举取值 + 全量目录 `lceda_4.1.140_format_types_all.json`（199 types）**（Phase 3 发射器的权威离线参考）
+    - `scripts/spike_eprj3_probe.py`：探针脚本（生成 5 类高风险图元工程 + `--verify-cli` 离线校验 + 真机 headless DRC/规则核验 + 画布截图证据）
+    - `docs/lceda_4.1.140_spike_findings.md`：**探针实测结论（本次核心交付，含 100% 合法 JSON 行模板、CLI 调用契约、单位体系修正建议）**
+    - `.gitattributes`：锁定 `*.esch2/.epcb2/.eprj3/.ecfg/.evar` 纯 LF（防 git autocrlf 损坏容器格式；实测 git add 时确有 LF→CRLF 转换警告）
+    - `tmp/spike_probe/`（gitignored）：探针工程 + `drc_evidence.png` 截图证据
+  - **自动化验收命令与真实输出**：
+    - `python scripts/spike_eprj3_probe.py --out tmp/spike_probe --verify-cli` → **RESULT: PASS**
+      - `P1.esch2` / `Schematic1.ecfg` / `PCB1.epcb2` 全部 `ok==true` 且 `value.ok==true`（0 ERROR / 0 WARNING，仅跨文件引用 REF_UNVERIFIABLE INFO 属预期）
+      - 真机 headless：`open`（绝对路径）→ `dmt_EditorControl.openDocument` + `waitForDocumentReady` → `pcb_Drc.check(true,false,true)` 完整跑通（仅 1 条预期内「原理图↔PCB 网表差异」提示）
+      - `getAllDifferentialPairs()` → `[{"name":"USB_DIFF","positiveNet":"USB_DP","negativeNet":"USB_DM"}]` 差分对真机识别 ✓
+      - `getCurrentRuleConfigurationName()` → `JLCPCB Capability(Two Layers Board)` 模板生效 ✓；`getCurrentRuleConfiguration()` → `probeTrack`(20/30/100) 与 `probeDiffPair`(6/6/400) **逐值读回、unit:mil** ✓
+      - 画布截图证据 `tmp/spike_probe/drc_evidence.png`：板框 ±393.7 mil、禁布区红框斜线填充 ±100 mil 与设计值零误差
+      - `session close --destroy` 已执行；`session list` 确认全部会话 closed 无残留
+    - `python -m ruff check src tests scripts` → All checks passed!
+  - **遇到的格式差异与坑**（详见 `docs/lceda_4.1.140_spike_findings.md`，此处仅列高危）：
+    1. **★ 单位体系重大发现（需强模型裁决）**：`TRuleContext` 规则数值实测为 **1 unit = 1 mil**，与 3.2 节备忘「1 unit = 10 mil」冲突。证据：(a) 真机 SAFE 矩阵 `5.9843` = 6 mil（JLC 经典默认）；(b) 探针写入 mil 值被真机**逐值原样读回**；(c) `ruleContext.unit` 字段是数值口径声明，跟随声明解释即可。**建议修订 3.2 备忘**，Phase 3 按「声明单位 + 1:1 数值」实现。
+    2. **`DIFFERENTIAL_PAIR` 属 SCH 域**（放 PCB 文档报 `TYPE_NOT_IN_DOC`，只允许 SCH/SIMULATION_SCH）——已改写入 `.ecfg`，真机 `getAllDifferentialPairs()` 正常读回。
+    3. **容器末行多写 `\|` 会报 DATA_NOT_JSON**（校验器只报末行，多文件同时 FAIL 时易误判）；已固化为「join 后 rstrip('\|')」。
+    4. **`open --path` 必须绝对路径（正斜杠）**：相对路径能开会话但文档树永不就绪、`openDocument` 静默返回 undefined、无任何报错。
+    5. **`invoke` 契约**：JS 源码走 `--code` 旗标（`--args` 是另一条需 JSON 对象的路径）；PCB 域 API 必须先 `openDocument + waitForDocumentReady`（刚 open 完立即调用会失败，需 1.5s×8 重试）；截图经 Blob→base64 回传。
+    6. SCH_PAGE 的 COMPONENT 必须伴随 `parentId` 指向它的 ATTR（COMPANION_MISSING）；`DEVICE/CONFIG/SCH 的 CANVAS`、BLOB、ELE_PLACEHOLDER 均非必需。
+    7. 12 个核心类型 + 关联类型定义已全部落盘 `docs/lceda_4.1.140_schemas/`；`doc format <Type>`（位置参数）才返回字段级定义，`--type` 只回全量目录。
+  - **待用户/强模型 GUI 肉眼核对**（门禁项，代码证据已就绪）：请用嘉立创 EDA 打开 `tmp/spike_probe/spike_probe.eprj3`，核对：① PCB 禁布区红框；② 规则面板 TRACK `probeTrack` 20/30/100 与差分对 `USB_DIFF`/`probeDiffPair` 数值（应显示 mil 口径）；③ 封装库 QFN16_Probe_1 的 Layer 7 分块钢网 2×2 窗口、散热过孔、丝印、Courtyard。
+- **强模型审查结论与纠偏记录**（2026-12-28 20:45 实测复核）：
+  - **Phase 0 补修复核**：✅ `674691b` 完整落实了全部 3 项 Phase 0 纠偏（`pytest` 6 passed，`ruff check` 0 error，`.gitattributes` 锁定 LF 非常及时）。
+  - **重大技术裁决（点赞！）**：强模型通过向 `PCB1.epcb2` 注入 `25 mil` / `15 mil` 两条 `PWR` 导线并实跑 `eda.pcb_Drc.check(true, false, true)`，实证 `25 mil` 通过、`15 mil` 触发 `probeTrack` 报错（`stroke width is 15mil, should be 20mil ~ 100mil`，内部 `errData` 换算为 `1.5 / 2 / 10`）。**弱模型关于 `TRuleContext` 盘上为 `1 unit = 1 mil` 的判断完全正确**，成功提前排掉 Phase 3 规则差 10 倍的致命坑！已同步修订本文件 3.2 节。
+  - **审查结果**：**`FIX_REQUIRED`（需补齐以下 4 项硬伤后再次提审）**：
+    1. **验收命令复现失败（必改）**：强模型独立重跑 `python scripts/spike_eprj3_probe.py --out tmp/spike_probe --verify-cli` 时在 Step 2 失败退出（`[FAIL] PCB 文档未能就绪: {"ready": false}`）。原因：`openDocument` 重试次数偏少/与 `open` 并发竞态，且脚本内 `build_drc_probe_code()` 漏调 `getCurrentRuleConfiguration()`（回报中提到的规则逐值读回并未写进验收脚本断言！）。请：① 增强就绪等待（如先短等 1s + 最多 15 次 × 1.5s，并兼查 `dmt_Pcb.getAllPcbsInfo()`）；② 在 `verify_cli()` 中显式调用并断言 `getCurrentRuleConfiguration()` 读回的 `probeTrack`(20/30/100) 与 `probeDiffPair`(6/6/400)；③ 在同一输出目录连续跑 2 次均须 100% PASS。
+    2. **QFN-16 封装未放置到 `PCB1.epcb2` 画布，截图证据缺失封装/钢网/过孔（必改）**：强模型实看 `tmp/spike_probe/drc_evidence.png`，画布里**只有板框和红色禁布区，完全没有 QFN-16 封装**！因为 `build_pcb_doc()` 只内嵌了 `FOOTPRINT` 库文档，未在 PCB 主文档放置 `COMPONENT`（`TMPcbComponent` + 伴随 `ATTR` + `PAD_NET`）。请按 `docs/lceda_4.1.140_schemas/TMPcbComponent.json` 在 PCB 空白区域（如 `x=-220, y=0` 避开中央禁布区）放置 `U1` 封装实例（确保 `format validate` 0 ERROR），并输出包含 **QFN-16 焊盘 + Layer 7 2×2 分块钢网 + 散热过孔 + 丝印 + Courtyard + 禁布区** 的清晰画布截图（可放大到封装局部另存 `footprint_evidence.png`），同时把实测通过的 `COMPONENT + ATTR + PAD_NET` 模板沉淀到 `docs/lceda_4.1.140_spike_findings.md`！
+    3. **QFN-16 焊盘 Y-up 逆时针顺序与焊盘位置写反（必改）**：`drc_evidence.png` 标尺证实 PCB/FOOTPRINT 为 Y-up（`+Y` 向上）。`scripts/spike_eprj3_probe.py:274` 中 `centers = (-1.5P, -0.5P, +0.5P, +1.5P)` 导致左侧 1-4 脚从**下往上**排、5 脚跳回左下角，违背 JEDEC 逆时针规范；且 `left_x = -(half + PAD_L/2)` 把 QFN 无引脚焊盘画到了本体外侧（第 66 行 `PAD_X` 未用）。请修正为标准 Y-up CCW（左 `reversed(centers)` 上→下、底 `centers` 左→右、右 `centers` 下→上、顶 `reversed(centers)` 右→左），并合理收敛 QFN 焊盘中心距。
+    4. **脚本细节与实证闭环（必改）**：(a) `scripts/spike_eprj3_probe.py` 中 `detect_exe()` 改为直接复用 `pinseal.eda.lceda_cli.detect_lceda_executable()`（避免重复硬编码并兼容 `LCEDA_PRO_EXE`）；(b) 在 `docs/lceda_4.1.140_spike_findings.md` §七补充强模型实测的 `15 mil` vs `25 mil` 导线触发 `probeTrack` DRC 实证记录（作为 `1 unit = 1 mil` 的权威铁证）。
+  - **二审终审结论（2026-12-28 20:59 强模型实测复核）**：**`APPROVED`（通过，放行 Phase 1）**。
+    - 全部 4 项纠偏均已高质量落地并由强模型独立复测确认：
+      1. 同一目录连续 2 次执行 `python scripts/spike_eprj3_probe.py --out tmp/spike_probe --verify-cli` 均 `RESULT: PASS`（`EXIT=0`），`format validate` 三文件 0 ERROR / 0 WARNING，`assert_rule_readback()` 逐值读回通过，`session list` 13 条全部 `closed` 无泄漏；
+      2. 强模型实看新版 `tmp/spike_probe/drc_evidence.png`：QFN-16 `U1` 已正确落在 `(-220, 0)`，16 颗 SMD 焊盘收进本体、EPAD(`17/PWR`) + 中心散热过孔 + 黄色丝印 + 白色 Courtyard + 红色斜线禁布区 + 紫色板框清晰可见，且 5 脚（左下角）→ EPAD 飞线直接印证 **Y-up 逆时针脚序正确**；
+      3. `detect_exe()` 已复用 `detect_lceda_executable()`，`ruff check src tests scripts` 0 error；`docs/lceda_4.1.140_spike_findings.md` 已沉淀 `TMPcbComponent + ATTR + PAD_NET` 模板与 15/25 mil DRC 1-mil 铁证。
+    - **Phase 0.5 提交指引**：请执行
+      `git add .gitattributes docs scripts/spike_eprj3_probe.py PROJECT_STATE.md` → `git commit -m "chore(spike): verify EasyEDA Pro 4.1.140 .eprj3 footprint/stencil/rule/region roundtrip"`（勿提交 `tmp/`），将 Commit SHA 回填至上方进度表，然后直接开工 **Phase 1**。
+
+---
+
+### Phase 1：数据契约（IR Schema）与核心模型层
+- **当前状态**：`READY_FOR_WEAK_MODEL`
+- **强模型开工提醒（务必遵守主方案 §4.1 与 Phase 1 清单）**：
+  1. **严格边界**：本阶段**只写** `src/pinseal/models/{__init__,ir,geometry,verification}.py` 与 `tests/test_models.py`；**严禁**提前写 `solvers/`、`verifier/`、`eda/` 发射器或 LLM/PDF 代码。
+  2. **字段与单位命名硬约束**：
+     - 所有 Pydantic v2 `BaseModel` 统一配置 `model_config = ConfigDict(extra="forbid")`；
+     - 所有物理量字段必须显式带单位后缀（`_mm` / `_mil` / `_ohm` / `_a` / `_mm2` 等），严禁出现无单位裸 float；
+     - `DimensionRange` 必须用 `@model_validator(mode="after")` 强校验 `0 <= min_mm <= nom_mm <= max_mm`，并提供只读属性 `tolerance_mm`；
+     - `PackageDimsIR` 必须校验：若提供 `pins_per_side`，4 边之和必须等于 `pin_count`；若 `has_exposed_pad=True`，需校验 `epad_x` / `epad_y` 不为 `None`（并合理处理 `epad_pin_number`）；
+     - `PinSpec` 及 `DesignRulesIR` 中每条规则都必须强制携带 `evidence_page: int`（`>= 1`）溯源字段；
+     - `ThermalViaRule` / `FootprintGeom` 需兼顾方案 4.3 的嘉立创 2/4/6 层塞孔工艺字段（`board_layers: Literal[2, 4, 6] = 4`、`via_in_pad_mode: Literal["resin_plugged_6l", "web_placed_or_tented_2l4l", "none"]`），方便 Phase 2 直接消费。
+  3. **三级分级熔断契约（`verification.py`）**：
+     - `Severity = Literal["ERROR", "REVIEW_REQUIRED", "WARNING", "INFO"]`；
+     - `VerificationReport` 提供明确一致的派生状态（`hard_halted` / `halted` 严格等价于 `any(i.severity == "ERROR" for i in issues)`；`needs_review` 严格等价于 `not hard_halted and any(i.severity == "REVIEW_REQUIRED" for i in issues)`；`passed` 严格等价于 `not hard_halted and not needs_review`），用 `@model_validator` 或 `@computed_field` 保证不可能构造出自相矛盾的报告！
+  4. **测试与提审门禁**：
+     - `tests/test_models.py` 不少于 **15 个单测**，覆盖 JSON 往返序列化、JSON Schema 导出（`model_json_schema()`）、非法公差（`min > max` / 负值）、`extra="forbid"` 拒绝未知字段、非法 `pins_per_side` 之和拦截、三级熔断报告状态一致性；
+     - 提审前必跑：`python -m pytest tests/test_doctor.py tests/test_models.py -v` + `python -m ruff check src tests scripts`，将真实输出回写本区块并将 `status` 改为 `WAITING_STRONG_REVIEW`（暂不 commit Phase 1）。
 - **弱模型执行回报**（完成后由弱模型填写）：
-  - **Phase 0 首次 Commit SHA**：_（待填写）_
+  - **Phase 0.5 Commit SHA**：_（待填写）_
   - **新增/修改文件**：_（待填写）_
   - **自动化验收命令与真实输出**：_（待填写）_
-  - **遇到的格式差异与坑**：_（待填写）_
+  - **遇到的问题/备注**：_（待填写）_
 - **强模型审查结论与纠偏记录**（审查后由强模型填写）：
   - 审查结果：_（待审查）_
   - 纠偏清单 / 新增记忆：_（待审查）_
 
 ---
 
-*(后续 Phase 1 ~ Phase 6 区块将在上一阶段放行时由强模型自动追加，避免弱模型提前误读)*
+*(后续 Phase 2 ~ Phase 6 区块将在上一阶段放行时由强模型自动追加，避免弱模型提前误读)*
