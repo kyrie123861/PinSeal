@@ -23,7 +23,7 @@
 |---|---|---|---|---|
 | **Phase 0** | 仓库初始化、环境验证与项目骨架搭建 | `APPROVED` | `674691b` | 2026-12-28 20:10 |
 | **Phase 0.5** | **真机 `.eprj3` 格式与 GUI 可行性探针（Spike，风险前置）** | `APPROVED` | `f2641e8` | 2026-12-28 20:59 |
-| **Phase 1** | 数据契约（IR Schema）与核心模型层 | `APPROVED` | `feat(models): define strict Pydantic v2 IR, geometry, and verification schemas`（本次提交） | 2026-12-28 21:23 |
+| **Phase 1** | 数据契约（IR Schema）与核心模型层 | `APPROVED` | `080148a` | 2026-12-28 21:23 |
 | **Phase 2** | 确定性数学内核（IPC-7351B/7525 + 符号拆 Unit + 三级分级熔断） | `READY_FOR_WEAK_MODEL` | — | — |
 | **Phase 3** | 嘉立创 EDA 4.1.140 原生格式发射器、规则注入与真机 CLI 校验 | `LOCKED` | — | — |
 | **Phase 4** | PDF 定向定位 + 双通道 LLM 提取引擎 + 完整端到端 CLI | `LOCKED` | — | — |
