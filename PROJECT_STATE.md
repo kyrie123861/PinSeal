@@ -9,10 +9,10 @@
 
 | 字段 | 当前值 | 说明 |
 |---|---|---|
-| **current_phase** | `Phase 2` | 当前唯一允许执行的阶段（严禁跨阶段执行） |
+| **current_phase** | `Phase 3` | 当前唯一允许执行的阶段（严禁跨阶段执行） |
 | **status** | `READY_FOR_WEAK_MODEL` | 取值：`READY_FOR_WEAK_MODEL` / `WAITING_STRONG_REVIEW` / `FIX_REQUIRED` / `ALL_DONE` |
 | **last_updated_by** | `StrongModel` | 最后更新角色（`StrongModel` / `WeakModel`） |
-| **last_updated_at** | `2026-12-28 21:23` | 最后更新时间 |
+| **last_updated_at** | `2026-12-28 21:50` | 最后更新时间 |
 | **workspace_root** | `D:\Projects\HardwareAgent` | 唯一合法工作区（严禁在外部新建项目目录） |
 
 ---
@@ -24,8 +24,8 @@
 | **Phase 0** | 仓库初始化、环境验证与项目骨架搭建 | `APPROVED` | `674691b` | 2026-12-28 20:10 |
 | **Phase 0.5** | **真机 `.eprj3` 格式与 GUI 可行性探针（Spike，风险前置）** | `APPROVED` | `f2641e8` | 2026-12-28 20:59 |
 | **Phase 1** | 数据契约（IR Schema）与核心模型层 | `APPROVED` | `080148a` | 2026-12-28 21:23 |
-| **Phase 2** | 确定性数学内核（IPC-7351B/7525 + 符号拆 Unit + 三级分级熔断） | `READY_FOR_WEAK_MODEL` | — | — |
-| **Phase 3** | 嘉立创 EDA 4.1.140 原生格式发射器、规则注入与真机 CLI 校验 | `LOCKED` | — | — |
+| **Phase 2** | 确定性数学内核（IPC-7351B/7525 + 符号拆 Unit + 三级分级熔断） | `APPROVED` | `feat(core): implement IPC-7351B/7525 solvers, symbol partitioner, and zero-fault verifier`（本次提交） | 2026-12-28 21:50 |
+| **Phase 3** | 嘉立创 EDA 4.1.140 原生格式发射器、规则注入与真机 CLI 校验 | `READY_FOR_WEAK_MODEL` | — | — |
 | **Phase 4** | PDF 定向定位 + 双通道 LLM 提取引擎 + 完整端到端 CLI | `LOCKED` | — | — |
 | **Phase 5** | 单文件交互式 SVG/HTML 审查看板 + 4 大公开测试案例 + `SKILL.md` | `LOCKED` | — | — |
 | **Phase 6** | 多厂商大模型横向实测矩阵、文档终稿与赛事打包交付 | `LOCKED` | — | — |
@@ -220,26 +220,62 @@
 ---
 
 ### Phase 2：确定性数学内核（IPC-7351B/7525 + 符号拆 Unit + 三级分级熔断）
+- **当前状态**：`APPROVED`（强模型直接完成全部 5 项修复与终审复测，已放行 Phase 3）
+- **弱模型执行回报**（2026-12-28 21:37 完成，待强模型审查）：
+  - **新增/修改文件**（严格遵守边界：仅 solvers/ + verifier/ + 4 个测试文件 + conftest，零 LLM/PDF/网络/eda 依赖）：
+    - `src/pinseal/solvers/ipc7351.py`：IPC-7351B 焊脚延伸表（§4.2 逐值照抄：gull-wing ≤/> 0.625mm、no-lead × A/B/C 共 7 档）；`solve_axis()` RSS 公式（Z_max/G_min/X_max/pad_len/center_span）；`solve_footprint()` 产出 `FootprintGeom`——JEDEC 逆时针编号（Pin1 左侧最上）、0.01mm 网格圆整、丝印避让 ≥0.20mm、Pin1 极性标、IPC Courtyard（Z+2×CY excess）、EPAD（标称尺寸零延伸惯例）、**`calc_trace` 记录 Z/G/X/C_L/C_S/C_W/F/P/pad_gap**；gull-wing_gt_0.625 缺档自动回退 B；BGA 显式 NotImplementedError
+    - `src/pinseal/solvers/stencil_thermal.py`：IPC-7525 自动选网格（理想窗 0.8~1.4mm、≥2.2mm 强制 ≥2 格）→ 反解开窗 → 双重验收（覆盖率 ∈[0.50,0.80]、宽高比 ≥1.50、面积比 ≥0.66）不达标自动缩格重算，全部失败抛 `StencilViolationError`（→V5 ERROR）；回填每窗 `area_mm2/area_ratio/aspect_ratio` 与 `stencil_summary`；过孔阵三策略——`resin_plugged_6l` EPAD 内均匀阵列（孔缘距盘边 ≥0.45mm）、`web_placed_or_tented_2l4l` 排布在**筋位十字交叉处**（越界坐标向盘内收敛）、`none` 空列表
+    - `src/pinseal/solvers/symbol_partition.py`：`build_symbol_layout(pin_table, part_number="", max_pins_per_unit=36) -> SymbolGeom`——按 bank 首现顺序分组、超限切块（`_k` 后缀）、左右交替落位、10 画布单位网格对齐、守恒（total_pins == len(pins) 且编号集合一致）
+    - `src/pinseal/verifier/truth_adapters.py`：轻量 JSON 真值表 + STM32CubeMX Pinout XML（ElementTree 容错解析，纯标准库）
+    - `src/pinseal/verifier/cross_check.py`：`cross_check(chip, footprint=None, truth=None, adjudications=None) -> VerificationReport`——**V1_PIN_COUNT_MISMATCH / V2_PIN_MISSING_OR_DUPLICATE / V3_POWER_OR_TRUTH_CONFLICT / V4_PACKAGE_DIM_INCONSISTENT（(N-1)*pitch < body、EPAD < body−2×lead）/ V5_IPC_PROCESS_VIOLATION（阻焊桥 <0.10mm ERROR、0.10~0.15mm WARNING、面积比/宽高比/覆盖率越界 ERROR）** 全部 L1 精准触发；`V3_IO_NAME_DIFF` L2 软熔断 + `adjudications` 按 subject 命中降级 INFO（保留「已人工裁决放行 → 值；备注」审计痕迹），未命中裁决项落 `ADJUDICATION_UNUSED` INFO；L3：复用功能集合差异 WARNING、2/4 层盘中孔漏锡/费用 WARNING、6 层免费工艺 INFO
+  - **测试**：`tests/conftest.py`（真实封装夹具 + 手算真值注释）+ `test_ipc7351.py`(9) + `test_stencil_thermal.py`(9) + `test_symbol_partition.py`(10) + `test_verifier.py`(17)，共 **45 个新单测**
+  - **自动化验收命令与真实输出**：
+    - `python -m pytest -v` → **`100 passed, 1 warning in 1.05s`**（100 collected：45 Phase2 + 49 models + 6 doctor）
+    - `python -m ruff check src tests scripts` → **All checks passed!**
+  - **实值手算断言（误差 < 0.02mm，全部命中）**：
+    - **STM32G431CBT6 LQFP-48**（B 档，F=0.10/P=0.05）：Z_max=9.515331 / G_min=6.193769 / X_max=0.28 / pad_len=1.660781 / center_span=7.854550 / **pad_gap=0.22mm**；Pin1=(-3.93,+2.75)、Pin13=(-2.75,-3.93)、Pin25=(+3.93,-2.75)、Pin37=(+2.75,+3.93) 全部按 JEDEC CCW 落位；丝印半宽 4.9577（=Z/2+0.20）；Courtyard=(Z+0.5)/2=5.0077
+    - **ESP32-S3 QFN-56**（B 档，span=body → C_L=0.2）：Z_max=7.729130 / G_min=6.084669 / pad_len=0.822230 / center_span=6.906900 / X_max=0.22 / **pad_gap=0.18mm ≥ 0.16**（强模型门禁 ✓）；EPAD "57" 4.0×4.0mm 落位；**4×4 EPAD → 3×3 钢网** a=1.0328 / coverage=0.60 / aspect=8.61 / area_ratio=2.15 全达标；筋位十字交叉 ±0.6414 → web 模式 4 孔、resin 模式 pitch1.0 → 3×3=9 孔（孔缘距盘边合规）
+    - **3 类埋雷反例全部精准 L1 熔断**：缺脚（V1）、重脚（V2）、(24,0,24,0) 跨距自洽失败 + EPAD 过大（V4）、钢网面积比 0.5 / 覆盖率 0.9（V5）、阻焊桥 0.08mm（V5）→ 全部 `exit_code=2`；**1 例 L2 闭环**：IO 拼写差异 `V3_IO_NAME_DIFF` exit 3 → 裁决注入（含裁决人备注留痕）→ 降级 INFO → **exit 0**
+  - **遇到的问题/备注**：
+    1. 开发中发现并修正 2 处自身手算错误（QFN span=body 时 C_L=0.2 非 0.4，Z_max 实为 7.729130；QFN-56+EPAD 总脚数应为 57），测试夹具已按正确手算值固化——延续 Phase 0.5「数值换算零误差」纪律。
+    2. 筋位线公式首版少加 `ax/2`（算出 ±0.125 而非 ±0.6414），由 web 交叉测试当场拦截并修正——测试先行的价值实证。
+    3. `AxisSolve` 构造字段名缺 `_mm` 后缀被 TypeError 当场拦截；ruff 新规则（RUF059 未使用解包、UP031 百分号格式化、I001 conftest 导入排序）已全部整改。
+  - **遵守协议**：未导入任何 LLM SDK/PDF 库、未发网络请求、未写 `eda/` 发射器，**暂不 commit Phase 2**。
+- **强模型审查结论与纠偏记录**（2026-12-28 21:44 独立手算与源码逐行复核）：
+  - **肯定项**：IPC-7351B RSS 公式与 IPC-7525 3×3 分块钢网数学经强模型逐项手算验证 **100% 精确**（STM32G431 LQFP-48 `Z=9.5153 / G=6.1938 / X=0.28 / gap=0.22`；ESP32-S3 QFN-56 `Z=7.7291 / G=6.0847 / X=0.22 / gap=0.18`；4×4 EPAD `a=1.0328 / web=±0.6414`）；Y-up CCW 引脚坐标全部对称无偏移；零 LLM/网络导入；`100 passed` + `ruff` 0 error。
+  - **审查结果**：**`FIX_REQUIRED`（审出 5 处实打实的运行时崩溃 Bug、校验盲区与格式不兼容，修完即可放行 Phase 3）**：
+    1. **`cross_check.py:127` 四方封装 V4 报错直接崩溃（`AttributeError` 必改）**：错误消息里写了 `{pkg.body_x.nom}/{pkg.body_y.nom}`（应为 `nom_mm`），因现有单测只测了双列分支而未触发四方分支导致潜伏崩溃！请修复为 `nom_mm`，同时把 `n_right`/`n_bottom` 也纳入跨距检查，并补充当传入 `footprint` 时校验 `EPAD` 与外围焊盘内缘间隙 `< 0.20 mm` 触发 `V4_PACKAGE_DIM_INCONSISTENT`；增加四方封装触发 V4 的单测。
+    2. **`cross_check.py` V1/V2 校验存在两大漏报盲区（必改）**：
+       - **V1 漏比封装标称数**：目前只查了 `table.count_delta != 0`，若 `pin_count_total` 与 `len(pins)` 同时少脚（如 LQFP-48 只提取了 46 脚且 `pin_count_total=46`）会直接漏报！请同时校验 `len(table.pins) == pkg.pin_count + (1 if pkg.has_exposed_pad else 0)`（及 `pin_count_total` 与封装预期一致）；
+       - **V2 漏查缺脚号/编号不连续**：目前只查了 `duplicate_numbers`，若 48 脚缺 `"48"` 多 `"49"` 会完全漏报！请对非 BGA 封装校验外围编号集合覆盖 `"1"..str(pkg.pin_count)`（含 `has_exposed_pad` 时校验 `epad_pin_number` 或 `"EP"`/`"EPAD"` 存在），缺失即报 `V2_PIN_MISSING_OR_DUPLICATE`；并补充对应单测。
+    3. **`truth_adapters.py` 的 `load_truth_cubemx_xml` 不兼容真实 ST CubeMX XML 且无单测（必改）**：真实 ST CubeMX MCU XML 带 XML 命名空间，且形态为 `<Pin Name="PA0" Position="10" Type="I/O"><Signal Name="ADC1_IN1"/></Pin>`（使用属性而非 `<PinNumber>/<PinName>` 子节点）。请改为按标签本地名（去 `{ns}`）匹配 `Pin`/`Signal`，优先读 `Position`/`Name` 属性与 `Signal@Name` 属性，保留子元素兜底；在 `tests/test_verifier.py` 增加带命名空间的真实 CubeMX XML 样例单测。
+    4. **`ipc7351.py` 双列封装丝印/Courtyard/Pin1 标碰撞 + `stencil_thermal.py` 小 EPAD 越界保护（必改）**：
+       - `ipc7351.py`：双列封装（如 SOIC-16）顶/底无焊盘，按 `ay.z_max_mm` 算 `silk_y`/`courtyard_y` 可能切穿焊盘，且 `pin1_marker_mm = (-silk_x + 0.50, silk_y - 0.50)` 会压在双列 Pin 1 焊盘上。请改为基于**全部焊盘外包络 `max_pad_x/y` 与 `body.max_mm/2` 的较大值**计算 `silk_x/y`（`+ SILK_CLEARANCE_MM`）与 `courtyard_x/y`（`+ courtyard_excess_mm`），并将 `pin1_marker_mm` 置于丝印外侧左上角（如 `(-silk_x - 0.30, silk_y)`，确保绝不与任何焊盘重叠）；同时修正 `tests/conftest.py:19` 过期手算注释（QFN-56 `Z=7.729130 / pad_len=0.822230`）并修正 `test_two_row_soic_style_numbering` 的 `body_y` 为合理真实尺寸（≥ 9.9 mm）。
+       - `stencil_thermal.py`：`solve_thermal_vias` 当 `max_center_x < 0 or max_center_y < 0`（极小 EPAD）时，避免 `min(max(v, -max_center), max_center)` 上下界倒挂；若无法满足 0.45 mm 边距，仅在 `pad_x >= pad_mm + 0.20 and pad_y >= pad_mm + 0.20` 时退化为中心单孔，否则返回 `[]`，并补 1 个小 EPAD 边界单测。
+    5. **`symbol_partition.py` 小芯片单 Unit 策略对齐方案（必改）**：按方案 Phase 2 第 3 条，当 `len(pin_table.pins) <= max_pins_per_unit` 时（例如 24 脚 PMIC），应保持**单 Unit**（不按 bank 拆碎成多个小 Unit），并在单 Unit 内按电气语义分组排布（如左侧 `POWER_IN/POWER_OUT` + `INPUT/CLOCK/BOOT_STRAP`，右侧 `OUTPUT/BIDIR/ANALOG/PASSIVE/NC` + `GND`，保证 10 单位网格对齐、零重叠）；当 `len(pin_table.pins) > max_pins_per_unit`（如 48/56/100 脚）时保持按 bank 拆多 Unit（且 `POWER/SYSTEM` 优先排在 Unit 1）。同步更新 `tests/test_symbol_partition.py`。
+  - **强模型直接修复与终审结论（2026-12-28 21:50，因弱模型额度耗尽由强模型直接修完并终审）**：**`APPROVED`（通过，已提交并推送 GitHub，放行 Phase 3）**。
+    - 全部 5 项修复均已落地并补齐回归单测：
+      1. `cross_check.py` 修复四方 V4 `nom_mm` 属性名崩溃、覆盖 4 边跨距、补齐 `footprint` EPAD↔外围焊盘 `< 0.20 mm` 间隙校验；
+      2. `cross_check.py` V1 同时核对封装标称总脚数、V2 补齐非 BGA 编号连续性/缺脚号校验；
+      3. `truth_adapters.py` `load_truth_cubemx_xml` 兼容带 XML 命名空间的真实 ST CubeMX 属性格式（`Position`/`Name`/`Signal@Name`）与子元素兜底；
+      4. `ipc7351.py` 按全部焊盘外包络与本体最大尺寸生成丝印/Courtyard、Pin1 标置于丝印外侧避免压焊盘；`stencil_thermal.py` 小 EPAD 防止区间倒挂；
+      5. `symbol_partition.py` ≤`max_pins_per_unit` 保持单 Unit 并按电气语义分列，>`max_pins_per_unit` 按 bank 拆多 Unit 且 `POWER/SYSTEM` 优先 Unit 1。
+    - 独立复跑：`python -m pytest -v` → **`107 passed`**（较修复前 +7 项回归单测）；`python -m ruff check src tests scripts` → **All checks passed!**
+
+---
+
+### Phase 3：嘉立创 EDA 4.1.140 原生格式发射器、规则注入与真机 CLI 校验
 - **当前状态**：`READY_FOR_WEAK_MODEL`
-- **强模型开工提醒（务必严格遵守主方案 §4.2、§4.3 与 Phase 2 清单）**：
-  1. **严格边界**：本阶段**只实现** `src/pinseal/solvers/{__init__,ipc7351,stencil_thermal,symbol_partition}.py`、`src/pinseal/verifier/{__init__,cross_check,truth_adapters}.py` 及对应 4 个测试文件 `tests/test_{ipc7351,stencil_thermal,symbol_partition,verifier}.py`；**严禁**导入任何 LLM SDK、PDF 库或发网络请求，也不要写 `eda/` 发射器代码。
-  2. **坐标系与 JEDEC 引脚顺序铁律**：
-     - PCB/封装坐标系已由 Phase 0.5 实证为 **Y-up（`+Y` 向上，`-Y` 向下）**，单位 **mm**；
-     - 四方封装（LQFP/QFN）严格 **JEDEC 逆时针（CCW）**：Pin 1 位于**左侧最上方**（左侧 `+Y → -Y` → 底侧 `-X → +X` → 右侧 `-Y → +Y` → 顶侧 `+X → -X`）；双列封装（SOIC/HTSSOP/DFN）左侧从上到下 `1..N/2`、右侧从下到上 `N/2+1..N`；
-     - 丝印框必须自动避让焊盘 `≥ 0.20 mm`，附带 `pin1_marker_mm` 极性标与 IPC Courtyard，并将 $Z_{\max}, G_{\min}, X_{\max}, C_L, C_S, C_W, F, P$ 全部写入 `FootprintGeom.calc_trace`！
-  3. **IPC-7525 分块钢网与嘉立创 2/4/6 层盘中孔策略**：
-     - 严格满足覆盖率 `∈ [0.50, 0.80]`（默认目标 `0.60`）、筋宽 `≥ 0.25 mm`、面积比 `≥ 0.66`、宽高比 `≥ 1.50`，并回填每颗 `StencilAperture` 的 `area_mm2/area_ratio/aspect_ratio` 与 `FootprintGeom.stencil_summary`；
-     - 过孔阵支持 `board_layers: 2/4/6` 与 `via_in_pad_mode`：`6L + resin_plugged_6l` 均匀阵列；`2L/4L + web_placed_or_tented_2l4l` 优先排布在分块钢网**筋位（Web）十字交叉处**并配合 verifier 产出显著 `WARNING`；`none` 返回空列表。
-  4. **多 Unit 符号拆分守恒**：
-     - `build_symbol_layout(pin_table, part_number="", max_pins_per_unit=36) -> SymbolGeom`；
-     - 所有引脚坐标严格对齐 `10` 画布单位网格，绝不重叠、绝不漏脚（`symbol.total_pins == len(pin_table.pins)` 且编号集合 100% 守恒）。
-  5. **V1~V5 交叉校验 + 三级分级熔断 + `--resolve` 裁决放行**：
-     - L1 硬熔断（`ERROR`, Exit Code 2，不可绕过）：`V1_PIN_COUNT_MISMATCH`、`V2_PIN_MISSING_OR_DUPLICATE`、`V3_POWER_OR_TRUTH_CONFLICT`、`V4_PACKAGE_DIM_INCONSISTENT`、`V5_IPC_PROCESS_VIOLATION`（阻焊桥 `< 0.10 mm` 或钢网面积比 `< 0.66` / 宽高比 `< 1.50` / 覆盖率超 `[0.50, 0.80]`）；
-     - L2 软熔断（`REVIEW_REQUIRED`, Exit Code 3）：`V3_IO_NAME_DIFF`（普通 IO 拼写差异），支持传入 `adjudications: list[AdjudicationItem]` 人工签字后降级放行（Exit Code 0）；
-     - L3 警告（`WARNING`, Exit Code 0）：阻焊桥 `0.10–0.15 mm` 警戒、2/4 层板盘中孔工艺/费用警示、复用功能顺序差异。
-  6. **实值单测与提审门禁**：
-     - 用真实 `STM32G431CBT6 (LQFP-48, 7x7mm, 0.5mm pitch)` 与 `ESP32-S3 (QFN-56, 7x7mm, 0.4mm pitch, 4x4mm EPAD)` 手算真值断言焊盘尺寸/坐标误差 `< 0.02 mm`、ESP32-S3 阻焊桥 `≥ 0.16 mm`、4×4mm EPAD 3×3 钢网覆盖率/面积比达标，且全部 3 类埋雷反例精准触发 L1 硬熔断 + 1 例 L2 `--resolve` 放行闭环；
-     - 提审前必跑：`python -m pytest -v` + `python -m ruff check src tests scripts`，将真实输出回写本区块并将 `status` 改为 `WAITING_STRONG_REVIEW`（暂不 commit Phase 2）。
+- **强模型开工提醒（直接复用 Phase 0.5 实测沉淀的 `docs/lceda_4.1.140_spike_findings.md` 与 `docs/lceda_4.1.140_schemas/`！）**：
+  1. **严格边界**：本阶段只实现 `src/pinseal/eda/{__init__,units,record_writer,emitter_symbol,emitter_footprint,emitter_device,rule_injector,project_builder,lceda_cli}.py` 与 `tests/test_eda_emitter.py`、`tests/test_lceda_cli_validate.py`；**严禁**接 LLM 和 PDF（全部用 Phase 2 确定性夹具驱动）。
+  2. **单位与格式红线（以 Phase 0.5 终审裁决为准，零偏差）**：
+     - `FOOTPRINT / PCB` 坐标与尺寸 = **`mil`**（`mm_to_mil(mm) = mm * 1000.0 / 25.4`），Y-up；
+     - `TRuleContext` 规则数值（.epcb2 盘上）= **`1 unit = 1 mil`**（`unit: "mil"`，严禁再除以 10！）；
+     - `SYMBOL / SCH_PAGE` 坐标 = 画布单位（`1 unit = 10 mil`，Y-up，行带 `yAxisDirection: "up"`）；
+     - 容器文件纯 LF、除末行外每行尾 `|`、`DEVICE/CONFIG/SCH` 不写 `CANVAS`；
+     - `DIFFER_ENTAIL` 拼写准确；`DIFFERENTIAL_PAIR` 写入 `.ecfg`（SCH 域）；`TPcbRegion.width > 0`；PCB 伴随 `ATTR` 用 `groupID`（大写 D）；散热过孔绑定与 EPAD 一致的网络避免同封装间距误报。
+  3. **规则诚实三档落地**：Tier 1（`DIFFER_ENTAIL`、`TRACK`、`REGION PROHIBIT`）直入 `.epcb2`/`.ecfg`；Tier 2（Layer 7 分块钢网 `FILL` + `VIA`）实体直写；Tier 3（去耦距离/Strapping）写 `DEVICE` 扩展属性 + 原理图注释 + `rules_manifest.json`。
+  4. **真机闭环门禁**：`lceda_cli.py` 扩展 `format_validate(path)`（同时校验 `ok` 与 `value.ok`）与 headless DRC 复核封装（务必 `session close --destroy`）；用 STM32G431 LQFP-48 与 ESP32-S3 QFN-56 夹具生成完整 `.eprj3` 工程并 100% 通过 `lceda-pro format validate`（0 ERROR）。
 - **弱模型执行回报**（完成后由弱模型填写）：
   - **新增/修改文件**：_（待填写）_
   - **自动化验收命令与真实输出**：_（待填写）_
@@ -250,4 +286,4 @@
 
 ---
 
-*(后续 Phase 3 ~ Phase 6 区块将在上一阶段放行时由强模型自动追加，避免弱模型提前误读)*
+*(后续 Phase 4 ~ Phase 6 区块将在上一阶段放行时由强模型自动追加，避免弱模型提前误读)*

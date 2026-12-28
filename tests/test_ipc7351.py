@@ -1,0 +1,154 @@
+"""Phase 2 验收测试：IPC-7351B 焊盘求解（真实封装手算真值，误差 < 0.02mm）。"""
+
+from __future__ import annotations
+
+import math
+
+import pytest
+from conftest import dim, make_footprint_with_stencil, make_lqfp48, make_qfn56
+
+from pinseal.models import PackageDimsIR
+from pinseal.solvers.ipc7351 import (
+    FAB_TOLERANCE_MM,
+    PLACEMENT_TOLERANCE_MM,
+    jdec_values,
+    solve_axis,
+    solve_footprint,
+)
+
+ABS = 0.02  # 强模型门禁：焊盘尺寸/坐标误差 < 0.02 mm
+
+
+# ---------------------------------------------------------------- 单轴 RSS 公式
+
+def test_axis_rss_formula_matches_hand_calc_lqfp48():
+    """LQFP-48 B 档手算：RSS=sqrt(0.4^2+0.1^2+0.05^2)=0.415331。"""
+    jv = jdec_values(make_lqfp48())
+    axis = solve_axis(make_lqfp48().span_x, make_lqfp48().lead_length,
+                      make_lqfp48().lead_width, jv,
+                      FAB_TOLERANCE_MM, PLACEMENT_TOLERANCE_MM)
+    assert axis.z_max_mm == pytest.approx(8.4 + 2 * 0.35 + math.sqrt(0.1725), abs=ABS)
+    assert axis.g_min_mm == pytest.approx(7.9 - 0.7 - math.sqrt(1.0125), abs=ABS)
+    assert axis.x_max_mm == pytest.approx(0.17 - 0.04 + 0.15, abs=ABS)
+    assert axis.pad_len_mm == pytest.approx(1.660781, abs=ABS)
+    assert axis.pad_center_span_mm == pytest.approx(7.854550, abs=ABS)
+    assert axis.c_l_mm == pytest.approx(0.4) and axis.c_s_mm == pytest.approx(1.0)
+    assert axis.c_w_mm == pytest.approx(0.10)
+
+
+def test_axis_rss_formula_matches_hand_calc_qfn56():
+    """QFN-56 no-lead B 档手算（span=body → C_L=0.2）：Z=7.729130, G=6.084669。"""
+    pkg = make_qfn56()
+    jv = jdec_values(pkg)
+    axis = solve_axis(pkg.span_x, pkg.lead_length, pkg.lead_width, jv,
+                      FAB_TOLERANCE_MM, PLACEMENT_TOLERANCE_MM)
+    assert axis.c_l_mm == pytest.approx(0.2, abs=ABS)
+    assert axis.z_max_mm == pytest.approx(6.9 + 0.6 + math.sqrt(0.0525), abs=ABS)
+    assert axis.g_min_mm == pytest.approx(6.5 - math.sqrt(0.1725), abs=ABS)
+    assert axis.pad_len_mm == pytest.approx(0.822230, abs=ABS)
+    assert axis.pad_center_span_mm == pytest.approx(6.906900, abs=ABS)
+    assert axis.x_max_mm == pytest.approx(0.22, abs=ABS)
+
+
+# ---------------------------------------------------------------- 完整封装几何
+
+def test_lqfp48_footprint_geometry_real_values():
+    fp = solve_footprint(make_lqfp48())
+    pads = {p.number: p for p in fp.pads}
+    assert len(pads) == 48
+    # 焊盘尺寸（0.01mm 网格圆整后）
+    assert pads["1"].width_mm == pytest.approx(1.66, abs=ABS)
+    assert pads["1"].height_mm == pytest.approx(0.28, abs=ABS)
+    # JEDEC CCW：Pin1 左侧最上方（x=负，y=+2.75）
+    assert pads["1"].center_x_mm == pytest.approx(-3.93, abs=ABS)
+    assert pads["1"].center_y_mm == pytest.approx(2.75, abs=ABS)
+    # 左侧最后一脚 pin12 y=-2.75；pin13 跳到底侧最左（x=-2.75, y=-3.93）
+    assert pads["12"].center_y_mm == pytest.approx(-2.75, abs=ABS)
+    assert pads["13"].center_x_mm == pytest.approx(-2.75, abs=ABS)
+    assert pads["13"].center_y_mm == pytest.approx(-3.93, abs=ABS)
+    # 右侧从下往上：pin25 (x=+3.93, y=-2.75)；顶侧从右到左：pin37 (x=+2.75, y=+3.93)
+    assert pads["25"].center_x_mm == pytest.approx(3.93, abs=ABS)
+    assert pads["25"].center_y_mm == pytest.approx(-2.75, abs=ABS)
+    assert pads["37"].center_x_mm == pytest.approx(2.75, abs=ABS)
+    assert pads["37"].center_y_mm == pytest.approx(3.93, abs=ABS)
+    assert pads["48"].center_x_mm == pytest.approx(-2.75, abs=ABS)
+    # calc_trace 全量留痕
+    for key in ("Z_max_mm", "G_min_mm", "X_max_mm", "C_L_mm", "C_S_mm",
+                "C_W_mm", "F_mm", "P_mm", "pad_gap_mm"):
+        assert key in fp.calc_trace, f"calc_trace 缺少 {key}"
+    assert fp.calc_trace["pad_gap_mm"] == pytest.approx(0.22, abs=ABS)
+    # 丝印避让 ≥ 0.20mm：丝印半宽 ≥ 焊盘外缘(Z/2) + 0.20
+    assert fp.silkscreen[0].points_mm[0][0] == pytest.approx(4.9577, abs=0.01)
+    assert fp.courtyard_x_mm == pytest.approx((9.515331 + 0.5) / 2, abs=ABS)
+    assert fp.pin1_marker_mm is not None and fp.pin1_marker_mm[0] < 0
+
+
+def test_qfn56_footprint_geometry_real_values():
+    fp = solve_footprint(make_qfn56())
+    pads = {p.number: p for p in fp.pads}
+    assert len(pads) == 57  # 56 外围 + EPAD
+    assert pads["1"].center_y_mm == pytest.approx(2.6, abs=ABS)   # (14-1)/2*0.4
+    assert pads["14"].center_y_mm == pytest.approx(-2.6, abs=ABS)
+    assert pads["57"].center_x_mm == pytest.approx(0.0, abs=ABS)
+    assert pads["57"].width_mm == pytest.approx(4.0, abs=ABS)
+    assert pads["57"].is_exposed_pad is True
+    assert fp.calc_trace["pad_gap_mm"] == pytest.approx(0.18, abs=ABS)
+    # 强模型门禁：ESP32-S3 阻焊桥 ≥ 0.16mm
+    assert fp.calc_trace["pad_gap_mm"] >= 0.16
+    assert fp.pin1_marker_mm is not None
+
+
+def test_two_row_soic_style_numbering():
+    """双列封装：左侧 1..N/2 上→下，右侧 N/2+1..N 下→上；丝印/Courtyard/Pin1 标不压焊盘。"""
+    pkg = make_lqfp48(
+        package_name="SOIC-16", family="SOIC", pin_count=16,
+        pitch_mm=1.27, pins_per_side=(8, 0, 8, 0),
+        body_x=dim(7.4, 7.5, 7.6), body_y=dim(9.8, 9.9, 10.0),
+        span_x=dim(10.1, 10.4, 10.7), span_y=dim(9.8, 9.9, 10.0),
+        lead_width=dim(0.31, 0.41, 0.51), lead_length=dim(0.55, 0.7, 0.85),
+    )
+    fp = solve_footprint(pkg)
+    pads = {p.number: p for p in fp.pads}
+    assert len(pads) == 16
+    assert pads["1"].center_x_mm < 0 and pads["1"].center_y_mm > 0
+    assert pads["8"].center_y_mm < 0                       # 左侧最后一脚在下方
+    assert pads["9"].center_x_mm > 0 and pads["9"].center_y_mm < 0  # 右侧从下往上
+    assert pads["16"].center_y_mm > 0
+    # 丝印与 Courtyard 完整包住所有焊盘，绝不切穿顶底侧焊盘
+    max_pad_y = max(abs(p.center_y_mm) + p.height_mm / 2 for p in fp.pads)
+    silk_y = max(abs(y) for _, y in fp.silkscreen[0].points_mm)
+    assert silk_y >= max_pad_y + 0.19
+    assert fp.courtyard_y_mm >= max_pad_y + 0.24
+    # Pin 1 极性标严格位于丝印与所有焊盘外侧
+    assert fp.pin1_marker_mm is not None
+    mx, my = fp.pin1_marker_mm
+    for p in fp.pads:
+        in_x = abs(mx - p.center_x_mm) < p.width_mm / 2
+        in_y = abs(my - p.center_y_mm) < p.height_mm / 2
+        assert not (in_x and in_y), f"Pin1 标识与焊盘 {p.number} 重叠"
+
+
+def test_qfn56_footprint_with_stencil_attached():
+    fp = make_footprint_with_stencil(make_qfn56(), (4.0, 4.0))
+    assert len(fp.stencil_apertures) == 9
+    assert fp.stencil_summary["Nx"] == 3 and fp.stencil_summary["Ny"] == 3
+    assert len(fp.calc_trace) >= 8
+
+
+def test_bga_not_implemented():
+    pkg = make_lqfp48(family="BGA")
+    with pytest.raises(NotImplementedError):
+        solve_footprint(pkg)
+
+
+def test_missing_pins_per_side_rejected():
+    pkg: PackageDimsIR = make_lqfp48(pins_per_side=None)
+    with pytest.raises(ValueError, match="pins_per_side"):
+        solve_footprint(pkg)
+
+
+def test_pads_on_0_01mm_grid():
+    fp = solve_footprint(make_qfn56())
+    for pad in fp.pads:
+        for v in (pad.center_x_mm, pad.center_y_mm, pad.width_mm, pad.height_mm):
+            assert abs(v * 100 - round(v * 100)) < 1e-6

@@ -1,0 +1,283 @@
+"""零容错交叉验证与三级分级熔断引擎（100% 确定性，方案 §3.1 Stage 3）。
+
+规则与档位（PROJECT_STATE 3.1 第 4 条 / Phase 2 清单）：
+- **L1 硬熔断**（``ERROR``，Exit Code 2，不可绕过）：V1_PIN_COUNT_MISMATCH、
+  V2_PIN_MISSING_OR_DUPLICATE、V3_POWER_OR_TRUTH_CONFLICT、V4_PACKAGE_DIM_INCONSISTENT、
+  V5_IPC_PROCESS_VIOLATION（阻焊桥 < 0.10 mm 或钢网面积比 < 0.66 / 宽高比 < 1.50 /
+  覆盖率超 [0.50, 0.80]）；
+- **L2 软熔断**（``REVIEW_REQUIRED``，Exit Code 3）：V3_IO_NAME_DIFF（普通 IO 拼写差异），
+  传入 ``adjudications`` 人工签字后降级放行（Exit Code 0）；
+- **L3 警告**（``WARNING`` / ``INFO``，Exit Code 0）：阻焊桥 0.10~0.15 mm 警戒、
+  2/4 层板盘中孔工艺/费用警示、复用功能集合差异、未使用的裁决项。
+"""
+
+from __future__ import annotations
+
+import math
+import re
+
+from pinseal.models import (
+    AdjudicationItem,
+    CheckIssue,
+    ChipSpecIR,
+    FootprintGeom,
+    PinSpec,
+    VerificationReport,
+)
+from pinseal.solvers.stencil_thermal import (
+    AREA_RATIO_MIN,
+    ASPECT_RATIO_MIN,
+    COVERAGE_MAX,
+    COVERAGE_MIN,
+)
+from pinseal.verifier.truth_adapters import TruthPin, TruthTable
+
+# 电源/地命名模式（V3 升档判定）
+_POWER_NAME_RE = re.compile(
+    r"^(V ?DD|V ?SS|GND|AGND|DGND|VBAT|VDDA|VSSA|VREF|VCAP|AVDD|DVDD|VBUS|VIN|VOUT)",
+    re.IGNORECASE,
+)
+_POWER_TYPES = frozenset({"POWER_IN", "POWER_OUT", "GND"})
+
+SOLDER_BRIDGE_ERROR_MM = 0.10   # 阻焊桥 < 0.10mm → L1 ERROR
+SOLDER_BRIDGE_WARN_MM = 0.15    # 0.10~0.15mm → L3 WARNING
+EPAD_PAD_CLEARANCE_MIN_MM = 0.20  # EPAD 与外围焊盘最小间隙（方案 Phase 2 V4）
+
+
+def _is_power_pin(pin: PinSpec) -> bool:
+    return pin.electrical_type in _POWER_TYPES or bool(_POWER_NAME_RE.match(pin.name))
+
+
+def _is_power_truth(truth_pin: TruthPin) -> bool:
+    return bool(_POWER_NAME_RE.match(truth_pin.name))
+
+
+def _add(report: VerificationReport, **kwargs) -> None:
+    report.add_issue(CheckIssue(**kwargs))
+
+
+def _check_v1_v2(chip: ChipSpecIR, report: VerificationReport) -> None:
+    table = chip.pin_table
+    pkg = chip.package
+    expected_total = pkg.pin_count + (1 if pkg.has_exposed_pad else 0)
+    if table.count_delta != 0 or len(table.pins) != expected_total or \
+            table.pin_count_total != expected_total:
+        _add(report, severity="ERROR", code="V1_PIN_COUNT_MISMATCH",
+             category="pin_table",
+             message=f"引脚总数不符：实际 {len(table.pins)} / 表声明 {table.pin_count_total} "
+                     f"vs 封装标称 {expected_total}（外围 {pkg.pin_count}"
+                     f"{'+EPAD' if pkg.has_exposed_pad else ''}）",
+             subject=chip.part_number or None,
+             suggestion="核对封装标称引脚数与提取的引脚清单（含 EPAD 映射）")
+
+    dupes = table.duplicate_numbers
+    if dupes:
+        _add(report, severity="ERROR", code="V2_PIN_MISSING_OR_DUPLICATE",
+             category="pin_table",
+             message=f"引脚编号重复：{dupes}",
+             subject=",".join(dupes),
+             detail=f"出现重复的编号共 {len(dupes)} 个",
+             suggestion="去重并补齐缺失引脚后重跑")
+
+    # 非 BGA 封装校验引脚编号连续性（1..pin_count 无缺失 + EPAD 存在）
+    if pkg.family != "BGA":
+        actual_nums = {p.number.strip() for p in table.pins}
+        expected_peripheral = {str(i) for i in range(1, pkg.pin_count + 1)}
+        missing = sorted(expected_peripheral - actual_nums, key=int)
+        if pkg.has_exposed_pad:
+            epad_num = (pkg.epad_pin_number or str(pkg.pin_count + 1)).strip()
+            actual_upper = {n.upper() for n in actual_nums}
+            if epad_num not in actual_nums and not (actual_upper & {"EP", "EPAD"}):
+                missing.append(epad_num)
+        if missing:
+            preview = missing[:10]
+            suffix = f" 等共 {len(missing)} 脚" if len(missing) > 10 else ""
+            _add(report, severity="ERROR", code="V2_PIN_MISSING_OR_DUPLICATE",
+                 category="pin_table",
+                 message=f"引脚编号不连续/缺失：{preview}{suffix}",
+                 subject=",".join(preview),
+                 detail=f"缺失编号总数 {len(missing)}",
+                 suggestion="核对原厂引脚表并补齐缺失脚号")
+
+
+def _check_v3(chip: ChipSpecIR, report: VerificationReport,
+              truth: TruthTable | None) -> None:
+    if truth is None:
+        return
+    for pin in chip.pin_table.pins:
+        truth_pin = truth.get(pin.number)
+        if truth_pin is None:
+            continue
+        if truth_pin.name != pin.name:
+            if _is_power_pin(pin) or _is_power_truth(truth_pin):
+                _add(report, severity="ERROR", code="V3_POWER_OR_TRUTH_CONFLICT",
+                     category="pin_table",
+                     message=f"电源/地或原厂真值冲突：脚 {pin.number} 提取名 "
+                             f"\"{pin.name}\" vs 真值 \"{truth_pin.name}\"",
+                     subject=pin.number, evidence_page=pin.evidence_page,
+                     detail=f"electrical_type={pin.electrical_type}",
+                     suggestion=f"采用原厂真值名 \"{truth_pin.name}\"")
+            else:
+                _add(report, severity="REVIEW_REQUIRED", code="V3_IO_NAME_DIFF",
+                     category="pin_table",
+                     message=f"普通 IO 引脚名拼写差异：脚 {pin.number} 提取名 "
+                             f"\"{pin.name}\" vs 真值 \"{truth_pin.name}\"",
+                     subject=pin.number, evidence_page=pin.evidence_page,
+                     suggestion=f"采用原厂真值名 \"{truth_pin.name}\"")
+        elif frozenset(pin.alt_functions) != truth_pin.alt_functions:
+            _add(report, severity="WARNING", code="V3_ALT_FUNCTION_ORDER_DIFF",
+                 category="pin_table",
+                 message=f"脚 {pin.number} 复用功能集合与真值存在差异（不阻断）",
+                 subject=pin.number,
+                 detail=f"提取 {sorted(frozenset(pin.alt_functions))} vs "
+                        f"真值 {sorted(truth_pin.alt_functions)}")
+
+
+def _check_v4(chip: ChipSpecIR, report: VerificationReport,
+              footprint: FootprintGeom | None = None) -> None:
+    pkg = chip.package
+    pps = pkg.pins_per_side
+    if pps is not None:
+        n_left, n_bottom, n_right, n_top = pps
+        pitch = pkg.pitch_mm
+        max_y_side = max(n_left, n_right)
+        max_x_side = max(n_bottom, n_top)
+        span_y_req = (max_y_side - 1) * pitch if max_y_side > 1 else 0.0
+        span_x_req = (max_x_side - 1) * pitch if max_x_side > 1 else 0.0
+        if span_y_req >= pkg.body_y.nom_mm or span_x_req >= pkg.body_x.nom_mm:
+            _add(report, severity="ERROR", code="V4_PACKAGE_DIM_INCONSISTENT",
+                 category="package",
+                 message=f"封装引脚跨距自洽性失败：(N-1)*pitch ≥ 本体尺寸"
+                         f"（X={span_x_req:.3f}mm/Y={span_y_req:.3f}mm vs "
+                         f"{pkg.body_x.nom_mm}/{pkg.body_y.nom_mm}mm）",
+                 subject=pkg.package_name, evidence_page=pkg.evidence_page)
+    if pkg.has_exposed_pad and pkg.epad_x is not None and pkg.epad_y is not None:
+        limit_x = pkg.body_x.nom_mm - 2 * pkg.lead_length.nom_mm
+        limit_y = pkg.body_y.nom_mm - 2 * pkg.lead_length.nom_mm
+        if pkg.epad_x.nom_mm >= limit_x or pkg.epad_y.nom_mm >= limit_y:
+            _add(report, severity="ERROR", code="V4_PACKAGE_DIM_INCONSISTENT",
+                 category="package",
+                 message=f"EPAD 尺寸过大：{pkg.epad_x.nom_mm}x{pkg.epad_y.nom_mm}mm "
+                         f"未满足 EPAD < 本体 − 2×引脚长（界限 {limit_x:.2f}x{limit_y:.2f}mm）",
+                 subject=pkg.package_name, evidence_page=pkg.evidence_page)
+
+    # 若已有求解后的封装几何，进一步校验 EPAD 与外围焊盘实际边到边间隙 >= 0.20 mm
+    if footprint is not None:
+        epads = [p for p in footprint.pads if p.is_exposed_pad]
+        outer_pads = [p for p in footprint.pads if not p.is_exposed_pad]
+        if epads and outer_pads:
+            min_clearance = float("inf")
+            for ep in epads:
+                for op in outer_pads:
+                    dx = max(0.0, abs(op.center_x_mm - ep.center_x_mm)
+                             - (op.width_mm + ep.width_mm) / 2)
+                    dy = max(0.0, abs(op.center_y_mm - ep.center_y_mm)
+                             - (op.height_mm + ep.height_mm) / 2)
+                    min_clearance = min(min_clearance, math.hypot(dx, dy))
+            if min_clearance < EPAD_PAD_CLEARANCE_MIN_MM:
+                _add(report, severity="ERROR", code="V4_PACKAGE_DIM_INCONSISTENT",
+                     category="package",
+                     message=f"EPAD 与外围焊盘间隙 {min_clearance:.3f}mm "
+                             f"< {EPAD_PAD_CLEARANCE_MIN_MM}mm（短路/桥连高风险）",
+                     subject=pkg.package_name, evidence_page=pkg.evidence_page)
+
+
+def _check_v5(chip: ChipSpecIR, report: VerificationReport,
+              footprint: FootprintGeom | None) -> None:
+    if footprint is None:
+        return
+    gap = footprint.calc_trace.get("pad_gap_mm")
+    if isinstance(gap, (int, float)):
+        if gap < SOLDER_BRIDGE_ERROR_MM:
+            _add(report, severity="ERROR", code="V5_IPC_PROCESS_VIOLATION",
+                 category="geometry",
+                 message=f"阻焊桥/焊盘间隙 {gap}mm < {SOLDER_BRIDGE_ERROR_MM}mm，"
+                         "制板/贴片连锡高风险（L1 熔断）",
+                 subject=footprint.package_name,
+                 suggestion="改用更小密度档（C=Least）或向厂商确认扩展工艺")
+        elif gap <= SOLDER_BRIDGE_WARN_MM:
+            _add(report, severity="WARNING", code="V5_SOLDER_BRIDGE_WARNING",
+                 category="geometry",
+                 message=f"阻焊桥 {gap}mm 处于 {SOLDER_BRIDGE_ERROR_MM}~"
+                         f"{SOLDER_BRIDGE_WARN_MM}mm 警戒区间（不阻断，建议复核）",
+                 subject=footprint.package_name)
+
+    for aperture in footprint.stencil_apertures:
+        if aperture.area_ratio is not None and aperture.area_ratio < AREA_RATIO_MIN:
+            _add(report, severity="ERROR", code="V5_IPC_PROCESS_VIOLATION",
+                 category="geometry",
+                 message=f"钢网开窗面积比 {aperture.area_ratio} < {AREA_RATIO_MIN}"
+                         "（回流焊自校正能力不足）",
+                 subject=footprint.package_name)
+        if aperture.aspect_ratio is not None and aperture.aspect_ratio < ASPECT_RATIO_MIN:
+            _add(report, severity="ERROR", code="V5_IPC_PROCESS_VIOLATION",
+                 category="geometry",
+                 message=f"钢网开窗宽高比 {aperture.aspect_ratio} < {ASPECT_RATIO_MIN}"
+                 "（锡膏释放不畅）",
+                 subject=footprint.package_name)
+    coverage = footprint.stencil_summary.get("coverage_actual")
+    if isinstance(coverage, (int, float)) and not (COVERAGE_MIN <= coverage <= COVERAGE_MAX):
+        _add(report, severity="ERROR", code="V5_IPC_PROCESS_VIOLATION",
+             category="geometry",
+             message=f"钢网覆盖率 {coverage} 超出 [{COVERAGE_MIN}, {COVERAGE_MAX}]",
+             subject=footprint.package_name)
+
+    # 嘉立创盘中孔工艺感知（3.1 第 6 条）
+    if footprint.thermal_vias:
+        if footprint.via_in_pad_mode == "web_placed_or_tented_2l4l" and \
+                footprint.board_layers in (2, 4):
+            _add(report, severity="WARNING", code="V5_VIA_IN_PAD_PROCESS_WARNING",
+                 category="geometry",
+                 message=f"{footprint.board_layers} 层板不支持免费盘中孔：过孔已排布在"
+                         "钢网筋位十字交叉处并建议背面绿油盖孔，否则回流焊存在漏锡/"
+                         "虚焊风险；4 层板树脂塞孔需额外费用（不阻断）",
+                 subject=footprint.package_name)
+        elif footprint.via_in_pad_mode == "resin_plugged_6l" and \
+                footprint.board_layers >= 6:
+            _add(report, severity="INFO", code="V5_VIA_IN_PAD_FREE_6L",
+                 category="geometry",
+                 message="6 层板嘉立创免费树脂塞孔盘中孔工艺，可直接量产（信息项）",
+                 subject=footprint.package_name)
+
+
+def _apply_adjudications(report: VerificationReport,
+                         adjudications: list[AdjudicationItem] | None) -> None:
+    """L2 → 放行：命中 subject 的 REVIEW_REQUIRED 问题降级为 INFO 并留审计痕迹。"""
+    if not adjudications:
+        return
+    remaining = list(adjudications)
+    for issue in report.issues:
+        if issue.severity != "REVIEW_REQUIRED":
+            continue
+        hit = next((a for a in remaining if a.pin_or_field == issue.subject), None)
+        if hit is None:
+            continue
+        remaining.remove(hit)
+        issue.severity = "INFO"
+        issue.detail = ((issue.detail or "") +
+                        f"［已人工裁决放行 → {hit.chosen_value}；{hit.reviewer_note}］")
+    for unused in remaining:
+        _add(report, severity="INFO", code="ADJUDICATION_UNUSED",
+             category="adjudication",
+             message=f"裁决项未命中任何待裁决问题（可能问题已消失或字段不符）："
+                     f"{unused.pin_or_field} → {unused.chosen_value}",
+             subject=unused.pin_or_field)
+
+
+def cross_check(chip: ChipSpecIR,
+                footprint: FootprintGeom | None = None,
+                truth: TruthTable | None = None,
+                adjudications: list[AdjudicationItem] | None = None,
+                ) -> VerificationReport:
+    """对一颗芯片的 IR 做全部交叉校验并产出三级分级熔断报告。
+
+    顺序：V1/V2 → V3（真值）→ V4（封装自洽）→ V5（IPC 工艺）→ L2 裁决降级。
+    报告状态（passed/needs_review/hard_halted/exit_code）全部由 issues 派生。
+    """
+    report = VerificationReport(subject=chip.part_number)
+    _check_v1_v2(chip, report)
+    _check_v3(chip, report, truth)
+    _check_v4(chip, report, footprint)
+    _check_v5(chip, report, footprint)
+    _apply_adjudications(report, adjudications)
+    return report
