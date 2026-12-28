@@ -9,10 +9,10 @@
 
 | 字段 | 当前值 | 说明 |
 |---|---|---|
-| **current_phase** | `Phase 1` | 当前唯一允许执行的阶段（严禁跨阶段执行） |
+| **current_phase** | `Phase 2` | 当前唯一允许执行的阶段（严禁跨阶段执行） |
 | **status** | `READY_FOR_WEAK_MODEL` | 取值：`READY_FOR_WEAK_MODEL` / `WAITING_STRONG_REVIEW` / `FIX_REQUIRED` / `ALL_DONE` |
 | **last_updated_by** | `StrongModel` | 最后更新角色（`StrongModel` / `WeakModel`） |
-| **last_updated_at** | `2026-12-28 20:59` | 最后更新时间 |
+| **last_updated_at** | `2026-12-28 21:23` | 最后更新时间 |
 | **workspace_root** | `D:\Projects\HardwareAgent` | 唯一合法工作区（严禁在外部新建项目目录） |
 
 ---
@@ -22,9 +22,9 @@
 | Phase | 阶段名称 | 状态 | 对应 Git Commit | 强模型放行时间 |
 |---|---|---|---|---|
 | **Phase 0** | 仓库初始化、环境验证与项目骨架搭建 | `APPROVED` | `674691b` | 2026-12-28 20:10 |
-| **Phase 0.5** | **真机 `.eprj3` 格式与 GUI 可行性探针（Spike，风险前置）** | `APPROVED` | 待弱模型提交 `chore(spike): verify EasyEDA Pro 4.1.140 .eprj3 footprint/stencil/rule/region roundtrip` | 2026-12-28 20:59 |
-| **Phase 1** | 数据契约（IR Schema）与核心模型层 | `READY_FOR_WEAK_MODEL` | — | — |
-| **Phase 2** | 确定性数学内核（IPC-7351B/7525 + 符号拆 Unit + 三级分级熔断） | `LOCKED` | — | — |
+| **Phase 0.5** | **真机 `.eprj3` 格式与 GUI 可行性探针（Spike，风险前置）** | `APPROVED` | `f2641e8` | 2026-12-28 20:59 |
+| **Phase 1** | 数据契约（IR Schema）与核心模型层 | `APPROVED` | `feat(models): define strict Pydantic v2 IR, geometry, and verification schemas`（本次提交） | 2026-12-28 21:23 |
+| **Phase 2** | 确定性数学内核（IPC-7351B/7525 + 符号拆 Unit + 三级分级熔断） | `READY_FOR_WEAK_MODEL` | — | — |
 | **Phase 3** | 嘉立创 EDA 4.1.140 原生格式发射器、规则注入与真机 CLI 校验 | `LOCKED` | — | — |
 | **Phase 4** | PDF 定向定位 + 双通道 LLM 提取引擎 + 完整端到端 CLI | `LOCKED` | — | — |
 | **Phase 5** | 单文件交互式 SVG/HTML 审查看板 + 4 大公开测试案例 + `SKILL.md` | `LOCKED` | — | — |
@@ -159,7 +159,7 @@
 ---
 
 ### Phase 1：数据契约（IR Schema）与核心模型层
-- **当前状态**：`READY_FOR_WEAK_MODEL`
+- **当前状态**：`APPROVED`（二审通过，已放行 Phase 2）
 - **强模型开工提醒（务必遵守主方案 §4.1 与 Phase 1 清单）**：
   1. **严格边界**：本阶段**只写** `src/pinseal/models/{__init__,ir,geometry,verification}.py` 与 `tests/test_models.py`；**严禁**提前写 `solvers/`、`verifier/`、`eda/` 发射器或 LLM/PDF 代码。
   2. **字段与单位命名硬约束**：
@@ -175,8 +175,72 @@
   4. **测试与提审门禁**：
      - `tests/test_models.py` 不少于 **15 个单测**，覆盖 JSON 往返序列化、JSON Schema 导出（`model_json_schema()`）、非法公差（`min > max` / 负值）、`extra="forbid"` 拒绝未知字段、非法 `pins_per_side` 之和拦截、三级熔断报告状态一致性；
      - 提审前必跑：`python -m pytest tests/test_doctor.py tests/test_models.py -v` + `python -m ruff check src tests scripts`，将真实输出回写本区块并将 `status` 改为 `WAITING_STRONG_REVIEW`（暂不 commit Phase 1）。
+- **弱模型执行回报**（2026-12-28 21:04 完成，待强模型审查）：
+  - **Phase 0.5 Commit SHA**：`f2641e8`（`chore(spike): verify EasyEDA Pro 4.1.140 .eprj3 footprint/stencil/rule/region roundtrip`，70 文件，`tmp/` 未入库）
+  - **新增/修改文件**（严格遵守边界：仅 models/ 与 tests/）：
+    - `src/pinseal/models/ir.py`：`DimensionRange`（`@model_validator` 强校验 `0<=min<=nom<=max` + 只读 `tolerance_mm`）、`PinSpec`（10 值 `electrical_type` Literal、`evidence_page>=1` 强制、`confidence 0~1`）、`PackageDimsIR`（`pins_per_side` 四边之和==`pin_count`；`has_exposed_pad=True` 强制 `epad_x/epad_y`，`epad_pin_number` 缺省自动取 `str(pin_count+1)`，反向残留字段拒绝）、`DesignRulesIR` + 6 类规则模型（每条规则强制 `evidence_page>=1`；`ThermalViaRule` 含 `board_layers: Literal[2,4,6]=4` 与 `via_in_pad_mode: Literal["resin_plugged_6l","web_placed_or_tented_2l4l","none"]`，默认 `web_placed_or_tented_2l4l` 安全兜底；`DecouplingRule.cap_value` 用含量级前缀字符串如 `"100nF"`）、`PinTableIR`（总数一致 + 编号唯一校验）、`ChipSpecIR` 顶层聚合
+    - `src/pinseal/models/geometry.py`：`PadGeom`（有符号中心坐标）/`StencilAperture`/`ThermalVia`/`FootprintGeom`（含塞孔工艺字段）/`SymbolUnitGeom`（画布单位 `_canvas` 后缀），共享 `PinsealModel` 基类统一 `extra="forbid"`
+    - `src/pinseal/models/verification.py`：`Severity` 4 值 Literal、`CheckIssue`、`VerificationReport`——`hard_halted/halted/needs_review/passed/exit_code` 全部 `@computed_field` 由 `issues` 派生；另加 `mode="wrap"` 前置校验器**剥除输入中的派生键**（伪造 `exit_code` 注入无效，其它未知键仍被 forbid 拒绝）——JSON 往返与防自相矛盾同时成立
+    - `src/pinseal/models/__init__.py`：统一公开导出（26 个符号）
+    - `tests/test_models.py`：**36 个单测**（含参数化），覆盖 JSON 往返、JSON Schema 导出（`additionalProperties=false`）、非法公差（min>max/负值/nom 越界）、`extra="forbid"` 拒绝、`pins_per_side` 之和拦截、EPAD 一致性双向校验、`evidence_page` 溯源强制、三级熔断状态一致性（含 L1 优先级、`add_issue` 状态迁移、派生键防注入）
+  - **自动化验收命令与真实输出**：
+    - `python -m pytest tests/test_doctor.py tests/test_models.py -v` → **`42 passed, 1 warning in 0.88s`**（36 models + 6 doctor；1 条 warning 来自 anyio 插件非项目代码）
+    - `python -m ruff check src tests scripts` → **All checks passed!**（ruff 0.17.8 默认规则集已扩容，新触发的 RUF022/UP037/I001/C408 已全部修复）
+  - **遇到的问题/备注**：
+    1. **`@computed_field` 与 `extra="forbid"` 的序列化回读冲突（已解决）**：computed 派生值会被 `model_dump_json()` 写出，回读时撞 forbid 报 5 个 extra_forbidden。解法：保留 `@computed_field`（满足"派生不可存储"的门禁语义）+ `mode="wrap"` 校验器输入端剥除 `_DERIVED_KEYS`——新增单测 `test_report_derived_keys_not_injectable` 证明伪造状态注入无效。
+    2. ruff 默认规则集较 0.9 时代明显扩容（RUF022 `__all__` 排序、UP037 引号注解、I001 导入排序、C408 dict 字面量），按新规则全部整改，无配置文件调参（保持零 ruff 配置）。
+    3. `PadGeom` 中心坐标为**有符号**值（四方封装两侧必然出现负坐标）；`SymbolUnitGeom` 用 `_canvas` 后缀承载符号画布单位（1 unit=10 mil），不与 mm 混用。
+    4. 遵守协议：**未跨阶段写 solvers/verifier/eda 发射器/LLM/PDF 代码，暂不 commit Phase 1**。
+- **强模型审查结论与纠偏记录**（2026-12-28 21:13 实测复核）：
+  - **肯定项**：Phase 0.5 Commit `f2641e8` 干净；`tests/test_models.py` 36 passed + `ruff check` 0 error；`VerificationReport` 用 `@computed_field` + `mode="wrap"` 剥除派生键的设计非常漂亮（既保 JSON 往返又防伪造注入）。
+  - **审查结果**：**`FIX_REQUIRED`（发现 4 处会直接卡死 Phase 2 的契约缺口与边界问题，须在 Phase 1 锁死前补齐）**：
+    1. **`PinTableIR` 过早拦截 V1/V2 故障（架构级必改）**：`src/pinseal/models/ir.py:232-246` 在 Pydantic 解析期就对 `len(pins) != pin_count_total` 和重复引脚号抛 `ValueError`。但这会导致 Phase 2 `verifier/cross_check.py` 和 Case 4 埋雷反例（缺脚/重脚）及 Phase 4 坏 LLM 提取结果在进校验器前就 `ValidationError` 崩溃，根本无法产出 `V1_PIN_COUNT_MISMATCH` / `V2_PIN_MISSING_OR_DUPLICATE` 与 `VerificationReport(exit_code=2)`！请移除 `PinTableIR._check_pins` 中的解析期硬拒绝，改为保留 `pin_count_total: int = Field(ge=1)`（并可提供只读辅助属性 `duplicate_numbers` 供 Phase 2 使用）。同时在 `ir.py` 顺手补 3 条纯局部物理校验：`PackageDimsIR.pins_per_side` 每边须 `>= 0`；`PowerTrackRule` 须满足 `default_width_mm >= min_width_mm`；`ThermalViaRule` 须满足 `pad_mm > drill_mm`。
+    2. **`geometry.py` 缺失 Phase 1 方案 §2 与 Phase 2 消费必需字段（必改）**：因全局开启 `extra="forbid"`，当前 `geometry.py` 缺少 Phase 2 求解器必须输出的多项模型/字段：
+       - 新增 `PolylineGeom`（`layer: Literal["TOP_SILK", "COURTYARD", "ASSEMBLY", "OUTLINE", "DOCUMENT"]`、`width_mm: float > 0`、`points_mm: list[tuple[float, float]]`、`closed: bool = True`）；
+       - `PadGeom` 补充 `is_exposed_pad: bool = False`（Phase 3 发射器区分散热盘负助焊扩展必需）；
+       - `StencilAperture` 补充 `area_mm2: float | None = None`、`area_ratio: float | None = None`、`aspect_ratio: float | None = None`；
+       - 命名对齐方案提供 `ThermalViaGeom`（可保留 `ThermalVia = ThermalViaGeom` 别名，并校验 `pad_mm > drill_mm`）；
+       - `FootprintGeom` 补充 `silkscreen: list[PolylineGeom] = Field(default_factory=list)`、`courtyard: PolylineGeom | None = None`、`pin1_marker_mm: tuple[float, float] | None = None`、`calc_trace: dict[str, float | str] = Field(default_factory=dict)`（方案要求记录 $Z_{\max}/G_{\min}/X_{\max}/C_L/C_S/C_W/F/P$ 供 HTML 报告展示）、`stencil_summary: dict[str, float | int | str] = Field(default_factory=dict)`；
+       - 新增 `SymbolPinGeom`（`number`, `name`, `electrical_type`, `side: Literal["LEFT", "RIGHT", "TOP", "BOTTOM"]`, `x_canvas`, `y_canvas`, `length_canvas > 0`, `rotation_deg`）与 `SymbolGeom`（`part_number`, `units: list[SymbolUnitGeom]`），并在 `SymbolUnitGeom` 中补全 `pins: list[SymbolPinGeom] = Field(default_factory=list)`（保留 `pin_numbers` 为只读 `@property` 或兼容字段，确保 Phase 2 `symbol_partition.py` 能输出完整引脚坐标且满足 `sum(len(u.pins) for u in symbol.units) == len(pin_table.pins)`）。
+    3. **`verification.py` 补齐 L2 人工裁决模型（必改）**：按方案 Phase 1 第 3 条新增 `AdjudicationItem(pin_or_field: str, chosen_value: str, reviewer_note: str = "")`（`extra="forbid"`），供 Phase 2/4 `--resolve adjudications.json` 使用；在 `CheckIssue` 补充 `category: str = ""` 与 `suggestion: str | None = None`。
+    4. **更新 `__init__.py` 导出与 `tests/test_models.py`**：导出全部新增模型，更新 `PinTableIR` 测试（验证可合法构造含缺脚/重脚的 IR 供 V1/V2 校验器消费），并新增对 `PolylineGeom`、`SymbolPinGeom`/`SymbolGeom`、`FootprintGeom.calc_trace`、`AdjudicationItem` 及负 `pins_per_side` / `pad_mm <= drill_mm` 的单测。
+  - **提审要求**：修完后跑通 `python -m pytest tests/test_doctor.py tests/test_models.py -v` 与 `python -m ruff check src tests scripts`，更新 `PROJECT_STATE.md` 并将状态改回 `WAITING_STRONG_REVIEW`（暂不 commit Phase 1）。
+- **弱模型纠偏修复回报**（2026-12-28 21:17，逐条对应二审 4 项清单）：
+  1. **`PinTableIR` 已改为被动容器**：移除解析期 `_check_pins` 硬拒绝（缺脚/重脚可合法构造，供 Phase 2 熔断器与 Case 4 埋雷消费），新增只读属性 `duplicate_numbers`（V2 消费）与 `count_delta`（V1 消费）；同步补 3 条纯局部物理校验：`pins_per_side` 每边 `>= 0`、`PowerTrackRule.default_width_mm >= min_width_mm`、`ThermalViaRule.pad_mm > drill_mm`。
+  2. **`geometry.py` 已补齐全部 Phase 2 消费契约**：新增 `PolylineGeom`（5 层 Literal + `width_mm>0` + `points_mm` + `closed`）；`PadGeom.is_exposed_pad`；`StencilAperture.area_mm2/area_ratio/aspect_ratio`（IPC-7525 双重验收回填位）；`ThermalViaGeom`（校验 `pad_mm > drill_mm`，保留 `ThermalVia` 别名）；`FootprintGeom.silkscreen/courtyard/pin1_marker_mm/calc_trace/stencil_summary`（`calc_trace` 键如 `Z_max_mm/G_min_mm/X_max_mm/C_L_mm/F_mm/P_mm` 供 HTML 报告）；新增 `SymbolPinGeom` + `SymbolGeom`（`total_pins` 只读属性），`SymbolUnitGeom.pins: list[SymbolPinGeom]` 补全且 `pin_numbers` 改为只读派生 `@property`（兼容早版 API）。
+  3. **`verification.py` 已补 L2 裁决模型**：`AdjudicationItem(pin_or_field, chosen_value, reviewer_note="")`（`extra="forbid"`，供 `--resolve adjudications.json`）；`CheckIssue` 补 `category: str = ""` 与 `suggestion: str | None`。
+  4. **导出与测试已同步**：`__init__.py` 导出扩至 **34 个符号**（含 `ThermalViaGeom` 别名、`SymbolSide`/`PolylineLayer` 类型别名未单独导出但随模型公开）；`tests/test_models.py` 更新为 **49 个用例**（净增 13）：缺脚/重脚合法构造 + `duplicate_numbers`/`count_delta` 断言、负 `pins_per_side`、线宽 default<min、`pad_mm<=drill_mm`（规则+几何双模型）、`PolylineGeom` 往返/零宽拒绝、`is_exposed_pad` + 钢网指标、`FootprintGeom` 富化字段往返（calc_trace/stencil_summary）、`SymbolGeom.total_pins`/`pin_numbers` 派生、`SymbolPinGeom` 零长拒绝、`AdjudicationItem` 往返+forbid、`CheckIssue` 新字段默认值。
+  - **自动化验收命令与真实输出**：
+    - `python -m pytest tests/test_doctor.py tests/test_models.py -v` → **`55 passed, 1 warning in 0.79s`**（49 models + 6 doctor）
+    - `python -m ruff check src tests scripts` → **All checks passed!**
+  - **二审终审结论（2026-12-28 21:23 强模型实测复核）**：**`APPROVED`（通过，由强模型完成 Phase 1 Commit 并放行 Phase 2）**。
+    - 全部 4 项纠偏均已高质量补齐：`PinTableIR` 改为被动容器并暴露 `duplicate_numbers` / `count_delta`；`geometry.py` 完整补齐 `PolylineGeom`、`PadGeom.is_exposed_pad`、`StencilAperture` 指标、`ThermalViaGeom`、`FootprintGeom.silkscreen/courtyard/pin1_marker_mm/calc_trace/stencil_summary`、`SymbolPinGeom`/`SymbolGeom`；`verification.py` 补齐 `AdjudicationItem` 与 `CheckIssue.category/suggestion`；局部物理校验全部落地。
+    - 独立复跑：`python -m pytest tests/test_doctor.py tests/test_models.py -v` → **`55 passed`**；`python -m ruff check src tests scripts` → **All checks passed!**
+
+---
+
+### Phase 2：确定性数学内核（IPC-7351B/7525 + 符号拆 Unit + 三级分级熔断）
+- **当前状态**：`READY_FOR_WEAK_MODEL`
+- **强模型开工提醒（务必严格遵守主方案 §4.2、§4.3 与 Phase 2 清单）**：
+  1. **严格边界**：本阶段**只实现** `src/pinseal/solvers/{__init__,ipc7351,stencil_thermal,symbol_partition}.py`、`src/pinseal/verifier/{__init__,cross_check,truth_adapters}.py` 及对应 4 个测试文件 `tests/test_{ipc7351,stencil_thermal,symbol_partition,verifier}.py`；**严禁**导入任何 LLM SDK、PDF 库或发网络请求，也不要写 `eda/` 发射器代码。
+  2. **坐标系与 JEDEC 引脚顺序铁律**：
+     - PCB/封装坐标系已由 Phase 0.5 实证为 **Y-up（`+Y` 向上，`-Y` 向下）**，单位 **mm**；
+     - 四方封装（LQFP/QFN）严格 **JEDEC 逆时针（CCW）**：Pin 1 位于**左侧最上方**（左侧 `+Y → -Y` → 底侧 `-X → +X` → 右侧 `-Y → +Y` → 顶侧 `+X → -X`）；双列封装（SOIC/HTSSOP/DFN）左侧从上到下 `1..N/2`、右侧从下到上 `N/2+1..N`；
+     - 丝印框必须自动避让焊盘 `≥ 0.20 mm`，附带 `pin1_marker_mm` 极性标与 IPC Courtyard，并将 $Z_{\max}, G_{\min}, X_{\max}, C_L, C_S, C_W, F, P$ 全部写入 `FootprintGeom.calc_trace`！
+  3. **IPC-7525 分块钢网与嘉立创 2/4/6 层盘中孔策略**：
+     - 严格满足覆盖率 `∈ [0.50, 0.80]`（默认目标 `0.60`）、筋宽 `≥ 0.25 mm`、面积比 `≥ 0.66`、宽高比 `≥ 1.50`，并回填每颗 `StencilAperture` 的 `area_mm2/area_ratio/aspect_ratio` 与 `FootprintGeom.stencil_summary`；
+     - 过孔阵支持 `board_layers: 2/4/6` 与 `via_in_pad_mode`：`6L + resin_plugged_6l` 均匀阵列；`2L/4L + web_placed_or_tented_2l4l` 优先排布在分块钢网**筋位（Web）十字交叉处**并配合 verifier 产出显著 `WARNING`；`none` 返回空列表。
+  4. **多 Unit 符号拆分守恒**：
+     - `build_symbol_layout(pin_table, part_number="", max_pins_per_unit=36) -> SymbolGeom`；
+     - 所有引脚坐标严格对齐 `10` 画布单位网格，绝不重叠、绝不漏脚（`symbol.total_pins == len(pin_table.pins)` 且编号集合 100% 守恒）。
+  5. **V1~V5 交叉校验 + 三级分级熔断 + `--resolve` 裁决放行**：
+     - L1 硬熔断（`ERROR`, Exit Code 2，不可绕过）：`V1_PIN_COUNT_MISMATCH`、`V2_PIN_MISSING_OR_DUPLICATE`、`V3_POWER_OR_TRUTH_CONFLICT`、`V4_PACKAGE_DIM_INCONSISTENT`、`V5_IPC_PROCESS_VIOLATION`（阻焊桥 `< 0.10 mm` 或钢网面积比 `< 0.66` / 宽高比 `< 1.50` / 覆盖率超 `[0.50, 0.80]`）；
+     - L2 软熔断（`REVIEW_REQUIRED`, Exit Code 3）：`V3_IO_NAME_DIFF`（普通 IO 拼写差异），支持传入 `adjudications: list[AdjudicationItem]` 人工签字后降级放行（Exit Code 0）；
+     - L3 警告（`WARNING`, Exit Code 0）：阻焊桥 `0.10–0.15 mm` 警戒、2/4 层板盘中孔工艺/费用警示、复用功能顺序差异。
+  6. **实值单测与提审门禁**：
+     - 用真实 `STM32G431CBT6 (LQFP-48, 7x7mm, 0.5mm pitch)` 与 `ESP32-S3 (QFN-56, 7x7mm, 0.4mm pitch, 4x4mm EPAD)` 手算真值断言焊盘尺寸/坐标误差 `< 0.02 mm`、ESP32-S3 阻焊桥 `≥ 0.16 mm`、4×4mm EPAD 3×3 钢网覆盖率/面积比达标，且全部 3 类埋雷反例精准触发 L1 硬熔断 + 1 例 L2 `--resolve` 放行闭环；
+     - 提审前必跑：`python -m pytest -v` + `python -m ruff check src tests scripts`，将真实输出回写本区块并将 `status` 改为 `WAITING_STRONG_REVIEW`（暂不 commit Phase 2）。
 - **弱模型执行回报**（完成后由弱模型填写）：
-  - **Phase 0.5 Commit SHA**：_（待填写）_
   - **新增/修改文件**：_（待填写）_
   - **自动化验收命令与真实输出**：_（待填写）_
   - **遇到的问题/备注**：_（待填写）_
@@ -186,4 +250,4 @@
 
 ---
 
-*(后续 Phase 2 ~ Phase 6 区块将在上一阶段放行时由强模型自动追加，避免弱模型提前误读)*
+*(后续 Phase 3 ~ Phase 6 区块将在上一阶段放行时由强模型自动追加，避免弱模型提前误读)*
