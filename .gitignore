@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+
+# 测试与工具缓存
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# 临时输出（探针 / 生成物）
+tmp/
+out/
+
+# 机密与密钥（严禁提交任何 API Key）
+.env
+.env.*
+*.key
+models.yaml
+
+# 大文件策略：PDF 一律不入库
+*.pdf

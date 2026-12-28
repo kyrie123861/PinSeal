@@ -1,0 +1,31 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "pinseal"
+version = "0.1.0"
+description = "PinSeal 芯印：芯片手册零容错建库与规则 Agent（嘉立创EDA AI生态热身赛）"
+requires-python = ">=3.11"
+dependencies = [
+    "pydantic>=2.10",
+    "pymupdf>=1.25",
+    "jinja2>=3.1",
+    "openai>=1.60",
+    "httpx>=0.28",
+    "jsonschema>=4.23",
+    "typer>=0.15",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3",
+    "pytest-cov>=6.0",
+    "ruff>=0.9",
+]
+
+[project.scripts]
+pinseal = "pinseal.cli:app"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/pinseal"]
