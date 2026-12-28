@@ -65,7 +65,7 @@
 1. **三套完全不同的长度单位体系（绝不可混用！）**：
    - `FOOTPRINT` 与 `PCB` 图元坐标/焊盘/线宽/孔径：**全部是 `mil`**（`1 mm = 1000 / 25.4 ≈ 39.3700787 mil`），**即使 `CANVAS.unit` 写着 `"mm"`，数据依然是 `mil`**！
    - `SYMBOL` 与 `SCH_PAGE` 坐标：**全部是画布单位（`1 单位 = 10 mil`）**，Y 轴向上为正（Y-up）。
-   - `TRuleContext`（设计规则内容对象）：**全部是编辑器内部单位（`1 单位 = 10 mil = 0.254 mm`）**！例如 0.2 mm（7.874 mil）的走线宽在 `TRuleContext` 中写 `0.7874`，而在 `TPcbLine.width` 中写 `7.874`！
+   - `TRuleContext`（设计规则内容对象，**Phase 0.5 真机 DRC 实测修订**）：**盘上 `.epcb2` 长度数值实为 `1 unit = 1 mil`**（`unit: "mil"`，与 `TPcbPad`/`TPcbLine` 同样按 `mm_to_mil` 写入；已通过 15 mil vs 25 mil 导线触发 `probeTrack` 实证，官方 `doc format TRuleContext` 中“1 unit = 10 mil”注释已过时，仅编辑器加载进内部 DRC 引擎时才 ÷10）！
 2. **容器文件行语法（`.esch2` / `.epcb2`）**：
    - 每行格式：`{"type":"TYPE","ticket":N,"id":"..."}||{body}|`（仅 `DOCHEAD` 无 `id`）。
    - **行结束符**：必须纯 **LF（`\n`）**，禁止 CRLF（`\r\n`）。
@@ -530,7 +530,7 @@ python -m pytest tests/test_ipc7351.py tests/test_stencil_thermal.py tests/test_
 #### 弱模型执行清单（步步到位）
 1. **先查询后编码（防格式漂移）**：弱模型写 `emitter_*.py` 前，先运行一条探针脚本把本机 `lceda-pro doc format --class-name <Type>` 的关键类型（`TMSymbol`, `TSchPin`, `TSchAttr`, `TMFootprint`, `TPcbPad`, `TPcbFill`, `TPcbPoly`, `TPcbVia`, `TPcbRegion`, `TRuleWire`, `TRuleSelectorWire`, `TMDevice`）保存到 `docs/lceda_4.1.140_schemas/` 备查。
 2. 实现 `src/pinseal/eda/units.py` 与 `record_writer.py`：
-   - 精确封装 `mm_to_mil(mm)`, `mm_to_rule_internal(mm)`（`1 unit = 10 mil = 0.254 mm`）, `new_hex16()`, `new_hex32()`。
+   - 精确封装 `mm_to_mil(mm)`（用于 `FOOTPRINT`/`PCB` 图元及 `.epcb2` 盘上 `TRuleContext` `unit:"mil"` 规则值，**严禁再除以 10**）、`mm_to_sch_canvas(mm)`（`1 unit = 10 mil`）、`new_hex16()`、`new_hex32()`。
    - `RecordStreamWriter` 强制保证：纯 `\n` 换行、除最后一行外每行尾带 `|`、`ticket` 单调递增、`DOCHEAD` 无 `id`、`DEVICE/CONFIG/SCH` 不输出 `CANVAS`。
 3. 实现 `emitter_symbol.py`、`emitter_footprint.py`、`emitter_device.py`：
    - `emitter_footprint.py` 必须严格遵守 **2.2 节第 4/5/6 条**：
@@ -541,7 +541,7 @@ python -m pytest tests/test_ipc7351.py tests/test_stencil_thermal.py tests/test_
      - 丝印在 `layerId: 3`、Courtyard 在 `layerId: 48`（使用折线 `POLY` `[x0,y0,"L",...]`）
 4. 实现 `rule_injector.py`（严格按三档分类诚实落地，直接复用 Phase 0.5 探针验证通过的记录模板）：
    - **Tier 1（原生 DRC 硬执行）**：
-     - **差分对规则** → `NET` 标记 `differentialName` + `RULE`（`id: ["RULE","DIFFER_ENTAIL","<name>"]`，`10 mil` 内部单位）+ `RULE_SELECTOR`
+     - **差分对规则** → `.ecfg`（SCH 域）写 `DIFFERENTIAL_PAIR` + `.epcb2` 写 `NET`（标记 `differentialName`）+ `RULE`（`id: ["RULE","DIFFER_ENTAIL","<name>"]`，`unit: "mil"`，盘上 `1 unit = 1 mil`）+ `RULE_SELECTOR`
      - **大电流电源线宽规则** → `RULE`（`id: ["RULE","TRACK","<name>"]`）+ `RULE_SELECTOR`
      - **RF / 晶振禁布区** → `REGION`（`regionType: "PROHIBIT"`, `prohibitType: ["COPPER","TRACK","VIA"]`, **`width > 0`**, 嵌套 `path`）
    - **Tier 2（物理几何实体直写）**：Layer 7 `TOP_PASTE_MASK` 分块钢网 `FILL`、`TPcbVia` 散热过孔阵（按 2/4/6 层工艺策略生成）。
@@ -561,7 +561,7 @@ python -m pytest tests/test_eda_emitter.py tests/test_lceda_cli_validate.py -v
 #### 强模型（我）审查门禁 Checklist
 - [ ] **最高优先级真机核验**：检查 `lceda-pro format validate` 的真实输出 JSON，确认 `.esch2` 与 `.epcb2` 均为 **`value.ok: true` 且 `errors == 0`**！
 - [ ] **人工在嘉立创 EDA GUI 打开一次生成的 `.eprj3`**：肉眼确认 QFN-56 焊盘方向、Pin 1 标识、Layer 7 分块钢网窗口、散热过孔、Keepout 区域、多 Unit 符号完全正确且不乱码/不偏移！
-- [ ] 检查 `TRuleContext` 里的数值是否确实除以 `0.254`（1 内部单位 = 10 mil），没有和 `TPcbPad` 的 `mil` 单位写混！
+- [ ] 检查 `TRuleContext` 盘上数值是否按 Phase 0.5 真机 DRC 终审口径写为 **`1 unit = 1 mil`**（`unit: "mil"`，不除以 10），且 `getCurrentRuleConfiguration()` 逐值读回零偏差！
 - [ ] 检查 `lceda_cli.py` 是否在异常路径下也一定关闭了 CLI session（`--destroy`）？
 - [ ] **Git Commit**：`feat(eda): emit EasyEDA Pro 4.1.140 native .eprj3/symbol/footprint/rules and pass CLI format validate`
 
