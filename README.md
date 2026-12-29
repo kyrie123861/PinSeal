@@ -33,8 +33,8 @@
 | **Phase 2** | 确定性数学内核（IPC-7351B/7525 + 多 Unit 符号拆分 + V1~V5 熔断器，107 项单测通过） | ✅ 已完成并验收 |
 | **Phase 3** | 嘉立创 4.1.140 原生格式发射器、三档规则注入与真机 CLI 校验（163 项单测与真机 DRC 读回全绿） | ✅ 已完成并验收 |
 | **Phase 4** | PDF 定向定位 + 异构双通道 LLM 提取 + 完整端到端 CLI（191 项单测通过） | ✅ 已完成并验收 |
-| **Phase 5** | 单文件交互式 SVG/HTML 审查看板 + 公开测试案例 + `SKILL.md` | 🚧 即将开工 |
-| **Phase 6** | 多厂商大模型横向实测矩阵、`ACCEPTANCE.md` 与赛事交付 | ⏳ 待开发 |
+| **Phase 5** | 单文件零外链交互式 SVG/HTML 审查看板 + 4 大原厂真值公开案例 + 标准 `SKILL.md`（209 项测试全绿） | ✅ 已完成并验收 |
+| **Phase 6** | 多厂商大模型横向实测矩阵、`ACCEPTANCE.md` 与赛事交付 | 🚧 即将开工 |
 
 完整技术规格与分阶段验收标准详见：[PinSeal-全流程开发与分阶段验收方案.md](./PinSeal-全流程开发与分阶段验收方案.md)；阶段实测格式沉淀详见：[docs/lceda_4.1.140_spike_findings.md](./docs/lceda_4.1.140_spike_findings.md)。
 
@@ -59,6 +59,12 @@ python -m pinseal --help
 # 运行全部单元测试与真机 CLI 门禁
 python -m pytest -v
 
+# 一键复现 4 大离线公开案例（自动产出 .eprj3 与零外链交互式 audit_report.html）
+.\cases\case01_stm32g431_lqfp48\run.ps1
+.\cases\case02_esp32s3_qfn56\run.ps1
+.\cases\case03_bq25895_wqfn24\run.ps1
+.\cases\case04_fault_injection\run.ps1
+
 # 运行嘉立创 EDA 4.1.140 真机格式与 DRC 探针
 python scripts/spike_eprj3_probe.py --out tmp/spike_probe --verify-cli
 ```
@@ -82,10 +88,10 @@ PinSeal/
 ├── docs/
 │   ├── lceda_4.1.140_schemas/      # 从本机 4.1.140 提取的离线格式定义（66 份）
 │   └── lceda_4.1.140_spike_findings.md
-├── tests/                  # 单元测试与真机集成测试
-├── cases/                  # 公开测试案例（Phase 5 填充）
+├── tests/                  # 单元测试与真机集成测试（209 项）
+├── cases/                  # 4 大公开可复现案例（STM32G431 / ESP32-S3 / BQ25895 / L1&L2 故障注入）
 ├── benchmarks/             # 多模型横向测评（Phase 6 填充）
-└── skill/                  # 标准 Agent Skill（Phase 5 填充）
+└── skill/                  # 标准 Agent Skill（SKILL.md + 3 份硬件/格式速查手册）
 ```
 
 ---
