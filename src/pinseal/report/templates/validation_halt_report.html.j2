@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PinSeal 芯印熔断报告 · {{ code }}</title>
+<style>
+  :root {
+    --bg: #0f172a;
+    --surface: #1e293b;
+    --surface-2: #0b1120;
+    --border: #334155;
+    --text: #f1f5f9;
+    --muted: #94a3b8;
+    --err: #ef4444;
+    --mono: "JetBrains Mono", "Cascadia Code", ui-monospace, Consolas, monospace;
+    --sans: "Inter", "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 24px; background: var(--bg); color: var(--text);
+    font-family: var(--sans); line-height: 1.5; font-size: 14px;
+  }
+  .container { max-width: 1080px; margin: 0 auto; display: flex; flex-direction: column; gap: 20px; }
+  .hero {
+    background: linear-gradient(135deg, #1e293b 0%, #0f172a 100%);
+    border: 1px solid var(--border); border-radius: 12px; padding: 20px 24px;
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 16px;
+  }
+  .hero h1 { margin: 0 0 6px 0; font-size: 22px; }
+  .hero .subtitle { color: var(--muted); font-family: var(--mono); font-size: 13px; }
+  .badge {
+    display: inline-flex; align-items: center; gap: 6px; padding: 6px 14px;
+    border-radius: 999px; font-weight: 700; font-size: 13px; font-family: var(--mono);
+  }
+  .badge-HARD_HALTED { background: rgba(239,68,68,0.2); color: #f87171; border: 1px solid #ef4444; }
+  .halt-banner {
+    border-radius: 10px; padding: 16px 20px;
+    background: rgba(239,68,68,0.12); border: 1px solid #ef4444;
+  }
+  .card {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 18px 20px;
+  }
+  .card h2 {
+    margin: 0 0 12px 0; font-size: 16px; border-bottom: 1px solid var(--border); padding-bottom: 8px;
+  }
+  .pill-ERROR {
+    display: inline-block; padding: 2px 7px; border-radius: 999px; font-size: 11px;
+    font-family: var(--mono); font-weight: 700; background: rgba(239,68,68,0.22); color: #fca5a5;
+  }
+  pre {
+    margin: 8px 0 0 0; padding: 12px; background: var(--surface-2); border: 1px solid var(--border);
+    border-radius: 8px; font-family: var(--mono); font-size: 12px; white-space: pre-wrap; word-break: break-word;
+  }
+  footer { text-align: center; color: var(--muted); font-size: 12px; padding: 8px 0; }
+</style>
+</head>
+<body>
+<div class="container">
+  <section class="hero">
+    <div>
+      <h1>PinSeal 芯印 · 零容错熔断审查报告</h1>
+      <div class="subtitle">Subject: {{ report.subject }} | Rule Code: {{ code }}</div>
+    </div>
+    <span class="badge badge-HARD_HALTED">{{ gate_label }}</span>
+  </section>
+
+  <section class="halt-banner" id="halt-alert">
+    <strong>⛔ L1 硬熔断已触发（Exit Code 2）：输入 IR / 提取数据未通过确定性 Schema 校验，严禁生成任何 .eprj3 / .esch2 / .epcb2 工程文件！</strong>
+  </section>
+
+  <section class="card">
+    <h2>拦截明细（{{ report.issues|length }} 条）</h2>
+    {% for issue in report.issues %}
+      <div style="margin-bottom:14px;">
+        <span class="pill-ERROR">{{ issue.code }}</span>
+        <span style="color:var(--muted);font-family:var(--mono);font-size:12px;margin-left:6px;">{{ issue.category }}</span>
+        <pre>{{ issue.message }}</pre>
+      </div>
+    {% endfor %}
+  </section>
+
+  <footer>PinSeal（芯印） · 嘉立创 EDA 4.1.140 零容错建库与规则提取工厂 · 单文件离线审查报告</footer>
+</div>
+</body>
+</html>

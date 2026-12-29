@@ -5,8 +5,10 @@
 *.ecfg text eol=lf
 *.evar text eol=lf
 
-# 源码与文档统一 LF，避免跨平台 diff 噪音
+# 源码与文档统一 LF，避免跨平台 diff 噪音（*.sh 防 Bash/WSL CRLF 报错）
 *.py text eol=lf
+*.sh text eol=lf
+*.j2 text eol=lf
 *.md text eol=lf
 *.toml text eol=lf
 *.json text eol=lf

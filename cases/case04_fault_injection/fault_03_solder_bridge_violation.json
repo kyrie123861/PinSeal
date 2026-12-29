@@ -1,0 +1,1047 @@
+{
+  "part_number": "ESP32-S3",
+  "functional_title": "2.4 GHz Wi-Fi + BLE 5 Dual-Core SoC",
+  "package": {
+    "package_name": "QFN-56_7x7mm_P0.4mm",
+    "family": "QFN",
+    "pin_count": 56,
+    "has_exposed_pad": true,
+    "epad_pin_number": "57",
+    "pitch_mm": 0.4,
+    "body_x": {
+      "min_mm": 6.9,
+      "nom_mm": 7.0,
+      "max_mm": 7.1
+    },
+    "body_y": {
+      "min_mm": 6.9,
+      "nom_mm": 7.0,
+      "max_mm": 7.1
+    },
+    "span_x": {
+      "min_mm": 6.9,
+      "nom_mm": 7.0,
+      "max_mm": 7.1
+    },
+    "span_y": {
+      "min_mm": 6.9,
+      "nom_mm": 7.0,
+      "max_mm": 7.1
+    },
+    "lead_width": {
+      "min_mm": 0.3,
+      "nom_mm": 0.32,
+      "max_mm": 0.34
+    },
+    "lead_length": {
+      "min_mm": 0.3,
+      "nom_mm": 0.35,
+      "max_mm": 0.4
+    },
+    "epad_x": {
+      "min_mm": 3.9,
+      "nom_mm": 4.0,
+      "max_mm": 4.1
+    },
+    "epad_y": {
+      "min_mm": 3.9,
+      "nom_mm": 4.0,
+      "max_mm": 4.1
+    },
+    "pins_per_side": [
+      14,
+      14,
+      14,
+      14
+    ],
+    "density_level": "B",
+    "evidence_page": 65
+  },
+  "pin_table": {
+    "pin_count_total": 57,
+    "pins": [
+      {
+        "number": "1",
+        "name": "LNA_IN",
+        "alt_functions": [
+          "RF_ANT"
+        ],
+        "electrical_type": "ANALOG",
+        "bank": "RF",
+        "voltage_domain": "VDD3P3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 16,
+        "evidence_quote": "ESP32-S3 Datasheet v2.2 Table 2-1 pin 1: LNA_IN",
+        "confidence": 1.0
+      },
+      {
+        "number": "2",
+        "name": "VDD3P3_1",
+        "alt_functions": [
+          "VDD3P3"
+        ],
+        "electrical_type": "POWER_IN",
+        "bank": "POWER",
+        "voltage_domain": "VDD3P3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 16,
+        "evidence_quote": "ESP32-S3 Datasheet v2.2 Table 2-1 pin 2: VDD3P3_1",
+        "confidence": 1.0
+      },
+      {
+        "number": "3",
+        "name": "VDD3P3_2",
+        "alt_functions": [
+          "VDD3P3"
+        ],
+        "electrical_type": "POWER_IN",
+        "bank": "POWER",
+        "voltage_domain": "VDD3P3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 16,
+        "evidence_quote": "ESP32-S3 Datasheet v2.2 Table 2-1 pin 3: VDD3P3_2",
+        "confidence": 1.0
+      },
+      {
+        "number": "4",
+        "name": "CHIP_PU",
+        "alt_functions": [
+          "EN"
+        ],
+        "electrical_type": "INPUT",
+        "bank": "SYSTEM",
+        "voltage_domain": "VDD3P3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 16,
+        "evidence_quote": "ESP32-S3 Datasheet v2.2 Table 2-1 pin 4: CHIP_PU",
+        "confidence": 1.0
+      },
+      {
+        "number": "5",
+        "name": "GPIO0",
+        "alt_functions": [
+          "RTC_GPIO0",
+          "BOOT_MODE"
+        ],
+        "electrical_type": "BOOT_STRAP",
+        "bank": "SYSTEM",
+        "voltage_domain": "VDD3P3",
+        "five_volt_tolerant": null,
+        "strapping_note": "Strapping pin: pull-up 10k for SPI Boot; pull-down for Joint Download Boot",
+        "evidence_page": 16,
+        "evidence_quote": "ESP32-S3 Datasheet v2.2 Table 2-1 pin 5: GPIO0",
+        "confidence": 1.0
+      },
+      {
+        "number": "6",
+        "name": "GPIO1",
+        "alt_functions": [
+          "RTC_GPIO1",
+          "TOUCH1",
+          "ADC1_CH0"
+        ],
+        "electrical_type": "BIDIR",
+        "bank": "GPIO_RTC",
+        "voltage_domain": "VDD3P3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 16,
+        "evidence_quote": "ESP32-S3 Datasheet v2.2 Table 2-1 pin 6: GPIO1",
+        "confidence": 1.0
+      },
+      {
+        "number": "7",
+        "name": "GPIO2",
+        "alt_functions": [
+          "RTC_GPIO2",
+          "TOUCH2",
+          "ADC1_CH1"
+        ],
+        "electrical_type": "BIDIR",
+        "bank": "GPIO_RTC",
+        "voltage_domain": "VDD3P3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 16,
+        "evidence_quote": "ESP32-S3 Datasheet v2.2 Table 2-1 pin 7: GPIO2",
+        "confidence": 1.0
+      },
+      {
+        "number": "8",
+        "name": "GPIO3",
+        "alt_functions": [
+          "RTC_GPIO3",
+          "TOUCH3",
+          "ADC1_CH2"
+        ],
+        "electrical_type": "BOOT_STRAP",
+        "bank": "SYSTEM",
+        "voltage_domain": "VDD3P3",
+        "five_volt_tolerant": null,
+        "strapping_note": "Strapping pin: JTAG signal source selection",
+        "evidence_page": 16,
+        "evidence_quote": "ESP32-S3 Datasheet v2.2 Table 2-1 pin 8: GPIO3",
+        "confidence": 1.0
+      },
+      {
+        "number": "9",
+        "name": "GPIO4",
+        "alt_functions": [
+          "RTC_GPIO4",
+          "TOUCH4",
+          "ADC1_CH3"
+        ],
+        "electrical_type": "BIDIR",
+        "bank": "GPIO_RTC",
+        "voltage_domain": "VDD3P3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 16,
+        "evidence_quote": "ESP32-S3 Datasheet v2.2 Table 2-1 pin 9: GPIO4",
+        "confidence": 1.0
+      },
+      {
+        "number": "10",
+        "name": "GPIO5",
+        "alt_functions": [
+          "RTC_GPIO5",
+          "TOUCH5",
+          "ADC1_CH4"
+        ],
+        "electrical_type": "BIDIR",
+        "bank": "GPIO_RTC",
+        "voltage_domain": "VDD3P3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 16,
+        "evidence_quote": "ESP32-S3 Datasheet v2.2 Table 2-1 pin 10: GPIO5",
+        "confidence": 1.0
+      },
+      {
+        "number": "11",
+        "name": "GPIO6",
+        "alt_functions": [
+          "RTC_GPIO6",
+          "TOUCH6",
+          "ADC1_CH5"
+        ],
+        "electrical_type": "BIDIR",
+        "bank": "GPIO_RTC",
+        "voltage_domain": "VDD3P3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 16,
+        "evidence_quote": "ESP32-S3 Datasheet v2.2 Table 2-1 pin 11: GPIO6",
+        "confidence": 1.0
+      },
+      {
+        "number": "12",
+        "name": "GPIO7",
+        "alt_functions": [
+          "RTC_GPIO7",
+          "TOUCH7",
+          "ADC1_CH6"
+        ],
+        "electrical_type": "BIDIR",
+        "bank": "GPIO_RTC",
+        "voltage_domain": "VDD3P3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 16,
+        "evidence_quote": "ESP32-S3 Datasheet v2.2 Table 2-1 pin 12: GPIO7",
+        "confidence": 1.0
+      },
+      {
+        "number": "13",
+        "name": "GPIO8",
+        "alt_functions": [
+          "RTC_GPIO8",
+          "TOUCH8",
+          "ADC1_CH7"
+        ],
+        "electrical_type": "BIDIR",
+        "bank": "GPIO_RTC",
+        "voltage_domain": "VDD3P3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 16,
+        "evidence_quote": "ESP32-S3 Datasheet v2.2 Table 2-1 pin 13: GPIO8",
+        "confidence": 1.0
+      },
+      {
+        "number": "14",
+        "name": "GPIO9",
+        "alt_functions": [
+          "RTC_GPIO9",
+          "TOUCH9",
+          "ADC1_CH8",
+          "FSPIHD"
+        ],
+        "electrical_type": "BIDIR",
+        "bank": "GPIO_RTC",
+        "voltage_domain": "VDD3P3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 16,
+        "evidence_quote": "ESP32-S3 Datasheet v2.2 Table 2-1 pin 14: GPIO9",
+        "confidence": 1.0
+      },
+      {
+        "number": "15",
+        "name": "GPIO10",
+        "alt_functions": [
+          "RTC_GPIO10",
+          "TOUCH10",
+          "ADC1_CH9",
+          "FSPICS0"
+        ],
+        "electrical_type": "BIDIR",
+        "bank": "GPIO_RTC",
+        "voltage_domain": "VDD3P3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 16,
+        "evidence_quote": "ESP32-S3 Datasheet v2.2 Table 2-1 pin 15: GPIO10",
+        "confidence": 1.0
+      },
+      {
+        "number": "16",
+        "name": "GPIO11",
+        "alt_functions": [
+          "RTC_GPIO11",
+          "TOUCH11",
+          "ADC2_CH0",
+          "FSPID"
+        ],
+        "electrical_type": "BIDIR",
+        "bank": "GPIO_RTC",
+        "voltage_domain": "VDD3P3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 16,
+        "evidence_quote": "ESP32-S3 Datasheet v2.2 Table 2-1 pin 16: GPIO11",
+        "confidence": 1.0
+      },
+      {
+        "number": "17",
+        "name": "GPIO12",
+        "alt_functions": [
+          "RTC_GPIO12",
+          "TOUCH12",
+          "ADC2_CH1",
+          "FSPICLK"
+        ],
+        "electrical_type": "BIDIR",
+        "bank": "GPIO_RTC",
+        "voltage_domain": "VDD3P3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 16,
+        "evidence_quote": "ESP32-S3 Datasheet v2.2 Table 2-1 pin 17: GPIO12",
+        "confidence": 1.0
+      },
+      {
+        "number": "18",
+        "name": "GPIO13",
+        "alt_functions": [
+          "RTC_GPIO13",
+          "TOUCH13",
+          "ADC2_CH2",
+          "FSPIQ"
+        ],
+        "electrical_type": "BIDIR",
+        "bank": "GPIO_RTC",
+        "voltage_domain": "VDD3P3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 16,
+        "evidence_quote": "ESP32-S3 Datasheet v2.2 Table 2-1 pin 18: GPIO13",
+        "confidence": 1.0
+      },
+      {
+        "number": "19",
+        "name": "GPIO14",
+        "alt_functions": [
+          "RTC_GPIO14",
+          "TOUCH14",
+          "ADC2_CH3",
+          "FSPIWP"
+        ],
+        "electrical_type": "BIDIR",
+        "bank": "GPIO_RTC",
+        "voltage_domain": "VDD3P3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 17,
+        "evidence_quote": "ESP32-S3 Datasheet v2.2 Table 2-1 pin 19: GPIO14",
+        "confidence": 1.0
+      },
+      {
+        "number": "20",
+        "name": "VDD3P3_RTC",
+        "alt_functions": [],
+        "electrical_type": "POWER_IN",
+        "bank": "POWER",
+        "voltage_domain": "VDD3P3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 17,
+        "evidence_quote": "ESP32-S3 Datasheet v2.2 Table 2-1 pin 20: VDD3P3_RTC",
+        "confidence": 1.0
+      },
+      {
+        "number": "21",
+        "name": "XTAL_32K_P",
+        "alt_functions": [
+          "GPIO15",
+          "RTC_GPIO15",
+          "ADC2_CH4"
+        ],
+        "electrical_type": "CLOCK",
+        "bank": "SYSTEM",
+        "voltage_domain": "VDD3P3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 17,
+        "evidence_quote": "ESP32-S3 Datasheet v2.2 Table 2-1 pin 21: XTAL_32K_P",
+        "confidence": 1.0
+      },
+      {
+        "number": "22",
+        "name": "XTAL_32K_N",
+        "alt_functions": [
+          "GPIO16",
+          "RTC_GPIO16",
+          "ADC2_CH5"
+        ],
+        "electrical_type": "CLOCK",
+        "bank": "SYSTEM",
+        "voltage_domain": "VDD3P3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 17,
+        "evidence_quote": "ESP32-S3 Datasheet v2.2 Table 2-1 pin 22: XTAL_32K_N",
+        "confidence": 1.0
+      },
+      {
+        "number": "23",
+        "name": "GPIO17",
+        "alt_functions": [
+          "RTC_GPIO17",
+          "U1TXD",
+          "ADC2_CH6"
+        ],
+        "electrical_type": "BIDIR",
+        "bank": "GPIO_RTC",
+        "voltage_domain": "VDD3P3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 17,
+        "evidence_quote": "ESP32-S3 Datasheet v2.2 Table 2-1 pin 23: GPIO17",
+        "confidence": 1.0
+      },
+      {
+        "number": "24",
+        "name": "GPIO18",
+        "alt_functions": [
+          "RTC_GPIO18",
+          "U1RXD",
+          "ADC2_CH7"
+        ],
+        "electrical_type": "BIDIR",
+        "bank": "GPIO_RTC",
+        "voltage_domain": "VDD3P3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 17,
+        "evidence_quote": "ESP32-S3 Datasheet v2.2 Table 2-1 pin 24: GPIO18",
+        "confidence": 1.0
+      },
+      {
+        "number": "25",
+        "name": "GPIO19",
+        "alt_functions": [
+          "RTC_GPIO19",
+          "USB_D-",
+          "ADC2_CH8"
+        ],
+        "electrical_type": "BIDIR",
+        "bank": "USB",
+        "voltage_domain": "VDD3P3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 17,
+        "evidence_quote": "ESP32-S3 Datasheet v2.2 Table 2-1 pin 25: GPIO19",
+        "confidence": 1.0
+      },
+      {
+        "number": "26",
+        "name": "GPIO20",
+        "alt_functions": [
+          "RTC_GPIO20",
+          "USB_D+",
+          "ADC2_CH9"
+        ],
+        "electrical_type": "BIDIR",
+        "bank": "USB",
+        "voltage_domain": "VDD3P3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 17,
+        "evidence_quote": "ESP32-S3 Datasheet v2.2 Table 2-1 pin 26: GPIO20",
+        "confidence": 1.0
+      },
+      {
+        "number": "27",
+        "name": "GPIO21",
+        "alt_functions": [
+          "RTC_GPIO21"
+        ],
+        "electrical_type": "BIDIR",
+        "bank": "GPIO_RTC",
+        "voltage_domain": "VDD3P3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 17,
+        "evidence_quote": "ESP32-S3 Datasheet v2.2 Table 2-1 pin 27: GPIO21",
+        "confidence": 1.0
+      },
+      {
+        "number": "28",
+        "name": "SPICS1",
+        "alt_functions": [
+          "GPIO26"
+        ],
+        "electrical_type": "BIDIR",
+        "bank": "SPI_FLASH",
+        "voltage_domain": "VDD_SPI",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 17,
+        "evidence_quote": "ESP32-S3 Datasheet v2.2 Table 2-1 pin 28: SPICS1",
+        "confidence": 1.0
+      },
+      {
+        "number": "29",
+        "name": "VDD_SPI",
+        "alt_functions": [
+          "SPI_PWR"
+        ],
+        "electrical_type": "POWER_OUT",
+        "bank": "POWER",
+        "voltage_domain": "VDD3P3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 17,
+        "evidence_quote": "ESP32-S3 Datasheet v2.2 Table 2-1 pin 29: VDD_SPI",
+        "confidence": 1.0
+      },
+      {
+        "number": "30",
+        "name": "SPIHD",
+        "alt_functions": [
+          "GPIO27"
+        ],
+        "electrical_type": "BIDIR",
+        "bank": "SPI_FLASH",
+        "voltage_domain": "VDD_SPI",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 17,
+        "evidence_quote": "ESP32-S3 Datasheet v2.2 Table 2-1 pin 30: SPIHD",
+        "confidence": 1.0
+      },
+      {
+        "number": "31",
+        "name": "SPIWP",
+        "alt_functions": [
+          "GPIO28"
+        ],
+        "electrical_type": "BIDIR",
+        "bank": "SPI_FLASH",
+        "voltage_domain": "VDD_SPI",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 17,
+        "evidence_quote": "ESP32-S3 Datasheet v2.2 Table 2-1 pin 31: SPIWP",
+        "confidence": 1.0
+      },
+      {
+        "number": "32",
+        "name": "SPICS0",
+        "alt_functions": [
+          "GPIO29"
+        ],
+        "electrical_type": "BIDIR",
+        "bank": "SPI_FLASH",
+        "voltage_domain": "VDD_SPI",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 17,
+        "evidence_quote": "ESP32-S3 Datasheet v2.2 Table 2-1 pin 32: SPICS0",
+        "confidence": 1.0
+      },
+      {
+        "number": "33",
+        "name": "SPICLK",
+        "alt_functions": [
+          "GPIO30"
+        ],
+        "electrical_type": "BIDIR",
+        "bank": "SPI_FLASH",
+        "voltage_domain": "VDD_SPI",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 17,
+        "evidence_quote": "ESP32-S3 Datasheet v2.2 Table 2-1 pin 33: SPICLK",
+        "confidence": 1.0
+      },
+      {
+        "number": "34",
+        "name": "SPIQ",
+        "alt_functions": [
+          "GPIO31"
+        ],
+        "electrical_type": "BIDIR",
+        "bank": "SPI_FLASH",
+        "voltage_domain": "VDD_SPI",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 17,
+        "evidence_quote": "ESP32-S3 Datasheet v2.2 Table 2-1 pin 34: SPIQ",
+        "confidence": 1.0
+      },
+      {
+        "number": "35",
+        "name": "SPID",
+        "alt_functions": [
+          "GPIO32"
+        ],
+        "electrical_type": "BIDIR",
+        "bank": "SPI_FLASH",
+        "voltage_domain": "VDD_SPI",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 17,
+        "evidence_quote": "ESP32-S3 Datasheet v2.2 Table 2-1 pin 35: SPID",
+        "confidence": 1.0
+      },
+      {
+        "number": "36",
+        "name": "SPICLK_N",
+        "alt_functions": [
+          "GPIO48",
+          "SUBSPICLK_N_DIFF"
+        ],
+        "electrical_type": "BIDIR",
+        "bank": "SPI_FLASH",
+        "voltage_domain": "VDD_SPI",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 17,
+        "evidence_quote": "ESP32-S3 Datasheet v2.2 Table 2-1 pin 36: SPICLK_N",
+        "confidence": 1.0
+      },
+      {
+        "number": "37",
+        "name": "SPICLK_P",
+        "alt_functions": [
+          "GPIO47",
+          "SUBSPICLK_P_DIFF"
+        ],
+        "electrical_type": "BIDIR",
+        "bank": "SPI_FLASH",
+        "voltage_domain": "VDD_SPI",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 17,
+        "evidence_quote": "ESP32-S3 Datasheet v2.2 Table 2-1 pin 37: SPICLK_P",
+        "confidence": 1.0
+      },
+      {
+        "number": "38",
+        "name": "GPIO33",
+        "alt_functions": [
+          "FSPIHD",
+          "SPIIO4"
+        ],
+        "electrical_type": "BIDIR",
+        "bank": "GPIO_CPU",
+        "voltage_domain": "VDD3P3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 17,
+        "evidence_quote": "ESP32-S3 Datasheet v2.2 Table 2-1 pin 38: GPIO33",
+        "confidence": 1.0
+      },
+      {
+        "number": "39",
+        "name": "GPIO34",
+        "alt_functions": [
+          "FSPICS0",
+          "SPIIO5"
+        ],
+        "electrical_type": "BIDIR",
+        "bank": "GPIO_CPU",
+        "voltage_domain": "VDD3P3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 17,
+        "evidence_quote": "ESP32-S3 Datasheet v2.2 Table 2-1 pin 39: GPIO34",
+        "confidence": 1.0
+      },
+      {
+        "number": "40",
+        "name": "GPIO35",
+        "alt_functions": [
+          "FSPID",
+          "SPIIO6"
+        ],
+        "electrical_type": "BIDIR",
+        "bank": "GPIO_CPU",
+        "voltage_domain": "VDD3P3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 17,
+        "evidence_quote": "ESP32-S3 Datasheet v2.2 Table 2-1 pin 40: GPIO35",
+        "confidence": 1.0
+      },
+      {
+        "number": "41",
+        "name": "GPIO36",
+        "alt_functions": [
+          "FSPICLK",
+          "SPIIO7"
+        ],
+        "electrical_type": "BIDIR",
+        "bank": "GPIO_CPU",
+        "voltage_domain": "VDD3P3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 17,
+        "evidence_quote": "ESP32-S3 Datasheet v2.2 Table 2-1 pin 41: GPIO36",
+        "confidence": 1.0
+      },
+      {
+        "number": "42",
+        "name": "GPIO37",
+        "alt_functions": [
+          "FSPIQ",
+          "SPIDQS"
+        ],
+        "electrical_type": "BIDIR",
+        "bank": "GPIO_CPU",
+        "voltage_domain": "VDD3P3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 17,
+        "evidence_quote": "ESP32-S3 Datasheet v2.2 Table 2-1 pin 42: GPIO37",
+        "confidence": 1.0
+      },
+      {
+        "number": "43",
+        "name": "GPIO38",
+        "alt_functions": [
+          "FSPIWP"
+        ],
+        "electrical_type": "BIDIR",
+        "bank": "GPIO_CPU",
+        "voltage_domain": "VDD3P3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 17,
+        "evidence_quote": "ESP32-S3 Datasheet v2.2 Table 2-1 pin 43: GPIO38",
+        "confidence": 1.0
+      },
+      {
+        "number": "44",
+        "name": "MTCK",
+        "alt_functions": [
+          "GPIO39",
+          "CLK_OUT3"
+        ],
+        "electrical_type": "BIDIR",
+        "bank": "JTAG",
+        "voltage_domain": "VDD3P3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 17,
+        "evidence_quote": "ESP32-S3 Datasheet v2.2 Table 2-1 pin 44: MTCK",
+        "confidence": 1.0
+      },
+      {
+        "number": "45",
+        "name": "MTDO",
+        "alt_functions": [
+          "GPIO40",
+          "CLK_OUT2"
+        ],
+        "electrical_type": "BIDIR",
+        "bank": "JTAG",
+        "voltage_domain": "VDD3P3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 17,
+        "evidence_quote": "ESP32-S3 Datasheet v2.2 Table 2-1 pin 45: MTDO",
+        "confidence": 1.0
+      },
+      {
+        "number": "46",
+        "name": "VDD3P3_CPU",
+        "alt_functions": [],
+        "electrical_type": "POWER_IN",
+        "bank": "POWER",
+        "voltage_domain": "VDD3P3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 17,
+        "evidence_quote": "ESP32-S3 Datasheet v2.2 Table 2-1 pin 46: VDD3P3_CPU",
+        "confidence": 1.0
+      },
+      {
+        "number": "47",
+        "name": "MTDI",
+        "alt_functions": [
+          "GPIO41",
+          "CLK_OUT1"
+        ],
+        "electrical_type": "BIDIR",
+        "bank": "JTAG",
+        "voltage_domain": "VDD3P3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 17,
+        "evidence_quote": "ESP32-S3 Datasheet v2.2 Table 2-1 pin 47: MTDI",
+        "confidence": 1.0
+      },
+      {
+        "number": "48",
+        "name": "MTMS",
+        "alt_functions": [
+          "GPIO42"
+        ],
+        "electrical_type": "BIDIR",
+        "bank": "JTAG",
+        "voltage_domain": "VDD3P3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 17,
+        "evidence_quote": "ESP32-S3 Datasheet v2.2 Table 2-1 pin 48: MTMS",
+        "confidence": 1.0
+      },
+      {
+        "number": "49",
+        "name": "U0TXD",
+        "alt_functions": [
+          "GPIO43",
+          "CLK_OUT1"
+        ],
+        "electrical_type": "BIDIR",
+        "bank": "UART",
+        "voltage_domain": "VDD3P3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 17,
+        "evidence_quote": "ESP32-S3 Datasheet v2.2 Table 2-1 pin 49: U0TXD",
+        "confidence": 1.0
+      },
+      {
+        "number": "50",
+        "name": "U0RXD",
+        "alt_functions": [
+          "GPIO44",
+          "CLK_OUT2"
+        ],
+        "electrical_type": "BIDIR",
+        "bank": "UART",
+        "voltage_domain": "VDD3P3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 17,
+        "evidence_quote": "ESP32-S3 Datasheet v2.2 Table 2-1 pin 50: U0RXD",
+        "confidence": 1.0
+      },
+      {
+        "number": "51",
+        "name": "GPIO45",
+        "alt_functions": [
+          "VDD_SPI_SEL"
+        ],
+        "electrical_type": "BOOT_STRAP",
+        "bank": "SYSTEM",
+        "voltage_domain": "VDD3P3",
+        "five_volt_tolerant": null,
+        "strapping_note": "Strapping pin: selects VDD_SPI voltage (0=3.3V, 1=1.8V)",
+        "evidence_page": 17,
+        "evidence_quote": "ESP32-S3 Datasheet v2.2 Table 2-1 pin 51: GPIO45",
+        "confidence": 1.0
+      },
+      {
+        "number": "52",
+        "name": "GPIO46",
+        "alt_functions": [
+          "ROM_LOG_CTRL"
+        ],
+        "electrical_type": "BOOT_STRAP",
+        "bank": "SYSTEM",
+        "voltage_domain": "VDD3P3",
+        "five_volt_tolerant": null,
+        "strapping_note": "Strapping pin: boot mode & ROM message printing control",
+        "evidence_page": 17,
+        "evidence_quote": "ESP32-S3 Datasheet v2.2 Table 2-1 pin 52: GPIO46",
+        "confidence": 1.0
+      },
+      {
+        "number": "53",
+        "name": "XTAL_N",
+        "alt_functions": [
+          "XTAL_40M_N"
+        ],
+        "electrical_type": "CLOCK",
+        "bank": "SYSTEM",
+        "voltage_domain": "VDD3P3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 17,
+        "evidence_quote": "ESP32-S3 Datasheet v2.2 Table 2-1 pin 53: XTAL_N",
+        "confidence": 1.0
+      },
+      {
+        "number": "54",
+        "name": "XTAL_P",
+        "alt_functions": [
+          "XTAL_40M_P"
+        ],
+        "electrical_type": "CLOCK",
+        "bank": "SYSTEM",
+        "voltage_domain": "VDD3P3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 17,
+        "evidence_quote": "ESP32-S3 Datasheet v2.2 Table 2-1 pin 54: XTAL_P",
+        "confidence": 1.0
+      },
+      {
+        "number": "55",
+        "name": "VDDA_1",
+        "alt_functions": [
+          "VDDA"
+        ],
+        "electrical_type": "POWER_IN",
+        "bank": "POWER",
+        "voltage_domain": "VDD3P3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 17,
+        "evidence_quote": "ESP32-S3 Datasheet v2.2 Table 2-1 pin 55: VDDA_1",
+        "confidence": 1.0
+      },
+      {
+        "number": "56",
+        "name": "VDDA_2",
+        "alt_functions": [
+          "VDDA"
+        ],
+        "electrical_type": "POWER_IN",
+        "bank": "POWER",
+        "voltage_domain": "VDD3P3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 17,
+        "evidence_quote": "ESP32-S3 Datasheet v2.2 Table 2-1 pin 56: VDDA_2",
+        "confidence": 1.0
+      },
+      {
+        "number": "57",
+        "name": "GND",
+        "alt_functions": [
+          "EPAD_GND"
+        ],
+        "electrical_type": "GND",
+        "bank": "POWER",
+        "voltage_domain": "VDD3P3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 17,
+        "evidence_quote": "ESP32-S3 Datasheet v2.2 Table 2-1 pin 57: GND",
+        "confidence": 1.0
+      }
+    ]
+  },
+  "rules": {
+    "decoupling_rules": [
+      {
+        "target_pins": [
+          "2",
+          "3"
+        ],
+        "cap_value": "100nF",
+        "max_distance_mm": 3.0,
+        "evidence_page": 29,
+        "quote": "Place 100 nF decoupling capacitors within 3 mm of VDD3P3 pins (2, 3)."
+      }
+    ],
+    "diff_pair_rules": [
+      {
+        "pair_name": "USB_DIFF",
+        "pos_pin": "26",
+        "neg_pin": "25",
+        "impedance_ohm": 90.0,
+        "trace_width_mm": 0.25,
+        "spacing_mm": 0.15,
+        "max_skew_mm": 1.0,
+        "evidence_page": 17,
+        "quote": "Route GPIO20 (USB_D+, pin 26) and GPIO19 (USB_D-, pin 25) at 90 ohm differential impedance."
+      }
+    ],
+    "power_track_rules": [
+      {
+        "net_pattern": "VDD3P3_1",
+        "min_width_mm": 0.5,
+        "default_width_mm": 0.8,
+        "max_current_a": 1.2,
+        "evidence_page": 29,
+        "quote": "Main 3.3V RF power trace width >= 0.50 mm (20 mil)."
+      }
+    ],
+    "thermal_via_rule": {
+      "drill_mm": 0.3,
+      "pad_mm": 0.55,
+      "pitch_mm": 1.1,
+      "target_net": "GND",
+      "board_layers": 4,
+      "via_in_pad_mode": "web_placed_or_tented_2l4l",
+      "evidence_page": 66
+    },
+    "keepout_rules": [
+      {
+        "zone_name": "RF_ANTENNA_KEEPOUT",
+        "prohibit_types": [
+          "COPPER",
+          "TRACK",
+          "VIA"
+        ],
+        "clearance_mm": 3.0,
+        "anchor_pins": [
+          "1"
+        ],
+        "evidence_page": 28,
+        "quote": "Maintain a 3.0 mm copper/track/via keep-out area around the 2.4 GHz LNA_IN RF feed (pin 1)."
+      }
+    ],
+    "strapping_rules": [
+      {
+        "pin_number": "5",
+        "pin_name": "GPIO0",
+        "default_state": "pull-up 10k to 3V3 (SPI Boot)",
+        "pull_resistor_ohm": 10000.0,
+        "evidence_page": 33,
+        "quote": "GPIO0 (pin 5) is a strapping pin; pull high with 10 kOhm for normal SPI boot."
+      }
+    ]
+  }
+}

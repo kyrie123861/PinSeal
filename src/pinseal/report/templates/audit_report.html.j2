@@ -1,0 +1,503 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PinSeal 芯印审查报告 · {{ chip.part_number }}</title>
+<style>
+  :root {
+    --bg: #0f172a;
+    --surface: #1e293b;
+    --surface-2: #0b1120;
+    --border: #334155;
+    --text: #f1f5f9;
+    --muted: #94a3b8;
+    --pass: #10b981;
+    --warn: #f59e0b;
+    --err: #ef4444;
+    --accent: #38bdf8;
+    --mono: "JetBrains Mono", "Cascadia Code", ui-monospace, Consolas, monospace;
+    --sans: "Inter", "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 24px; background: var(--bg); color: var(--text);
+    font-family: var(--sans); line-height: 1.5; font-size: 14px;
+  }
+  .container { max-width: 1360px; margin: 0 auto; display: flex; flex-direction: column; gap: 20px; }
+  .hero {
+    background: linear-gradient(135deg, #1e293b 0%, #0f172a 100%);
+    border: 1px solid var(--border); border-radius: 12px; padding: 20px 24px;
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 16px;
+  }
+  .hero h1 { margin: 0 0 6px 0; font-size: 22px; letter-spacing: 0.3px; }
+  .hero .subtitle { color: var(--muted); font-family: var(--mono); font-size: 13px; }
+  .badge {
+    display: inline-flex; align-items: center; gap: 6px; padding: 6px 14px;
+    border-radius: 999px; font-weight: 700; font-size: 13px; font-family: var(--mono);
+  }
+  .badge-PASSED { background: rgba(16,185,129,0.16); color: #34d399; border: 1px solid #10b981; }
+  .badge-REVIEW_REQUIRED { background: rgba(245,158,11,0.18); color: #fbbf24; border: 1px solid #f59e0b; }
+  .badge-HARD_HALTED { background: rgba(239,68,68,0.2); color: #f87171; border: 1px solid #ef4444; }
+  .badge-info { background: rgba(56,189,248,0.14); color: #7dd3fc; border: 1px solid #0284c7; }
+  .kpi-grid {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 12px;
+  }
+  .kpi {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px;
+  }
+  .kpi .label { color: var(--muted); font-size: 12px; margin-bottom: 4px; }
+  .kpi .val { font-size: 20px; font-weight: 700; font-family: var(--mono); }
+  .card {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 18px 20px;
+  }
+  .card h2 {
+    margin: 0 0 14px 0; font-size: 16px; border-bottom: 1px solid var(--border);
+    padding-bottom: 10px; display: flex; justify-content: space-between; align-items: center;
+  }
+  .halt-banner {
+    border-radius: 10px; padding: 14px 18px;
+    background: rgba(239,68,68,0.12); border: 1px solid #ef4444;
+  }
+  .review-banner {
+    border-radius: 10px; padding: 14px 18px;
+    background: rgba(245,158,11,0.12); border: 1px solid #f59e0b;
+  }
+  .issue-list { margin: 8px 0 0 0; padding-left: 18px; }
+  .issue-list li { margin-bottom: 6px; }
+  .viewer-grid {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(460px, 1fr)); gap: 16px;
+  }
+  .toolbar {
+    display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; font-size: 12px;
+  }
+  .toolbar label {
+    display: inline-flex; align-items: center; gap: 4px; padding: 4px 8px;
+    background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px; cursor: pointer;
+  }
+  .btn {
+    background: var(--surface-2); color: var(--text); border: 1px solid var(--border);
+    border-radius: 6px; padding: 4px 10px; cursor: pointer; font-size: 12px; font-family: var(--mono);
+  }
+  .btn:hover, .btn.active { border-color: var(--accent); color: var(--accent); }
+  .svg-stage {
+    background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px;
+    height: 430px; overflow: hidden; position: relative; cursor: grab;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .svg-stage.sym-stage { background: #ffffff; }
+  .svg-stage:active { cursor: grabbing; }
+  .svg-stage .svg-pan {
+    width: 100%; height: 100%; display: flex; align-items: center; justify-content: center;
+    transform-origin: center center; transition: transform 0.08s ease-out;
+  }
+  .pinseal-svg { max-width: 100%; max-height: 100%; width: 100%; height: 100%; }
+  .unit-panel { display: none; width: 100%; height: 100%; }
+  .unit-panel.active { display: flex; align-items: center; justify-content: center; }
+  .filter-bar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; align-items: center; }
+  .filter-bar input {
+    flex: 1; min-width: 220px; background: var(--surface-2); color: var(--text);
+    border: 1px solid var(--border); border-radius: 6px; padding: 7px 10px; font-family: var(--mono);
+  }
+  .table-wrap { overflow-x: auto; max-height: 440px; border: 1px solid var(--border); border-radius: 8px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { padding: 8px 10px; border-bottom: 1px solid var(--border); text-align: left; }
+  th { background: var(--surface-2); position: sticky; top: 0; color: var(--muted); font-size: 12px; }
+  td.mono { font-family: var(--mono); }
+  .pill {
+    display: inline-block; padding: 2px 7px; border-radius: 999px; font-size: 11px; font-family: var(--mono); font-weight: 700;
+  }
+  .pill-OK { background: rgba(16,185,129,0.16); color: #34d399; }
+  .pill-WARNING { background: rgba(245,158,11,0.18); color: #fbbf24; }
+  .pill-REVIEW { background: rgba(245,158,11,0.28); color: #fde68a; }
+  .pill-ERROR { background: rgba(239,68,68,0.22); color: #fca5a5; }
+  .pill-RESOLVED { background: rgba(56,189,248,0.2); color: #38bdf8; border: 1px solid rgba(56,189,248,0.45); }
+  .pill-INFO { background: rgba(56,189,248,0.16); color: #7dd3fc; }
+  .calc-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+  .calc-item {
+    background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px;
+  }
+  .calc-item .k { color: var(--muted); font-size: 12px; font-family: var(--mono); }
+  .calc-item .v { font-size: 15px; font-weight: 700; font-family: var(--mono); margin-top: 2px; }
+  .tier-tag {
+    display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 11px; font-family: var(--mono); font-weight: 700;
+  }
+  .tier-1 { background: rgba(16,185,129,0.18); color: #34d399; }
+  .tier-2 { background: rgba(6,182,212,0.18); color: #67e8f9; }
+  .tier-3 { background: rgba(168,85,247,0.2); color: #d8b4fe; }
+  .notes { color: var(--muted); font-size: 12px; margin-top: 10px; padding-left: 18px; }
+  footer { text-align: center; color: var(--muted); font-size: 12px; padding: 10px 0 4px; }
+</style>
+</head>
+<body>
+<div class="container">
+
+  <!-- 1. 顶部总览卡片 -->
+  <section class="hero">
+    <div>
+      <h1>PinSeal 芯印 · 零容错建库与规则审查报告</h1>
+      <div class="subtitle">
+        Chip: {{ chip.part_number }} | Package: {{ chip.package.package_name }} |
+        Family: {{ chip.package.family }} | Density: IPC-{{ chip.package.density_level }} |
+        Layers: {{ board_layers }}L
+      </div>
+    </div>
+    <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
+      <span class="badge badge-{{ gate_state }}">{{ gate_label }}</span>
+      <span class="badge badge-info">Channel B: {{ channel_b_mode }}</span>
+      {% if format_validate %}
+        {% if format_validate.cli_available and format_validate.passed %}
+          <span class="badge badge-PASSED">lceda-pro validate: PASS (0 ERROR)</span>
+        {% elif format_validate.cli_available and not format_validate.passed %}
+          <span class="badge badge-HARD_HALTED">lceda-pro validate: FAIL</span>
+        {% else %}
+          <span class="badge badge-info">lceda-pro validate: Offline</span>
+        {% endif %}
+      {% endif %}
+    </div>
+  </section>
+
+  <!-- KPI 指标卡 -->
+  <section class="kpi-grid">
+    <div class="kpi"><div class="label">提取引脚数 / 封装标称</div><div class="val">{{ chip.pin_table.pins|length }} / {{ chip.package.pin_count }}{% if chip.package.has_exposed_pad %}+EP{% endif %}</div></div>
+    <div class="kpi"><div class="label">L1 硬熔断 (ERROR)</div><div class="val" style="color:{% if counts.ERROR > 0 %}var(--err){% else %}var(--pass){% endif %};">{{ counts.ERROR }}</div></div>
+    <div class="kpi"><div class="label">L2 待裁决 (REVIEW)</div><div class="val" style="color:{% if counts.REVIEW_REQUIRED > 0 %}var(--warn){% else %}var(--pass){% endif %};">{{ counts.REVIEW_REQUIRED }}</div></div>
+    <div class="kpi"><div class="label">L3 警告 (WARNING)</div><div class="val" style="color:{% if counts.WARNING > 0 %}var(--warn){% else %}var(--muted){% endif %};">{{ counts.WARNING }}</div></div>
+    <div class="kpi"><div class="label">符号拆分 Unit 数</div><div class="val">{{ symbol_units|length }}</div></div>
+    <div class="kpi"><div class="label">分块钢网 / 散热过孔</div><div class="val">{% if footprint %}{{ footprint.stencil_apertures|length }} / {{ footprint.thermal_vias|length }}{% else %}—{% endif %}</div></div>
+  </section>
+
+  <!-- 熔断告警条（L1 / L2 时显著高亮） -->
+  {% if gate_state == "HARD_HALTED" %}
+  <section class="halt-banner" id="halt-alert">
+    <strong>⛔ L1 硬熔断已触发（Exit Code 2）：目标目录严禁生成任何 .eprj3 / .esch2 / .epcb2 工程文件！</strong>
+    <ul class="issue-list">
+      {% for issue in report.issues if issue.severity == "ERROR" %}
+        <li><span class="pill pill-ERROR">{{ issue.code }}</span>
+          {% if issue.subject %}<code>{{ issue.subject }}</code> — {% endif %}
+          {{ issue.message }}
+          {% if issue.evidence_page %} (p.{{ issue.evidence_page }}){% endif %}
+          {% if issue.suggestion %}<div style="color:var(--muted);font-size:12px;">建议：{{ issue.suggestion }}</div>{% endif %}
+        </li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% elif gate_state == "REVIEW_REQUIRED" %}
+  <section class="review-banner" id="review-alert">
+    <strong>⚠️ L2 软熔断暂停（Exit Code 3）：请人工核对以下普通 IO 差异后使用 --resolve adjudications.json 签字放行。</strong>
+    <ul class="issue-list">
+      {% for issue in report.issues if issue.severity == "REVIEW_REQUIRED" %}
+        <li><span class="pill pill-REVIEW">{{ issue.code }}</span>
+          {% if issue.subject %}<code>{{ issue.subject }}</code> — {% endif %}
+          {{ issue.message }}
+          {% if issue.suggestion %} (建议：{{ issue.suggestion }}){% endif %}
+        </li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+
+  <!-- 2. 交互式封装 & 多 Unit 符号检视器 -->
+  <section class="card">
+    <h2>
+      <span>交互式封装分层图 &amp; 多 Unit 符号检视器</span>
+      <span style="font-size:12px;color:var(--muted);font-weight:400;">Y-up 几何坐标精确映射 · 滚轮/按钮缩放 · 拖拽平移</span>
+    </h2>
+    <div class="viewer-grid">
+      <!-- 封装面板 -->
+      <div>
+        <div class="toolbar" id="fp-controls">
+          <label><input type="checkbox" data-toggle-layer="pads" checked> 焊盘 (Top)</label>
+          <label><input type="checkbox" data-toggle-layer="soldermask" checked> 阻焊</label>
+          <label><input type="checkbox" data-toggle-layer="stencil" checked> 分块钢网 (L7)</label>
+          <label><input type="checkbox" data-toggle-layer="vias" checked> 散热过孔</label>
+          <label><input type="checkbox" data-toggle-layer="silkscreen" checked> 丝印/Pin1</label>
+          <label><input type="checkbox" data-toggle-layer="courtyard" checked> Courtyard</label>
+          <label><input type="checkbox" data-toggle-layer="dimensions" checked> 标尺</label>
+          <button type="button" class="btn" data-zoom="fp" data-dir="in">+</button>
+          <button type="button" class="btn" data-zoom="fp" data-dir="out">-</button>
+          <button type="button" class="btn" data-zoom="fp" data-dir="reset">1:1</button>
+        </div>
+        <div class="svg-stage" id="fp-stage">
+          <div class="svg-pan" id="fp-pan">
+            {% if footprint_svg %}
+              {{ footprint_svg }}
+            {% else %}
+              <div style="color:var(--muted);">封装几何因前置校验熔断未生成</div>
+            {% endif %}
+          </div>
+        </div>
+      </div>
+
+      <!-- 符号面板 -->
+      <div>
+        <div class="toolbar" id="sym-tabs">
+          {% for unit in symbol_units %}
+            <button type="button" class="btn{% if loop.first %} active{% endif %}" data-unit-tab="{{ unit.unit_number }}">
+              U1.{{ unit.unit_number }} {{ unit.unit_name }} ({{ unit.pin_count }})
+            </button>
+          {% endfor %}
+          <button type="button" class="btn" data-zoom="sym" data-dir="in">+</button>
+          <button type="button" class="btn" data-zoom="sym" data-dir="out">-</button>
+          <button type="button" class="btn" data-zoom="sym" data-dir="reset">1:1</button>
+        </div>
+        <div class="svg-stage sym-stage" id="sym-stage">
+          <div class="svg-pan" id="sym-pan">
+            {% if symbol_units %}
+              {% for unit in symbol_units %}
+                <div class="unit-panel{% if loop.first %} active{% endif %}" data-unit-panel="{{ unit.unit_number }}">
+                  {{ unit.svg }}
+                </div>
+              {% endfor %}
+            {% else %}
+              <div style="color:#64748b;">符号几何未生成</div>
+            {% endif %}
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3. 双通道引脚核对表 -->
+  <section class="card">
+    <h2>
+      <span>双通道引脚核对表（{{ pin_rows|length }} 脚）</span>
+      <span style="font-size:12px;color:var(--muted);font-weight:400;">每脚均携带 PDF 页码溯源与电气类型</span>
+    </h2>
+    <div class="filter-bar">
+      <input type="search" id="pin-search" placeholder="搜索引脚号 / 名称 / Bank / 复用功能...">
+      <button type="button" class="btn active" data-pin-filter="all">全部 ({{ pin_rows|length }})</button>
+      <button type="button" class="btn" data-pin-filter="conflict">仅看冲突</button>
+      <button type="button" class="btn" data-pin-filter="power">仅看电源/地</button>
+      <button type="button" class="btn" data-pin-filter="special">时钟/Strapping</button>
+    </div>
+    <div class="table-wrap">
+      <table id="pin-table">
+        <thead>
+          <tr>
+            <th>#</th><th>引脚名</th><th>电气类型</th><th>Bank</th><th>通道 B / 真值</th><th>状态</th><th>复用功能</th><th>页码</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in pin_rows %}
+          <tr data-conflict="{{ '1' if row.has_conflict else '0' }}"
+              data-power="{{ '1' if row.is_power else '0' }}"
+              data-special="{{ '1' if row.is_special else '0' }}"
+              data-search="{{ (row.number ~ ' ' ~ row.name ~ ' ' ~ row.bank ~ ' ' ~ row.alt_functions ~ ' ' ~ row.truth_name)|lower }}">
+            <td class="mono">{{ row.number }}</td>
+            <td class="mono"><strong>{{ row.name }}</strong></td>
+            <td class="mono">{{ row.electrical_type }}</td>
+            <td class="mono">{{ row.bank }}</td>
+            <td class="mono">{{ row.truth_name }}</td>
+            <td>
+              <span class="pill pill-{{ row.status }}">{{ row.status }}</span>
+              {% if row.issues_text %}<div style="font-size:11px;color:var(--muted);margin-top:2px;">{{ row.issues_text }}</div>{% endif %}
+            </td>
+            <td class="mono" style="font-size:12px;">{{ row.alt_functions }}</td>
+            <td class="mono">{% if row.evidence_page %}p.{{ row.evidence_page }}{% else %}—{% endif %}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- 4. IPC-7351B & IPC-7525 确定性计算单 -->
+  <section class="card">
+    <h2>
+      <span>IPC-7351B 焊盘公差 &amp; IPC-7525 散热盘分块钢网计算单</span>
+      <span style="font-size:12px;color:var(--muted);font-weight:400;">100% 确定性 Python 数学内核 · 零 LLM 坐标估算</span>
+    </h2>
+    {% if footprint %}
+    <div class="calc-grid">
+      {% for k, v in footprint.calc_trace.items() %}
+      <div class="calc-item"><div class="k">{{ k }}</div><div class="v">{{ v }}</div></div>
+      {% endfor %}
+      {% for k, v in footprint.stencil_summary.items() %}
+      <div class="calc-item"><div class="k">stencil.{{ k }}</div><div class="v">{{ v }}</div></div>
+      {% endfor %}
+      <div class="calc-item"><div class="k">courtyard_half_mm</div><div class="v">{{ footprint.courtyard_x_mm }} × {{ footprint.courtyard_y_mm }}</div></div>
+      <div class="calc-item"><div class="k">via_in_pad_mode ({{ footprint.board_layers }}L)</div><div class="v">{{ footprint.via_in_pad_mode }}</div></div>
+    </div>
+    {% else %}
+    <div style="color:var(--muted);">封装几何未求解（前置检查触发硬熔断）</div>
+    {% endif %}
+
+    {% if report.issues %}
+    <h3 style="margin:16px 0 8px 0;font-size:14px;color:var(--muted);">全部校验日志（{{ report.issues|length }} 条）</h3>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>级别</th><th>规则码</th><th>主体</th><th>详情</th><th>页码</th></tr></thead>
+        <tbody>
+          {% for issue in report.issues %}
+          <tr>
+            <td><span class="pill pill-{{ 'REVIEW' if issue.severity == 'REVIEW_REQUIRED' else issue.severity }}">{{ issue.severity }}</span></td>
+            <td class="mono">{{ issue.code }}</td>
+            <td class="mono">{{ issue.subject or '—' }}</td>
+            <td>{{ issue.message }}{% if issue.detail %}<div style="font-size:11px;color:var(--muted);">{{ issue.detail }}</div>{% endif %}</td>
+            <td class="mono">{% if issue.evidence_page %}p.{{ issue.evidence_page }}{% else %}—{% endif %}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% endif %}
+  </section>
+
+  <!-- 5. 诚实三档原厂设计规则清单 -->
+  <section class="card">
+    <h2>
+      <span>原厂设计规则诚实三档清单</span>
+      <span style="font-size:12px;color:var(--muted);font-weight:400;">绝不虚标 · 区分原生 DRC / 物理几何 / verify 扩展审计</span>
+    </h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>档位</th><th>规则类型</th><th>参数明细</th><th>页码溯源</th><th>原文引证</th></tr></thead>
+        <tbody>
+          {% for r in rules_sections.tier1 %}
+          <tr>
+            <td><span class="tier-tag tier-1">Tier 1 · 原生DRC</span></td>
+            <td class="mono">{{ r.kind }}</td>
+            <td class="mono" style="font-size:12px;">
+              {% if r.kind == "TRACK" %}{{ r.net }}: min={{ r.min_width_mm }}mm / def={{ r.default_width_mm }}mm ({{ r.max_current_a }}A)
+              {% elif r.kind == "DIFFER_ENTAIL" %}{{ r.pair }} ({{ r.pos_net }}/{{ r.neg_net }}): {{ r.impedance_ohm }}Ω, W={{ r.trace_width_mm }}mm, S={{ r.spacing_mm }}mm, skew≤{{ r.max_skew_mm }}mm
+              {% elif r.kind == "REGION_PROHIBIT" %}{{ r.zone_name }}: clearance={{ r.clearance_mm }}mm, prohibit={{ r.prohibit_types|join(",") }}
+              {% else %}{{ r }}{% endif %}
+            </td>
+            <td class="mono">p.{{ r.evidence_page }}</td>
+            <td style="font-size:12px;color:var(--muted);">{{ r.quote or '—' }}</td>
+          </tr>
+          {% endfor %}
+          {% for r in rules_sections.tier2 %}
+          <tr>
+            <td><span class="tier-tag tier-2">Tier 2 · 几何实体</span></td>
+            <td class="mono">{{ r.kind }}</td>
+            <td class="mono" style="font-size:12px;">
+              {% if r.kind == "STENCIL_APERTURES" %}Layer 7 分块开窗 × {{ r.count }} {{ r.summary }}
+              {% elif r.kind == "THERMAL_VIAS" %}散热过孔 × {{ r.count }} (mode={{ r.mode }}, {{ r.board_layers }}L)
+              {% else %}{{ r }}{% endif %}
+            </td>
+            <td class="mono">p.{{ chip.package.evidence_page }}</td>
+            <td style="font-size:12px;color:var(--muted);">IPC-7525 &amp; 嘉立创工艺感知</td>
+          </tr>
+          {% endfor %}
+          {% for r in rules_sections.tier3 %}
+          <tr>
+            <td><span class="tier-tag tier-3">Tier 3 · verify审计</span></td>
+            <td class="mono">{{ r.kind }}</td>
+            <td class="mono" style="font-size:12px;">
+              {% if r.kind == "DECOUPLING" %}pins={{ r.target_pins|join(",") }}: {{ r.cap_value }} ≤ {{ r.max_distance_mm }}mm
+              {% elif r.kind == "STRAPPING" %}{{ r.pin_name }}#{{ r.pin_number }}: {{ r.default_state }} ({{ r.pull_resistor_ohm }}Ω)
+              {% else %}{{ r }}{% endif %}
+            </td>
+            <td class="mono">p.{{ r.evidence_page }}</td>
+            <td style="font-size:12px;color:var(--muted);">写入双端 DEVICE 属性 + 原理图注释</td>
+          </tr>
+          {% endfor %}
+          {% if not rules_sections.tier1 and not rules_sections.tier2 and not rules_sections.tier3 %}
+          <tr><td colspan="5" style="color:var(--muted);text-align:center;">本案例未声明附加设计规则</td></tr>
+          {% endif %}
+        </tbody>
+      </table>
+    </div>
+    {% if rules_sections.notes %}
+    <ul class="notes">
+      {% for note in rules_sections.notes %}<li>{{ note }}</li>{% endfor %}
+    </ul>
+    {% endif %}
+  </section>
+
+  <footer>PinSeal（芯印） · 嘉立创 EDA 4.1.140 零容错建库与规则提取工厂 · 单文件离线审查报告</footer>
+</div>
+
+<script>
+(function() {
+  // 1. 封装 SVG 图层显隐切换
+  document.querySelectorAll('#fp-controls input[data-toggle-layer]').forEach(function(cb) {
+    cb.addEventListener('change', function() {
+      var layer = cb.getAttribute('data-toggle-layer');
+      document.querySelectorAll('#fp-stage .fp-layer[data-layer="' + layer + '"]').forEach(function(g) {
+        g.style.display = cb.checked ? '' : 'none';
+      });
+    });
+  });
+
+  // 2. 多 Unit 符号 Tab 切换
+  document.querySelectorAll('#sym-tabs button[data-unit-tab]').forEach(function(btn) {
+    btn.addEventListener('click', function() {
+      var target = btn.getAttribute('data-unit-tab');
+      document.querySelectorAll('#sym-tabs button[data-unit-tab]').forEach(function(b) {
+        b.classList.toggle('active', b === btn);
+      });
+      document.querySelectorAll('#sym-stage .unit-panel').forEach(function(panel) {
+        panel.classList.toggle('active', panel.getAttribute('data-unit-panel') === target);
+      });
+    });
+  });
+
+  // 3. SVG 缩放与拖拽平移（封装 & 符号各自独立）
+  var views = { fp: { s: 1, x: 0, y: 0 }, sym: { s: 1, x: 0, y: 0 } };
+  function applyTransform(key) {
+    var el = document.getElementById(key + '-pan');
+    if (!el) return;
+    var v = views[key];
+    el.style.transform = 'translate(' + v.x + 'px,' + v.y + 'px) scale(' + v.s + ')';
+  }
+  document.querySelectorAll('button[data-zoom]').forEach(function(btn) {
+    btn.addEventListener('click', function() {
+      var key = btn.getAttribute('data-zoom');
+      var dir = btn.getAttribute('data-dir');
+      var v = views[key];
+      if (dir === 'in') v.s = Math.min(5, v.s * 1.25);
+      else if (dir === 'out') v.s = Math.max(0.4, v.s / 1.25);
+      else { v.s = 1; v.x = 0; v.y = 0; }
+      applyTransform(key);
+    });
+  });
+  ['fp', 'sym'].forEach(function(key) {
+    var stage = document.getElementById(key + '-stage');
+    if (!stage) return;
+    var dragging = false, sx = 0, sy = 0;
+    stage.addEventListener('mousedown', function(e) { dragging = true; sx = e.clientX - views[key].x; sy = e.clientY - views[key].y; });
+    window.addEventListener('mouseup', function() { dragging = false; });
+    window.addEventListener('mousemove', function(e) {
+      if (!dragging) return;
+      views[key].x = e.clientX - sx; views[key].y = e.clientY - sy;
+      applyTransform(key);
+    });
+    stage.addEventListener('wheel', function(e) {
+      e.preventDefault();
+      var v = views[key];
+      v.s = e.deltaY < 0 ? Math.min(5, v.s * 1.12) : Math.max(0.4, v.s / 1.12);
+      applyTransform(key);
+    }, { passive: false });
+  });
+
+  // 4. 双通道引脚核对表搜索与筛选
+  var searchEl = document.getElementById('pin-search');
+  var activeFilter = 'all';
+  function filterPins() {
+    var q = (searchEl ? searchEl.value : '').trim().toLowerCase();
+    document.querySelectorAll('#pin-table tbody tr').forEach(function(tr) {
+      var matchFilter = (activeFilter === 'all')
+        || (activeFilter === 'conflict' && tr.getAttribute('data-conflict') === '1')
+        || (activeFilter === 'power' && tr.getAttribute('data-power') === '1')
+        || (activeFilter === 'special' && tr.getAttribute('data-special') === '1');
+      var matchQuery = !q || (tr.getAttribute('data-search') || '').indexOf(q) !== -1;
+      tr.style.display = (matchFilter && matchQuery) ? '' : 'none';
+    });
+  }
+  if (searchEl) searchEl.addEventListener('input', filterPins);
+  document.querySelectorAll('button[data-pin-filter]').forEach(function(btn) {
+    btn.addEventListener('click', function() {
+      activeFilter = btn.getAttribute('data-pin-filter');
+      document.querySelectorAll('button[data-pin-filter]').forEach(function(b) {
+        b.classList.toggle('active', b === btn);
+      });
+      filterPins();
+    });
+  });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,891 @@
+{
+  "part_number": "STM32G431CBT6",
+  "functional_title": "32-bit Arm Cortex-M4 MCU 170MHz 128KB Flash",
+  "package": {
+    "package_name": "LQFP-48_7x7mm_P0.5mm",
+    "family": "LQFP",
+    "pin_count": 48,
+    "has_exposed_pad": false,
+    "epad_pin_number": null,
+    "pitch_mm": 0.5,
+    "body_x": {
+      "min_mm": 6.9,
+      "nom_mm": 7.0,
+      "max_mm": 7.1
+    },
+    "body_y": {
+      "min_mm": 6.9,
+      "nom_mm": 7.0,
+      "max_mm": 7.1
+    },
+    "span_x": {
+      "min_mm": 8.4,
+      "nom_mm": 8.6,
+      "max_mm": 8.8
+    },
+    "span_y": {
+      "min_mm": 8.4,
+      "nom_mm": 8.6,
+      "max_mm": 8.8
+    },
+    "lead_width": {
+      "min_mm": 0.17,
+      "nom_mm": 0.22,
+      "max_mm": 0.27
+    },
+    "lead_length": {
+      "min_mm": 0.45,
+      "nom_mm": 0.6,
+      "max_mm": 0.75
+    },
+    "epad_x": null,
+    "epad_y": null,
+    "pins_per_side": [
+      12,
+      12,
+      12,
+      12
+    ],
+    "density_level": "B",
+    "evidence_page": 176
+  },
+  "pin_table": {
+    "pin_count_total": 48,
+    "pins": [
+      {
+        "number": "1",
+        "name": "PA_HALLUCINATED",
+        "alt_functions": [],
+        "electrical_type": "BIDIR",
+        "bank": "POWER",
+        "voltage_domain": "VDD_3V3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 51,
+        "evidence_quote": "DS12589 Table 12 LQFP48 pin 1: VBAT",
+        "confidence": 1.0
+      },
+      {
+        "number": "2",
+        "name": "PC13",
+        "alt_functions": [
+          "TIM1_BKIN",
+          "TIM1_CH1N",
+          "RTC_TAMP1",
+          "WKUP2"
+        ],
+        "electrical_type": "BIDIR",
+        "bank": "PORTC",
+        "voltage_domain": "VDD_3V3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 51,
+        "evidence_quote": "DS12589 Table 12 LQFP48 pin 2: PC13",
+        "confidence": 1.0
+      },
+      {
+        "number": "3",
+        "name": "PC14-OSC32_IN",
+        "alt_functions": [
+          "OSC32_IN"
+        ],
+        "electrical_type": "CLOCK",
+        "bank": "SYSTEM",
+        "voltage_domain": "VDD_3V3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 51,
+        "evidence_quote": "DS12589 Table 12 LQFP48 pin 3: PC14-OSC32_IN",
+        "confidence": 1.0
+      },
+      {
+        "number": "4",
+        "name": "PC15-OSC32_OUT",
+        "alt_functions": [
+          "OSC32_OUT"
+        ],
+        "electrical_type": "CLOCK",
+        "bank": "SYSTEM",
+        "voltage_domain": "VDD_3V3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 51,
+        "evidence_quote": "DS12589 Table 12 LQFP48 pin 4: PC15-OSC32_OUT",
+        "confidence": 1.0
+      },
+      {
+        "number": "5",
+        "name": "PF0-OSC_IN",
+        "alt_functions": [
+          "I2C2_SDA",
+          "SPI2_NSS",
+          "OSC_IN"
+        ],
+        "electrical_type": "CLOCK",
+        "bank": "SYSTEM",
+        "voltage_domain": "VDD_3V3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 51,
+        "evidence_quote": "DS12589 Table 12 LQFP48 pin 5: PF0-OSC_IN",
+        "confidence": 1.0
+      },
+      {
+        "number": "6",
+        "name": "PF1-OSC_OUT",
+        "alt_functions": [
+          "SPI2_SCK",
+          "OSC_OUT"
+        ],
+        "electrical_type": "CLOCK",
+        "bank": "SYSTEM",
+        "voltage_domain": "VDD_3V3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 51,
+        "evidence_quote": "DS12589 Table 12 LQFP48 pin 6: PF1-OSC_OUT",
+        "confidence": 1.0
+      },
+      {
+        "number": "7",
+        "name": "PG10-NRST",
+        "alt_functions": [
+          "MCO",
+          "NRST"
+        ],
+        "electrical_type": "INPUT",
+        "bank": "SYSTEM",
+        "voltage_domain": "VDD_3V3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 51,
+        "evidence_quote": "DS12589 Table 12 LQFP48 pin 7: PG10-NRST",
+        "confidence": 1.0
+      },
+      {
+        "number": "8",
+        "name": "PA0",
+        "alt_functions": [
+          "TIM2_CH1",
+          "USART2_CTS",
+          "ADC12_IN1"
+        ],
+        "electrical_type": "BIDIR",
+        "bank": "PORTA",
+        "voltage_domain": "VDD_3V3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 51,
+        "evidence_quote": "DS12589 Table 12 LQFP48 pin 8: PA0",
+        "confidence": 1.0
+      },
+      {
+        "number": "9",
+        "name": "PA1",
+        "alt_functions": [
+          "TIM2_CH2",
+          "USART2_RTS_DE",
+          "ADC12_IN2"
+        ],
+        "electrical_type": "BIDIR",
+        "bank": "PORTA",
+        "voltage_domain": "VDD_3V3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 51,
+        "evidence_quote": "DS12589 Table 12 LQFP48 pin 9: PA1",
+        "confidence": 1.0
+      },
+      {
+        "number": "10",
+        "name": "PA2",
+        "alt_functions": [
+          "TIM2_CH3",
+          "USART2_TX",
+          "LPUART1_TX",
+          "ADC1_IN3"
+        ],
+        "electrical_type": "BIDIR",
+        "bank": "PORTA",
+        "voltage_domain": "VDD_3V3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 51,
+        "evidence_quote": "DS12589 Table 12 LQFP48 pin 10: PA2",
+        "confidence": 1.0
+      },
+      {
+        "number": "11",
+        "name": "PA3",
+        "alt_functions": [
+          "TIM2_CH4",
+          "USART2_RX",
+          "LPUART1_RX",
+          "ADC1_IN4"
+        ],
+        "electrical_type": "BIDIR",
+        "bank": "PORTA",
+        "voltage_domain": "VDD_3V3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 51,
+        "evidence_quote": "DS12589 Table 12 LQFP48 pin 11: PA3",
+        "confidence": 1.0
+      },
+      {
+        "number": "12",
+        "name": "PA4",
+        "alt_functions": [
+          "SPI1_NSS",
+          "SPI3_NSS",
+          "DAC1_OUT1"
+        ],
+        "electrical_type": "BIDIR",
+        "bank": "PORTA",
+        "voltage_domain": "VDD_3V3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 51,
+        "evidence_quote": "DS12589 Table 12 LQFP48 pin 12: PA4",
+        "confidence": 1.0
+      },
+      {
+        "number": "13",
+        "name": "PA5",
+        "alt_functions": [
+          "TIM2_CH1",
+          "SPI1_SCK",
+          "DAC1_OUT2"
+        ],
+        "electrical_type": "BIDIR",
+        "bank": "PORTA",
+        "voltage_domain": "VDD_3V3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 52,
+        "evidence_quote": "DS12589 Table 12 LQFP48 pin 13: PA5",
+        "confidence": 1.0
+      },
+      {
+        "number": "14",
+        "name": "PA6",
+        "alt_functions": [
+          "TIM3_CH1",
+          "SPI1_MISO",
+          "ADC2_IN3"
+        ],
+        "electrical_type": "BIDIR",
+        "bank": "PORTA",
+        "voltage_domain": "VDD_3V3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 52,
+        "evidence_quote": "DS12589 Table 12 LQFP48 pin 14: PA6",
+        "confidence": 1.0
+      },
+      {
+        "number": "15",
+        "name": "PA7",
+        "alt_functions": [
+          "TIM3_CH2",
+          "SPI1_MOSI",
+          "ADC2_IN4"
+        ],
+        "electrical_type": "BIDIR",
+        "bank": "PORTA",
+        "voltage_domain": "VDD_3V3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 52,
+        "evidence_quote": "DS12589 Table 12 LQFP48 pin 15: PA7",
+        "confidence": 1.0
+      },
+      {
+        "number": "16",
+        "name": "PB0",
+        "alt_functions": [
+          "TIM3_CH3",
+          "TIM1_CH2N",
+          "ADC1_IN15"
+        ],
+        "electrical_type": "BIDIR",
+        "bank": "PORTB",
+        "voltage_domain": "VDD_3V3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 52,
+        "evidence_quote": "DS12589 Table 12 LQFP48 pin 16: PB0",
+        "confidence": 1.0
+      },
+      {
+        "number": "17",
+        "name": "PB1",
+        "alt_functions": [
+          "TIM3_CH4",
+          "TIM1_CH3N",
+          "ADC1_IN12"
+        ],
+        "electrical_type": "BIDIR",
+        "bank": "PORTB",
+        "voltage_domain": "VDD_3V3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 52,
+        "evidence_quote": "DS12589 Table 12 LQFP48 pin 17: PB1",
+        "confidence": 1.0
+      },
+      {
+        "number": "18",
+        "name": "PB2",
+        "alt_functions": [
+          "RTC_OUT2",
+          "LPTIM1_OUT",
+          "ADC2_IN12"
+        ],
+        "electrical_type": "BIDIR",
+        "bank": "PORTB",
+        "voltage_domain": "VDD_3V3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 52,
+        "evidence_quote": "DS12589 Table 12 LQFP48 pin 18: PB2",
+        "confidence": 1.0
+      },
+      {
+        "number": "19",
+        "name": "VSSA",
+        "alt_functions": [],
+        "electrical_type": "GND",
+        "bank": "POWER",
+        "voltage_domain": "VDD_3V3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 52,
+        "evidence_quote": "DS12589 Table 12 LQFP48 pin 19: VSSA",
+        "confidence": 1.0
+      },
+      {
+        "number": "20",
+        "name": "VREF+",
+        "alt_functions": [
+          "VREFBUF_OUT"
+        ],
+        "electrical_type": "ANALOG",
+        "bank": "POWER",
+        "voltage_domain": "VDDA_3V3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 52,
+        "evidence_quote": "DS12589 Table 12 LQFP48 pin 20: VREF+",
+        "confidence": 1.0
+      },
+      {
+        "number": "21",
+        "name": "VDDA",
+        "alt_functions": [],
+        "electrical_type": "POWER_IN",
+        "bank": "POWER",
+        "voltage_domain": "VDDA_3V3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 52,
+        "evidence_quote": "DS12589 Table 12 LQFP48 pin 21: VDDA",
+        "confidence": 1.0
+      },
+      {
+        "number": "22",
+        "name": "PB10",
+        "alt_functions": [
+          "TIM2_CH3",
+          "USART3_TX",
+          "LPUART1_RX"
+        ],
+        "electrical_type": "BIDIR",
+        "bank": "PORTB",
+        "voltage_domain": "VDD_3V3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 52,
+        "evidence_quote": "DS12589 Table 12 LQFP48 pin 22: PB10",
+        "confidence": 1.0
+      },
+      {
+        "number": "23",
+        "name": "VSS_1",
+        "alt_functions": [],
+        "electrical_type": "GND",
+        "bank": "POWER",
+        "voltage_domain": "VDD_3V3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 52,
+        "evidence_quote": "DS12589 Table 12 LQFP48 pin 23: VSS_1",
+        "confidence": 1.0
+      },
+      {
+        "number": "24",
+        "name": "VDD_1",
+        "alt_functions": [],
+        "electrical_type": "POWER_IN",
+        "bank": "POWER",
+        "voltage_domain": "VDD_3V3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 52,
+        "evidence_quote": "DS12589 Table 12 LQFP48 pin 24: VDD_1",
+        "confidence": 1.0
+      },
+      {
+        "number": "25",
+        "name": "PB11",
+        "alt_functions": [
+          "TIM2_CH4",
+          "USART3_RX",
+          "LPUART1_TX",
+          "ADC12_IN14"
+        ],
+        "electrical_type": "BIDIR",
+        "bank": "PORTB",
+        "voltage_domain": "VDD_3V3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 53,
+        "evidence_quote": "DS12589 Table 12 LQFP48 pin 25: PB11",
+        "confidence": 1.0
+      },
+      {
+        "number": "26",
+        "name": "PB12",
+        "alt_functions": [
+          "I2C2_SMBA",
+          "SPI2_NSS",
+          "USART3_CK",
+          "ADC1_IN11"
+        ],
+        "electrical_type": "BIDIR",
+        "bank": "PORTB",
+        "voltage_domain": "VDD_3V3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 53,
+        "evidence_quote": "DS12589 Table 12 LQFP48 pin 26: PB12",
+        "confidence": 1.0
+      },
+      {
+        "number": "27",
+        "name": "PB13",
+        "alt_functions": [
+          "SPI2_SCK",
+          "TIM1_CH1N",
+          "USART3_CTS"
+        ],
+        "electrical_type": "BIDIR",
+        "bank": "PORTB",
+        "voltage_domain": "VDD_3V3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 53,
+        "evidence_quote": "DS12589 Table 12 LQFP48 pin 27: PB13",
+        "confidence": 1.0
+      },
+      {
+        "number": "28",
+        "name": "PB14",
+        "alt_functions": [
+          "TIM15_CH1",
+          "SPI2_MISO",
+          "USART3_RTS_DE",
+          "ADC1_IN5"
+        ],
+        "electrical_type": "BIDIR",
+        "bank": "PORTB",
+        "voltage_domain": "VDD_3V3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 53,
+        "evidence_quote": "DS12589 Table 12 LQFP48 pin 28: PB14",
+        "confidence": 1.0
+      },
+      {
+        "number": "29",
+        "name": "PB15",
+        "alt_functions": [
+          "TIM15_CH2",
+          "SPI2_MOSI",
+          "ADC2_IN15"
+        ],
+        "electrical_type": "BIDIR",
+        "bank": "PORTB",
+        "voltage_domain": "VDD_3V3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 53,
+        "evidence_quote": "DS12589 Table 12 LQFP48 pin 29: PB15",
+        "confidence": 1.0
+      },
+      {
+        "number": "30",
+        "name": "PA8",
+        "alt_functions": [
+          "MCO",
+          "I2C3_SCL",
+          "I2C2_SDA",
+          "TIM1_CH1"
+        ],
+        "electrical_type": "BIDIR",
+        "bank": "PORTA",
+        "voltage_domain": "VDD_3V3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 53,
+        "evidence_quote": "DS12589 Table 12 LQFP48 pin 30: PA8",
+        "confidence": 1.0
+      },
+      {
+        "number": "31",
+        "name": "PA9",
+        "alt_functions": [
+          "I2C2_SCL",
+          "TIM1_CH2",
+          "USART1_TX",
+          "UCPD1_DBCC1"
+        ],
+        "electrical_type": "BIDIR",
+        "bank": "PORTA",
+        "voltage_domain": "VDD_3V3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 53,
+        "evidence_quote": "DS12589 Table 12 LQFP48 pin 31: PA9",
+        "confidence": 1.0
+      },
+      {
+        "number": "32",
+        "name": "PA10",
+        "alt_functions": [
+          "USB_CRS_SYNC",
+          "TIM1_CH3",
+          "USART1_RX",
+          "UCPD1_DBCC2"
+        ],
+        "electrical_type": "BIDIR",
+        "bank": "PORTA",
+        "voltage_domain": "VDD_3V3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 53,
+        "evidence_quote": "DS12589 Table 12 LQFP48 pin 32: PA10",
+        "confidence": 1.0
+      },
+      {
+        "number": "33",
+        "name": "PA11",
+        "alt_functions": [
+          "USB_DM",
+          "FDCAN1_RX",
+          "TIM1_CH4",
+          "USART1_CTS"
+        ],
+        "electrical_type": "BIDIR",
+        "bank": "USB",
+        "voltage_domain": "VDD_3V3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 53,
+        "evidence_quote": "DS12589 Table 12 LQFP48 pin 33: PA11",
+        "confidence": 1.0
+      },
+      {
+        "number": "34",
+        "name": "PA12",
+        "alt_functions": [
+          "USB_DP",
+          "FDCAN1_TX",
+          "USART1_RTS_DE"
+        ],
+        "electrical_type": "BIDIR",
+        "bank": "USB",
+        "voltage_domain": "VDD_3V3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 53,
+        "evidence_quote": "DS12589 Table 12 LQFP48 pin 34: PA12",
+        "confidence": 1.0
+      },
+      {
+        "number": "35",
+        "name": "VSS_2",
+        "alt_functions": [],
+        "electrical_type": "GND",
+        "bank": "POWER",
+        "voltage_domain": "VDD_3V3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 53,
+        "evidence_quote": "DS12589 Table 12 LQFP48 pin 35: VSS_2",
+        "confidence": 1.0
+      },
+      {
+        "number": "36",
+        "name": "VDD_2",
+        "alt_functions": [],
+        "electrical_type": "POWER_IN",
+        "bank": "POWER",
+        "voltage_domain": "VDD_3V3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 53,
+        "evidence_quote": "DS12589 Table 12 LQFP48 pin 36: VDD_2",
+        "confidence": 1.0
+      },
+      {
+        "number": "37",
+        "name": "PA13",
+        "alt_functions": [
+          "SWDIO-JTMS",
+          "I2C1_SCL"
+        ],
+        "electrical_type": "BIDIR",
+        "bank": "SYSTEM",
+        "voltage_domain": "VDD_3V3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 54,
+        "evidence_quote": "DS12589 Table 12 LQFP48 pin 37: PA13",
+        "confidence": 1.0
+      },
+      {
+        "number": "38",
+        "name": "PA14",
+        "alt_functions": [
+          "SWCLK-JTCK",
+          "I2C1_SDA"
+        ],
+        "electrical_type": "BIDIR",
+        "bank": "SYSTEM",
+        "voltage_domain": "VDD_3V3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 54,
+        "evidence_quote": "DS12589 Table 12 LQFP48 pin 38: PA14",
+        "confidence": 1.0
+      },
+      {
+        "number": "39",
+        "name": "PA15",
+        "alt_functions": [
+          "JTDI",
+          "I2C1_SCL",
+          "SPI1_NSS",
+          "SPI3_NSS"
+        ],
+        "electrical_type": "BIDIR",
+        "bank": "PORTA",
+        "voltage_domain": "VDD_3V3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 54,
+        "evidence_quote": "DS12589 Table 12 LQFP48 pin 39: PA15",
+        "confidence": 1.0
+      },
+      {
+        "number": "40",
+        "name": "PB3",
+        "alt_functions": [
+          "JTDO-TRACESWO",
+          "TIM2_CH2",
+          "SPI1_SCK"
+        ],
+        "electrical_type": "BIDIR",
+        "bank": "PORTB",
+        "voltage_domain": "VDD_3V3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 54,
+        "evidence_quote": "DS12589 Table 12 LQFP48 pin 40: PB3",
+        "confidence": 1.0
+      },
+      {
+        "number": "41",
+        "name": "PB4",
+        "alt_functions": [
+          "JTRST",
+          "TIM3_CH1",
+          "SPI1_MISO",
+          "UCPD1_CC2"
+        ],
+        "electrical_type": "BIDIR",
+        "bank": "PORTB",
+        "voltage_domain": "VDD_3V3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 54,
+        "evidence_quote": "DS12589 Table 12 LQFP48 pin 41: PB4",
+        "confidence": 1.0
+      },
+      {
+        "number": "42",
+        "name": "PB5",
+        "alt_functions": [
+          "TIM3_CH2",
+          "I2C1_SMBA",
+          "SPI1_MOSI"
+        ],
+        "electrical_type": "BIDIR",
+        "bank": "PORTB",
+        "voltage_domain": "VDD_3V3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 54,
+        "evidence_quote": "DS12589 Table 12 LQFP48 pin 42: PB5",
+        "confidence": 1.0
+      },
+      {
+        "number": "43",
+        "name": "PB6",
+        "alt_functions": [
+          "TIM4_CH1",
+          "USART1_TX",
+          "UCPD1_CC1"
+        ],
+        "electrical_type": "BIDIR",
+        "bank": "PORTB",
+        "voltage_domain": "VDD_3V3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 54,
+        "evidence_quote": "DS12589 Table 12 LQFP48 pin 43: PB6",
+        "confidence": 1.0
+      },
+      {
+        "number": "44",
+        "name": "PB7",
+        "alt_functions": [
+          "TIM4_CH2",
+          "I2C1_SDA",
+          "USART1_RX",
+          "PVD_IN"
+        ],
+        "electrical_type": "BIDIR",
+        "bank": "PORTB",
+        "voltage_domain": "VDD_3V3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 54,
+        "evidence_quote": "DS12589 Table 12 LQFP48 pin 44: PB7",
+        "confidence": 1.0
+      },
+      {
+        "number": "45",
+        "name": "PB8-BOOT0",
+        "alt_functions": [
+          "BOOT0",
+          "I2C1_SCL",
+          "FDCAN1_RX",
+          "TIM4_CH3"
+        ],
+        "electrical_type": "BOOT_STRAP",
+        "bank": "SYSTEM",
+        "voltage_domain": "VDD_3V3",
+        "five_volt_tolerant": null,
+        "strapping_note": "Pull-down 10k to GND for normal Flash boot",
+        "evidence_page": 54,
+        "evidence_quote": "DS12589 Table 12 LQFP48 pin 45: PB8-BOOT0",
+        "confidence": 1.0
+      },
+      {
+        "number": "46",
+        "name": "PB9",
+        "alt_functions": [
+          "I2C1_SDA",
+          "FDCAN1_TX",
+          "TIM4_CH4"
+        ],
+        "electrical_type": "BIDIR",
+        "bank": "PORTB",
+        "voltage_domain": "VDD_3V3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 54,
+        "evidence_quote": "DS12589 Table 12 LQFP48 pin 46: PB9",
+        "confidence": 1.0
+      },
+      {
+        "number": "47",
+        "name": "VSS_3",
+        "alt_functions": [],
+        "electrical_type": "GND",
+        "bank": "POWER",
+        "voltage_domain": "VDD_3V3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 54,
+        "evidence_quote": "DS12589 Table 12 LQFP48 pin 47: VSS_3",
+        "confidence": 1.0
+      },
+      {
+        "number": "48",
+        "name": "VDD_3",
+        "alt_functions": [],
+        "electrical_type": "POWER_IN",
+        "bank": "POWER",
+        "voltage_domain": "VDD_3V3",
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 54,
+        "evidence_quote": "DS12589 Table 12 LQFP48 pin 48: VDD_3",
+        "confidence": 1.0
+      }
+    ]
+  },
+  "rules": {
+    "decoupling_rules": [
+      {
+        "target_pins": [
+          "24",
+          "36",
+          "48"
+        ],
+        "cap_value": "100nF",
+        "max_distance_mm": 3.0,
+        "evidence_page": 71,
+        "quote": "Each VDD/VSS pair must be decoupled with a 100 nF ceramic capacitor placed as close as possible (<= 3 mm)."
+      }
+    ],
+    "diff_pair_rules": [
+      {
+        "pair_name": "USB_DIFF",
+        "pos_pin": "34",
+        "neg_pin": "33",
+        "impedance_ohm": 90.0,
+        "trace_width_mm": 0.25,
+        "spacing_mm": 0.15,
+        "max_skew_mm": 1.0,
+        "evidence_page": 55,
+        "quote": "Route USB_DP (PA12, pin 34) and USB_DM (PA11, pin 33) as a 90 ohm differential pair."
+      }
+    ],
+    "power_track_rules": [
+      {
+        "net_pattern": "VDD_1",
+        "min_width_mm": 0.35,
+        "default_width_mm": 0.5,
+        "max_current_a": 0.5,
+        "evidence_page": 71,
+        "quote": "Use wide low-inductance power traces (>= 0.35 mm) for VDD rails."
+      }
+    ],
+    "thermal_via_rule": null,
+    "keepout_rules": [],
+    "strapping_rules": [
+      {
+        "pin_number": "45",
+        "pin_name": "PB8-BOOT0",
+        "default_state": "pull-down 10k to GND (Main Flash boot)",
+        "pull_resistor_ohm": 10000.0,
+        "evidence_page": 56,
+        "quote": "PB8-BOOT0 (pin 45) selects boot mode; pull low with 10 kOhm for main Flash boot."
+      }
+    ]
+  }
+}

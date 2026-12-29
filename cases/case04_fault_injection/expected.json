@@ -1,0 +1,43 @@
+{
+  "case_id": "case04_fault_injection",
+  "faults": [
+    {
+      "name": "fault_01_missing_dup_pin",
+      "ir": "fault_01_missing_dup_pin.json",
+      "exit_code": 2,
+      "required_error_codes": [
+        "V2_PIN_MISSING_OR_DUPLICATE"
+      ],
+      "dirty_eda_files": 0,
+      "audit_report_exists": true
+    },
+    {
+      "name": "fault_02_power_truth_conflict",
+      "ir": "fault_02_power_truth_conflict.json",
+      "truth": "fault_02_truth.json",
+      "exit_code": 2,
+      "required_error_codes": [
+        "V3_POWER_OR_TRUTH_CONFLICT"
+      ],
+      "dirty_eda_files": 0,
+      "audit_report_exists": true
+    },
+    {
+      "name": "fault_03_solder_bridge_violation",
+      "ir": "fault_03_solder_bridge_violation.json",
+      "exit_code": 2,
+      "required_error_codes": [
+        "V5_IPC_PROCESS_VIOLATION"
+      ],
+      "dirty_eda_files": 0,
+      "audit_report_exists": true
+    }
+  ],
+  "l2_closed_loop": {
+    "base_ir": "../case01_stm32g431_lqfp48/spec_ir.json",
+    "truth": "l2_soft_halt_truth.json",
+    "resolve": "l2_adjudications.json",
+    "initial_exit_code": 3,
+    "resolved_exit_code": 0
+  }
+}

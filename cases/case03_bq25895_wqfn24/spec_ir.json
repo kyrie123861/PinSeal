@@ -1,0 +1,499 @@
+{
+  "part_number": "BQ25895",
+  "functional_title": "I2C Controlled 5A Single-Cell USB Charger PMIC",
+  "package": {
+    "package_name": "WQFN-24_4x4mm_P0.5mm",
+    "family": "QFN",
+    "pin_count": 24,
+    "has_exposed_pad": true,
+    "epad_pin_number": "25",
+    "pitch_mm": 0.5,
+    "body_x": {
+      "min_mm": 3.9,
+      "nom_mm": 4.0,
+      "max_mm": 4.1
+    },
+    "body_y": {
+      "min_mm": 3.9,
+      "nom_mm": 4.0,
+      "max_mm": 4.1
+    },
+    "span_x": {
+      "min_mm": 3.9,
+      "nom_mm": 4.0,
+      "max_mm": 4.1
+    },
+    "span_y": {
+      "min_mm": 3.9,
+      "nom_mm": 4.0,
+      "max_mm": 4.1
+    },
+    "lead_width": {
+      "min_mm": 0.18,
+      "nom_mm": 0.25,
+      "max_mm": 0.3
+    },
+    "lead_length": {
+      "min_mm": 0.3,
+      "nom_mm": 0.4,
+      "max_mm": 0.5
+    },
+    "epad_x": {
+      "min_mm": 2.3,
+      "nom_mm": 2.4,
+      "max_mm": 2.5
+    },
+    "epad_y": {
+      "min_mm": 2.3,
+      "nom_mm": 2.4,
+      "max_mm": 2.5
+    },
+    "pins_per_side": [
+      6,
+      6,
+      6,
+      6
+    ],
+    "density_level": "B",
+    "evidence_page": 54
+  },
+  "pin_table": {
+    "pin_count_total": 25,
+    "pins": [
+      {
+        "number": "1",
+        "name": "VBUS",
+        "alt_functions": [
+          "CHG_IN"
+        ],
+        "electrical_type": "POWER_IN",
+        "bank": "POWER",
+        "voltage_domain": null,
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 5,
+        "evidence_quote": "TI SLUSC88 Table 6-1 WQFN-24 (RTW) pin 1: VBUS",
+        "confidence": 1.0
+      },
+      {
+        "number": "2",
+        "name": "D+",
+        "alt_functions": [
+          "USB_DP",
+          "BC1.2_DP"
+        ],
+        "electrical_type": "BIDIR",
+        "bank": "USB",
+        "voltage_domain": null,
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 5,
+        "evidence_quote": "TI SLUSC88 Table 6-1 WQFN-24 (RTW) pin 2: D+",
+        "confidence": 1.0
+      },
+      {
+        "number": "3",
+        "name": "D-",
+        "alt_functions": [
+          "USB_DM",
+          "BC1.2_DM"
+        ],
+        "electrical_type": "BIDIR",
+        "bank": "USB",
+        "voltage_domain": null,
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 5,
+        "evidence_quote": "TI SLUSC88 Table 6-1 WQFN-24 (RTW) pin 3: D-",
+        "confidence": 1.0
+      },
+      {
+        "number": "4",
+        "name": "STAT",
+        "alt_functions": [
+          "CHG_STAT"
+        ],
+        "electrical_type": "OUTPUT",
+        "bank": "CTRL",
+        "voltage_domain": null,
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 5,
+        "evidence_quote": "TI SLUSC88 Table 6-1 WQFN-24 (RTW) pin 4: STAT",
+        "confidence": 1.0
+      },
+      {
+        "number": "5",
+        "name": "SCL",
+        "alt_functions": [
+          "I2C_SCL"
+        ],
+        "electrical_type": "INPUT",
+        "bank": "I2C",
+        "voltage_domain": null,
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 5,
+        "evidence_quote": "TI SLUSC88 Table 6-1 WQFN-24 (RTW) pin 5: SCL",
+        "confidence": 1.0
+      },
+      {
+        "number": "6",
+        "name": "SDA",
+        "alt_functions": [
+          "I2C_SDA"
+        ],
+        "electrical_type": "BIDIR",
+        "bank": "I2C",
+        "voltage_domain": null,
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 5,
+        "evidence_quote": "TI SLUSC88 Table 6-1 WQFN-24 (RTW) pin 6: SDA",
+        "confidence": 1.0
+      },
+      {
+        "number": "7",
+        "name": "INT",
+        "alt_functions": [
+          "IRQ_N"
+        ],
+        "electrical_type": "OUTPUT",
+        "bank": "CTRL",
+        "voltage_domain": null,
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 5,
+        "evidence_quote": "TI SLUSC88 Table 6-1 WQFN-24 (RTW) pin 7: INT",
+        "confidence": 1.0
+      },
+      {
+        "number": "8",
+        "name": "OTG",
+        "alt_functions": [
+          "BOOST_EN"
+        ],
+        "electrical_type": "INPUT",
+        "bank": "CTRL",
+        "voltage_domain": null,
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 5,
+        "evidence_quote": "TI SLUSC88 Table 6-1 WQFN-24 (RTW) pin 8: OTG",
+        "confidence": 1.0
+      },
+      {
+        "number": "9",
+        "name": "CE",
+        "alt_functions": [
+          "CHG_EN_N"
+        ],
+        "electrical_type": "INPUT",
+        "bank": "CTRL",
+        "voltage_domain": null,
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 5,
+        "evidence_quote": "TI SLUSC88 Table 6-1 WQFN-24 (RTW) pin 9: CE",
+        "confidence": 1.0
+      },
+      {
+        "number": "10",
+        "name": "ILIM",
+        "alt_functions": [
+          "IIN_LIMIT_SET"
+        ],
+        "electrical_type": "BOOT_STRAP",
+        "bank": "CTRL",
+        "voltage_domain": null,
+        "five_volt_tolerant": null,
+        "strapping_note": "Connect R_ILIM resistor to GND to program input current limit",
+        "evidence_page": 5,
+        "evidence_quote": "TI SLUSC88 Table 6-1 WQFN-24 (RTW) pin 10: ILIM",
+        "confidence": 1.0
+      },
+      {
+        "number": "11",
+        "name": "TS",
+        "alt_functions": [
+          "NTC_TEMP"
+        ],
+        "electrical_type": "ANALOG",
+        "bank": "SENSE",
+        "voltage_domain": null,
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 6,
+        "evidence_quote": "TI SLUSC88 Table 6-1 WQFN-24 (RTW) pin 11: TS",
+        "confidence": 1.0
+      },
+      {
+        "number": "12",
+        "name": "QON",
+        "alt_functions": [
+          "SHIP_WAKE"
+        ],
+        "electrical_type": "INPUT",
+        "bank": "CTRL",
+        "voltage_domain": null,
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 6,
+        "evidence_quote": "TI SLUSC88 Table 6-1 WQFN-24 (RTW) pin 12: QON",
+        "confidence": 1.0
+      },
+      {
+        "number": "13",
+        "name": "BAT_1",
+        "alt_functions": [
+          "VBAT"
+        ],
+        "electrical_type": "POWER_OUT",
+        "bank": "POWER",
+        "voltage_domain": null,
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 6,
+        "evidence_quote": "TI SLUSC88 Table 6-1 WQFN-24 (RTW) pin 13: BAT_1",
+        "confidence": 1.0
+      },
+      {
+        "number": "14",
+        "name": "BAT_2",
+        "alt_functions": [
+          "VBAT"
+        ],
+        "electrical_type": "POWER_OUT",
+        "bank": "POWER",
+        "voltage_domain": null,
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 6,
+        "evidence_quote": "TI SLUSC88 Table 6-1 WQFN-24 (RTW) pin 14: BAT_2",
+        "confidence": 1.0
+      },
+      {
+        "number": "15",
+        "name": "SYS_1",
+        "alt_functions": [
+          "VSYS"
+        ],
+        "electrical_type": "POWER_OUT",
+        "bank": "POWER",
+        "voltage_domain": null,
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 6,
+        "evidence_quote": "TI SLUSC88 Table 6-1 WQFN-24 (RTW) pin 15: SYS_1",
+        "confidence": 1.0
+      },
+      {
+        "number": "16",
+        "name": "SYS_2",
+        "alt_functions": [
+          "VSYS"
+        ],
+        "electrical_type": "POWER_OUT",
+        "bank": "POWER",
+        "voltage_domain": null,
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 6,
+        "evidence_quote": "TI SLUSC88 Table 6-1 WQFN-24 (RTW) pin 16: SYS_2",
+        "confidence": 1.0
+      },
+      {
+        "number": "17",
+        "name": "PGND_1",
+        "alt_functions": [],
+        "electrical_type": "GND",
+        "bank": "POWER",
+        "voltage_domain": null,
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 6,
+        "evidence_quote": "TI SLUSC88 Table 6-1 WQFN-24 (RTW) pin 17: PGND_1",
+        "confidence": 1.0
+      },
+      {
+        "number": "18",
+        "name": "PGND_2",
+        "alt_functions": [],
+        "electrical_type": "GND",
+        "bank": "POWER",
+        "voltage_domain": null,
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 6,
+        "evidence_quote": "TI SLUSC88 Table 6-1 WQFN-24 (RTW) pin 18: PGND_2",
+        "confidence": 1.0
+      },
+      {
+        "number": "19",
+        "name": "SW_1",
+        "alt_functions": [
+          "BUCK_SW"
+        ],
+        "electrical_type": "POWER_OUT",
+        "bank": "POWER",
+        "voltage_domain": null,
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 6,
+        "evidence_quote": "TI SLUSC88 Table 6-1 WQFN-24 (RTW) pin 19: SW_1",
+        "confidence": 1.0
+      },
+      {
+        "number": "20",
+        "name": "SW_2",
+        "alt_functions": [
+          "BUCK_SW"
+        ],
+        "electrical_type": "POWER_OUT",
+        "bank": "POWER",
+        "voltage_domain": null,
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 6,
+        "evidence_quote": "TI SLUSC88 Table 6-1 WQFN-24 (RTW) pin 20: SW_2",
+        "confidence": 1.0
+      },
+      {
+        "number": "21",
+        "name": "BTST",
+        "alt_functions": [
+          "BOOT_CAP"
+        ],
+        "electrical_type": "PASSIVE",
+        "bank": "POWER",
+        "voltage_domain": null,
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 6,
+        "evidence_quote": "TI SLUSC88 Table 6-1 WQFN-24 (RTW) pin 21: BTST",
+        "confidence": 1.0
+      },
+      {
+        "number": "22",
+        "name": "REGN",
+        "alt_functions": [
+          "LDO_5V"
+        ],
+        "electrical_type": "POWER_OUT",
+        "bank": "POWER",
+        "voltage_domain": null,
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 6,
+        "evidence_quote": "TI SLUSC88 Table 6-1 WQFN-24 (RTW) pin 22: REGN",
+        "confidence": 1.0
+      },
+      {
+        "number": "23",
+        "name": "PMID",
+        "alt_functions": [
+          "MID_RAIL"
+        ],
+        "electrical_type": "POWER_OUT",
+        "bank": "POWER",
+        "voltage_domain": null,
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 6,
+        "evidence_quote": "TI SLUSC88 Table 6-1 WQFN-24 (RTW) pin 23: PMID",
+        "confidence": 1.0
+      },
+      {
+        "number": "24",
+        "name": "DSEL",
+        "alt_functions": [
+          "DPDM_SEL"
+        ],
+        "electrical_type": "OUTPUT",
+        "bank": "CTRL",
+        "voltage_domain": null,
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 6,
+        "evidence_quote": "TI SLUSC88 Table 6-1 WQFN-24 (RTW) pin 24: DSEL",
+        "confidence": 1.0
+      },
+      {
+        "number": "25",
+        "name": "PowerPAD",
+        "alt_functions": [
+          "EPAD_PGND"
+        ],
+        "electrical_type": "GND",
+        "bank": "POWER",
+        "voltage_domain": null,
+        "five_volt_tolerant": null,
+        "strapping_note": null,
+        "evidence_page": 6,
+        "evidence_quote": "TI SLUSC88 Table 6-1 WQFN-24 (RTW) pin 25: PowerPAD",
+        "confidence": 1.0
+      }
+    ]
+  },
+  "rules": {
+    "decoupling_rules": [
+      {
+        "target_pins": [
+          "23"
+        ],
+        "cap_value": "10uF",
+        "max_distance_mm": 2.0,
+        "evidence_page": 51,
+        "quote": "Place PMID ceramic decoupling capacitor as close as possible (<= 2 mm) to PMID and PGND."
+      },
+      {
+        "target_pins": [
+          "1"
+        ],
+        "cap_value": "1uF",
+        "max_distance_mm": 3.0,
+        "evidence_page": 51,
+        "quote": "Place 1 uF input bypass capacitor within 3 mm of VBUS."
+      }
+    ],
+    "diff_pair_rules": [],
+    "power_track_rules": [
+      {
+        "net_pattern": "VBUS",
+        "min_width_mm": 0.8,
+        "default_width_mm": 1.2,
+        "max_current_a": 3.25,
+        "evidence_page": 51,
+        "quote": "VBUS input path carries up to 3.25 A; use >= 0.80 mm wide copper."
+      },
+      {
+        "net_pattern": "SW_1",
+        "min_width_mm": 1.0,
+        "default_width_mm": 1.5,
+        "max_current_a": 5.0,
+        "evidence_page": 51,
+        "quote": "Keep SW node short and wide (>= 1.00 mm) for 5 A fast switching."
+      }
+    ],
+    "thermal_via_rule": {
+      "drill_mm": 0.3,
+      "pad_mm": 0.55,
+      "pitch_mm": 1.0,
+      "target_net": "PGND",
+      "board_layers": 4,
+      "via_in_pad_mode": "web_placed_or_tented_2l4l",
+      "evidence_page": 52
+    },
+    "keepout_rules": [],
+    "strapping_rules": [
+      {
+        "pin_number": "10",
+        "pin_name": "ILIM",
+        "default_state": "260 ohm resistor to GND (1.5A limit)",
+        "pull_resistor_ohm": 260.0,
+        "evidence_page": 24,
+        "quote": "Connect resistor from ILIM pin to GND to set hardware input current limit."
+      }
+    ]
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "case_id": "case01_stm32g431_lqfp48",
+  "exit_code": 0,
+  "pin_count": 48,
+  "truth_match_rate": 1.0,
+  "z_max_mm": 9.5153,
+  "g_min_mm": 6.1938,
+  "x_max_mm": 0.28,
+  "pad_gap_mm": 0.22,
+  "tol_mm": 0.02,
+  "symbol_units": 6,
+  "format_validate_passed": true
+}

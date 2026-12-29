@@ -1,0 +1,9 @@
+{
+  "adjudications": [
+    {
+      "pin_or_field": "8",
+      "chosen_value": "PA0_WKUP1",
+      "reviewer_note": "硬件工程师核对 DS12589 Table 12 第 51 页确认采用 PA0_WKUP1 别名"
+    }
+  ]
+}

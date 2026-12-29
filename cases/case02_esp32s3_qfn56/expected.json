@@ -1,0 +1,20 @@
+{
+  "case_id": "case02_esp32s3_qfn56",
+  "exit_code": 0,
+  "pin_count": 57,
+  "z_max_mm": 7.7291,
+  "g_min_mm": 6.0847,
+  "x_max_mm": 0.22,
+  "pad_gap_mm": 0.18,
+  "tol_mm": 0.02,
+  "stencil_count": 9,
+  "stencil_coverage_range": [
+    0.5,
+    0.75
+  ],
+  "stencil_area_ratio_min": 0.66,
+  "stencil_aspect_ratio_min": 1.5,
+  "thermal_vias_2l4l_count": 4,
+  "symbol_units": 9,
+  "format_validate_passed": true
+}

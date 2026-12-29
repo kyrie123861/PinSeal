@@ -57,6 +57,7 @@ from pinseal.models import (
     VerificationReport,
 )
 from pinseal.models.ir import DensityLevel
+from pinseal.report import write_audit_report_html, write_validation_halt_html
 from pinseal.solvers.ipc7351 import solve_footprint
 from pinseal.solvers.stencil_thermal import (
     StencilViolationError,
@@ -249,8 +250,18 @@ def _solve_geometry(
     return footprint, extra_issues
 
 
+def _format_validation_error(exc: Exception) -> str:
+    if isinstance(exc, ValidationError):
+        parts = [
+            f"{'.'.join(str(p) for p in err.get('loc', ())) or '<root>'}: {err.get('msg', '')}"
+            for err in exc.errors(include_url=False)
+        ]
+        return "; ".join(parts) if parts else "Schema validation error"
+    return str(exc)
+
+
 def _emit_validation_halt(out_dir: Path, message: str, *, code: str = "IR_VALIDATION_ERROR") -> None:
-    """将 Schema / 提取解析错误统一收敛为结构化 JSON + Exit Code 2（绝不裸抛 Traceback 或写脏文件）。"""
+    """将 Schema / 提取解析错误统一收敛为结构化 JSON + 红牌 audit_report.html + Exit Code 2。"""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     report = VerificationReport(
@@ -259,11 +270,13 @@ def _emit_validation_halt(out_dir: Path, message: str, *, code: str = "IR_VALIDA
     )
     report_path = out_dir / "verification_report.json"
     report_path.write_text(report.model_dump_json(indent=2), encoding="utf-8", newline="\n")
+    audit_html = write_validation_halt_html(out_dir / "audit_report.html", report, code=code)
     typer.echo(json.dumps({
         "status": "HARD_HALTED",
         "exit_code": 2,
         "summary": report.summary(),
         "report_path": str(report_path).replace("\\", "/"),
+        "audit_report": str(audit_html).replace("\\", "/"),
         "errors": [i.model_dump() for i in report.issues],
     }, ensure_ascii=False, indent=2))
     raise typer.Exit(code=2)
@@ -319,22 +332,52 @@ def _run_verified_build(
     report_path = out_dir / "verification_report.json"
     report_path.write_text(report.model_dump_json(indent=2), encoding="utf-8", newline="\n")
 
-    # ★ L1 硬熔断：Exit Code 2，严禁写入任何 .eprj3 / .esch2 / .epcb2 文件
+    # 无论通过或 L1/L2 熔断，均尝试生成符号预览以产出交互式审查看板（严禁落盘任何 .eprj3）
+    preview_symbol = (
+        build_symbol_layout(chip.pin_table, chip.part_number)
+        if chip.pin_table.pins
+        else None
+    )
+
+    # ★ L1 硬熔断：Exit Code 2，严禁写入任何 .eprj3 / .esch2 / .epcb2 文件（允许产出红牌审查报告）
     if report.hard_halted:
+        audit_html = write_audit_report_html(
+            out_dir / "audit_report.html",
+            chip,
+            report,
+            footprint=footprint,
+            symbol=preview_symbol,
+            truth=truth,
+            channel_b_mode=channel_b_mode,
+            board_layers=board_layers,
+            ingest_metrics=ingest_metrics,
+        )
         typer.echo(json.dumps({
             "status": "HARD_HALTED",
             "exit_code": 2,
             "summary": report.summary(),
             "channel_b_mode": channel_b_mode,
             "report_path": str(report_path).replace("\\", "/"),
+            "audit_report": str(audit_html).replace("\\", "/"),
             "errors": [i.model_dump() for i in report.issues if i.severity == "ERROR"],
             **({"ingest": ingest_metrics} if ingest_metrics else {}),
         }, ensure_ascii=False, indent=2))
         raise typer.Exit(code=2)
 
-    # ★ L2 软熔断：Exit Code 3，导出 pending_review.json 暂停落盘 .eprj3
+    # ★ L2 软熔断：Exit Code 3，导出 pending_review.json 与黄牌审查报告，暂停落盘 .eprj3
     if report.needs_review:
         pending_path = _write_pending_review(out_dir / "pending_review.json", report)
+        audit_html = write_audit_report_html(
+            out_dir / "audit_report.html",
+            chip,
+            report,
+            footprint=footprint,
+            symbol=preview_symbol,
+            truth=truth,
+            channel_b_mode=channel_b_mode,
+            board_layers=board_layers,
+            ingest_metrics=ingest_metrics,
+        )
         typer.echo(json.dumps({
             "status": "REVIEW_REQUIRED",
             "exit_code": 3,
@@ -342,6 +385,7 @@ def _run_verified_build(
             "channel_b_mode": channel_b_mode,
             "report_path": str(report_path).replace("\\", "/"),
             "pending_review_path": str(pending_path).replace("\\", "/"),
+            "audit_report": str(audit_html).replace("\\", "/"),
             "review_items": [
                 i.model_dump() for i in report.issues if i.severity == "REVIEW_REQUIRED"
             ],
@@ -353,8 +397,20 @@ def _run_verified_build(
     final_chip = _apply_resolved_pin_names(chip, adjudications or [])
     ir_out = out_dir / "chip_spec_ir.json"
     ir_out.write_text(final_chip.model_dump_json(indent=2), encoding="utf-8", newline="\n")
+    symbol = build_symbol_layout(final_chip.pin_table, final_chip.part_number)
 
     if dry_run:
+        audit_html = write_audit_report_html(
+            out_dir / "audit_report.html",
+            final_chip,
+            report,
+            footprint=footprint,
+            symbol=symbol,
+            truth=truth,
+            channel_b_mode=channel_b_mode,
+            board_layers=board_layers,
+            ingest_metrics=ingest_metrics,
+        )
         typer.echo(json.dumps({
             "status": "DRY_RUN_PASSED",
             "exit_code": 0,
@@ -362,12 +418,12 @@ def _run_verified_build(
             "channel_b_mode": channel_b_mode,
             "report_path": str(report_path).replace("\\", "/"),
             "ir_path": str(ir_out).replace("\\", "/"),
+            "audit_report": str(audit_html).replace("\\", "/"),
             **({"ingest": ingest_metrics} if ingest_metrics else {}),
         }, ensure_ascii=False, indent=2))
         return
 
     assert footprint is not None
-    symbol = build_symbol_layout(final_chip.pin_table, final_chip.part_number)
     build_res = build_project(
         final_chip, footprint, symbol, out_dir, board_layers=board_layers,
     )
@@ -378,6 +434,20 @@ def _run_verified_build(
             [build_res.paths.esch2, build_res.paths.ecfg, build_res.paths.epcb2],
         )
 
+    audit_html = write_audit_report_html(
+        out_dir / "audit_report.html",
+        final_chip,
+        report,
+        footprint=footprint,
+        symbol=symbol,
+        truth=truth,
+        manifest=build_res.manifest,
+        format_validate_summary=validate_summary,
+        channel_b_mode=channel_b_mode,
+        board_layers=board_layers,
+        ingest_metrics=ingest_metrics,
+    )
+
     validate_failed = validate_summary is not None and not validate_summary["passed"]
     payload: dict = {
         "status": "FORMAT_VALIDATE_FAILED" if validate_failed else "PASSED",
@@ -386,6 +456,7 @@ def _run_verified_build(
         "channel_b_mode": channel_b_mode,
         "report_path": str(report_path).replace("\\", "/"),
         "ir_path": str(ir_out).replace("\\", "/"),
+        "audit_report": str(audit_html).replace("\\", "/"),
         "eprj3": str(build_res.paths.eprj3).replace("\\", "/"),
         "manifest": str(build_res.paths.manifest).replace("\\", "/"),
     }
@@ -748,7 +819,7 @@ def build_from_ir(
         truth_table = load_ground_truth(truth) if truth is not None else None
         adjudications = _load_adjudications(resolve)
     except (ValidationError, ValueError, TypeError, json.JSONDecodeError) as exc:
-        _emit_validation_halt(out, f"输入 IR 或裁决文件校验失败：{exc}")
+        _emit_validation_halt(out, f"输入 IR 或裁决文件校验失败：{_format_validation_error(exc)}")
         return
     _run_verified_build(
         chip,
@@ -784,7 +855,7 @@ def build(
     try:
         adjudications = _load_adjudications(resolve)
     except (ValidationError, ValueError, TypeError, json.JSONDecodeError) as exc:
-        _emit_validation_halt(out, f"裁决文件解析失败：{exc}")
+        _emit_validation_halt(out, f"裁决文件解析失败：{_format_validation_error(exc)}")
         return
 
     try:
@@ -829,7 +900,11 @@ def build(
                 image_dir=None,
             )
     except (ValidationError, ValueError, RuntimeError) as exc:
-        _emit_validation_halt(out, f"PDF 提取或 Schema 校验失败：{exc}", code="INGEST_EXTRACTION_ERROR")
+        _emit_validation_halt(
+            out,
+            f"PDF 提取或 Schema 校验失败：{_format_validation_error(exc)}",
+            code="INGEST_EXTRACTION_ERROR",
+        )
         return
 
     _run_verified_build(
