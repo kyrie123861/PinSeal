@@ -24,6 +24,8 @@ from typing import Any, TypeVar
 from openai import APIConnectionError, APIError, APITimeoutError, OpenAI, RateLimitError
 from pydantic import BaseModel, ValidationError
 
+from pinseal.security import redact_text
+
 _ModelT = TypeVar("_ModelT", bound=BaseModel)
 
 _RETRIABLE_ERRORS = (
@@ -39,6 +41,20 @@ _RETRIABLE_ERRORS = (
     RuntimeError,
     OSError,
 )
+
+
+def _is_retriable(exc: Exception) -> bool:
+    """三审加固：仅重试 429/408/5xx/超时/网络错误与内容级解析错误；401/403/404 不重试。"""
+    if isinstance(exc, (RateLimitError, APITimeoutError, APIConnectionError,
+                        ValidationError, json.JSONDecodeError, KeyError, IndexError,
+                        ValueError, OSError)):
+        return True
+    if isinstance(exc, APIError):
+        status = getattr(exc, "status_code", None)
+        if isinstance(status, int):
+            return status == 408 or status >= 500
+        return True  # 无状态码的 APIError（SDK 兼容层）保守重试
+    return isinstance(exc, RuntimeError)
 
 DEFAULT_MODEL = "gpt-4o-mini"
 DEFAULT_MAX_PROMPT_CHARS = 120_000  # 防止把 200 页 PDF 全文塞进单次 Prompt
@@ -115,17 +131,22 @@ def _extract_json_payload(text: str) -> dict[str, Any] | list[Any]:
     try:
         return json.loads(cleaned)
     except json.JSONDecodeError:
-        # 容错：部分兼容接口会在 JSON 前后附带说明文字，尝试截取最外层对象/数组
+        # 容错（三审加固改用 raw_decode）：部分兼容接口会在 JSON 前后附带说明文字，
+        # 从第一个 { / [ 起做前缀解析，避免尾随说明文字破坏 json.loads。
         start_obj = cleaned.find("{")
         start_arr = cleaned.find("[")
         starts = [i for i in (start_obj, start_arr) if i >= 0]
         if not starts:
             raise
         start = min(starts)
-        end = max(cleaned.rfind("}"), cleaned.rfind("]"))
-        if end <= start:
-            raise
-        return json.loads(cleaned[start:end + 1])
+        try:
+            value, _end = json.JSONDecoder().raw_decode(cleaned[start:])
+            return value
+        except json.JSONDecodeError:
+            end = max(cleaned.rfind("}"), cleaned.rfind("]"))
+            if end <= start:
+                raise
+            return json.loads(cleaned[start:end + 1])
 
 
 def _encode_image_data_url(image_path: Path) -> str:
@@ -156,6 +177,8 @@ class OpenAICompatibleClient:
             kwargs: dict[str, Any] = {
                 "api_key": self.config.api_key,
                 "timeout": self.config.timeout_seconds,
+                # 三审加固：禁用 SDK 内部重试，避免与外层重试闭环叠加放大耗时/费用
+                "max_retries": 0,
             }
             if self.config.base_url:
                 kwargs["base_url"] = self.config.base_url
@@ -251,7 +274,15 @@ class OpenAICompatibleClient:
                 )
                 self.usage_history.append(metrics)
                 return LLMResponse(content=raw_content, parsed_json=parsed, metrics=metrics)
-            except _RETRIABLE_ERRORS as exc:
+            except Exception as exc:
+                if not _is_retriable(exc):
+                    # 三审加固：401/403/404 等不可重试错误立即失败（消息先脱敏，防上游回显密钥）
+                    raise RuntimeError(
+                        redact_text(
+                            f"LLM 调用失败（不可重试错误，model={self.config.model}）: {exc}",
+                            extra_secrets=[self.config.api_key],
+                        )
+                    ) from exc
                 last_error = exc
                 # 部分兼容厂商不支持 response_format=json_schema，首轮失败时降级 json_object
                 if use_json_schema and "response_format" in str(exc).lower():
@@ -262,8 +293,11 @@ class OpenAICompatibleClient:
                         time.sleep(delay)
 
         raise RuntimeError(
-            f"LLM 调用失败（model={self.config.model}, attempts={self.config.max_retries}）: "
-            f"{last_error}"
+            redact_text(
+                f"LLM 调用失败（model={self.config.model}, "
+                f"attempts={self.config.max_retries}）: {last_error}",
+                extra_secrets=[self.config.api_key],
+            )
         ) from last_error
 
     def complete_model(
@@ -313,7 +347,7 @@ class OpenAICompatibleClient:
             except ValidationError as exc:
                 last_error = exc
                 if attempt < self.config.max_retries:
-                    err_hint = str(exc)[:600]
+                    err_hint = redact_text(str(exc)[:600], extra_secrets=[self.config.api_key])
                     prompt = (
                         f"{user_prompt}\n\n"
                         f"[Previous output failed schema validation; fix all errors and return valid JSON]\n"
@@ -324,6 +358,9 @@ class OpenAICompatibleClient:
                         time.sleep(delay)
 
         raise RuntimeError(
-            f"LLM 输出未能通过 {model_cls.__name__} Schema 校验"
-            f"（model={self.config.model}, attempts={self.config.max_retries}）: {last_error}"
+            redact_text(
+                f"LLM 输出未能通过 {model_cls.__name__} Schema 校验"
+                f"（model={self.config.model}, attempts={self.config.max_retries}）: {last_error}",
+                extra_secrets=[self.config.api_key],
+            )
         ) from last_error

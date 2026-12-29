@@ -35,7 +35,7 @@
 - 默认钢网厚度：$T = 0.12\text{ mm}$，目标覆盖率 $C = 0.60$，最小筋宽 $w_{\text{web}} \ge 0.25\text{ mm}$，边距缩进 $m_{\text{edge}} = 0.15\text{ mm}$；
 - 当 $P_x, P_y \ge 2.2\text{ mm}$ 时强制 $N_x, N_y \ge 2$，避免整块单窗空洞与浮起；
 - **强制双重验收（任一不达标即 L1 `ERROR` 熔断）**：
-  - 实际覆盖率：$C_{\text{actual}} = \frac{N_x N_y a_x a_y}{P_x P_y} \in [0.50, 0.80]$
+  - 实际覆盖率：$C_{\text{actual}} = \frac{N_x N_y a_x a_y}{P_x P_y} \in [0.50, 0.75]$
   - 宽高比：$\text{AR}_{\text{aspect}} = \frac{\min(a_x, a_y)}{T} \ge 1.50$
   - 面积比：$\text{AR}_{\text{area}} = \frac{a_x a_y}{2(a_x + a_y)T} \ge 0.66$
 

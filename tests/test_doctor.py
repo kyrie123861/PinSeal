@@ -14,6 +14,21 @@ from pinseal.eda.lceda_cli import detect_lceda_executable, get_version_info
 runner = CliRunner()
 
 
+def _has_lceda() -> bool:
+    try:
+        detect_lceda_executable()
+    except FileNotFoundError:
+        return False
+    return True
+
+
+requires_lceda = pytest.mark.skipif(
+    not _has_lceda(),
+    reason="本机未安装嘉立创 EDA 专业版 lceda-pro，跳过真机探测测试",
+)
+
+
+@requires_lceda
 def test_detect_lceda_executable_returns_existing_file():
     """本机实测：应能按 环境变量/PATH/常见路径 顺序找到真实 lceda-pro.exe。"""
     exe = detect_lceda_executable()
@@ -66,17 +81,35 @@ def test_get_version_info_keeps_stderr_on_failure(monkeypatch):
     assert "sandbox denied" in info.get("stderr_excerpt", "")
 
 
-def test_doctor_outputs_valid_json():
-    """`pinseal doctor` 应以 exit code 0 输出可解析的 JSON 环境报告。"""
+def test_doctor_offline_without_lceda_returns_valid_json(monkeypatch):
+    """无嘉立创客户端的 Linux/CI 环境下，`pinseal doctor` 仍应以 exit 0 输出合法 JSON。"""
+    monkeypatch.delenv("LCEDA_PRO_EXE", raising=False)
+    monkeypatch.setattr(lceda_cli, "_COMMON_INSTALL_PATHS", ())
+    monkeypatch.setattr(lceda_cli.shutil, "which", lambda _name: None)
+
     result = runner.invoke(app, ["doctor"])
     assert result.exit_code == 0, result.output
     report = json.loads(result.output)
 
     assert report["python"], "缺少 Python 版本"
     assert report["dependencies"]["typer"], "typer 版本缺失"
+    assert report["dependencies"]["pyyaml"], "pyyaml 版本缺失"
+    assert report["lceda"]["executable"] is None
+    assert report["lceda"].get("error"), report["lceda"]
+
+
+@requires_lceda
+def test_doctor_outputs_valid_json():
+    """本机实测：`pinseal doctor` 应以 exit code 0 输出可解析的 JSON 环境报告并探测到真实版本。"""
+    result = runner.invoke(app, ["doctor"])
+    assert result.exit_code == 0, result.output
+    report = json.loads(result.output)
+
+    assert report["python"], "缺少 Python 版本"
+    assert report["dependencies"]["typer"], "typer 版本缺失"
+    assert report["dependencies"]["pyyaml"], "pyyaml 版本缺失"
     assert report["lceda"], "lceda 探测结果缺失"
 
-    # 本机已实测安装嘉立创EDA专业版，正常应探测到真实可执行文件且版本可解析
     assert report["lceda"].get("executable"), report["lceda"]
     assert report["lceda"].get("returncode") == 0, report["lceda"]
     assert report["lceda"].get("version"), report["lceda"]

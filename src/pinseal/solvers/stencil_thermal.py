@@ -1,7 +1,7 @@
 """IPC-7525 散热盘分块钢网与散热过孔阵求解（100% 确定性，零 LLM）。方案 §4.3。
 
 - 钢网：自动选网格 (Nx, Ny) → 反解开窗 (ax, ay) → IPC-7525 双重公式验收
-  （覆盖率 ∈ [0.50, 0.80]、宽高比 ≥ 1.50、面积比 ≥ 0.66），不达标自动缩网格重算；
+  （覆盖率 ∈ [0.50, 0.75]、宽高比 ≥ 1.50、面积比 ≥ 0.66），不达标自动缩网格重算；
 - 过孔阵（嘉立创 2/4/6 层塞孔工艺感知）：
   * 6L + ``resin_plugged_6l``：EPAD 内均匀阵列（孔缘距盘边 ≥ 0.45 mm，推荐 0.30 mm 孔避开小孔费）；
   * 2L/4L + ``web_placed_or_tented_2l4l``：优先排布在分块钢网**筋位（Web）十字交叉处**
@@ -21,8 +21,8 @@ STENCIL_THICKNESS_MM = 0.12     # 嘉立创 SMT 常用 0.12mm 激光钢网
 TARGET_COVERAGE = 0.60          # 目标覆盖率 C ∈ [0.55, 0.70]
 MIN_WEB_MM = 0.25               # 最小筋宽 w_web
 EDGE_MARGIN_MM = 0.15           # 边距缩进 m_edge
-COVERAGE_MIN = 0.50             # IPC-7525 验收下限
-COVERAGE_MAX = 0.80             # IPC-7525 验收上限
+COVERAGE_MIN = 0.50             # IPC-7525 验收下限（主方案 §6.1 硬门槛）
+COVERAGE_MAX = 0.75             # IPC-7525 验收上限（主方案 §6.1 硬门槛 50%–75%）
 ASPECT_RATIO_MIN = 1.50         # 宽高比验收下限
 AREA_RATIO_MIN = 0.66           # 面积比验收下限
 
@@ -49,21 +49,19 @@ class StencilResult:
 
 
 def _pick_grid(pad_x_mm: float, pad_y_mm: float) -> list[tuple[int, int]]:
-    """候选网格：理想开窗反推初值，逐轴递减兜底（含 ≥2 强制规则）。"""
+    """候选网格：理想开窗反推初值，逐轴递减兜底（≥2.2mm 强制 Nx,Ny ≥ 2，绝不退化单窗）。"""
     nx0 = max(1, round(pad_x_mm / WINDOW_TARGET_MM))
     ny0 = max(1, round(pad_y_mm / WINDOW_TARGET_MM))
-    if pad_x_mm >= FORCE_GRID2_PAD_MM:
-        nx0 = max(2, nx0)
-    if pad_y_mm >= FORCE_GRID2_PAD_MM:
-        ny0 = max(2, ny0)
+    min_nx = 2 if pad_x_mm >= FORCE_GRID2_PAD_MM else 1
+    min_ny = 2 if pad_y_mm >= FORCE_GRID2_PAD_MM else 1
+    nx0 = max(min_nx, nx0)
+    ny0 = max(min_ny, ny0)
     candidates: list[tuple[int, int]] = []
     for dx in (0, -1, -2):
         for dy in (0, -1, -2):
             nx, ny = nx0 + dx, ny0 + dy
-            if nx >= 1 and ny >= 1:
+            if nx >= min_nx and ny >= min_ny:
                 candidates.append((nx, ny))
-            if nx <= 1 and ny <= 1:
-                break
     return candidates
 
 
@@ -74,8 +72,17 @@ def solve_stencil(pad_x_mm: float, pad_y_mm: float,
                   edge_mm: float = EDGE_MARGIN_MM) -> StencilResult:
     """散热焊盘分块钢网求解（IPC-7525，方案 §4.3 第 1~3 条）。
 
-    任一候选网格均不达标时抛 :class:`StencilViolationError`（→ V5 ERROR 熔断）。
+    任一候选网格均不达标时抛 :class:`StencilViolationError`（→ V5 ERROR 熔断）；
+    非正入参（尺寸/厚度/目标覆盖率）直接抛 ``ValueError``。
     """
+    if pad_x_mm <= 0 or pad_y_mm <= 0:
+        raise ValueError(f"EPAD 尺寸必须为正数：{pad_x_mm}x{pad_y_mm}mm")
+    if thickness_mm <= 0:
+        raise ValueError(f"钢网厚度必须为正数：{thickness_mm}mm")
+    if target_coverage <= 0:
+        raise ValueError(f"目标覆盖率必须为正数：{target_coverage}")
+    if web_mm < 0 or edge_mm < 0:
+        raise ValueError(f"筋宽与边距不可为负：web={web_mm}, edge={edge_mm}")
     area_target = target_coverage * pad_x_mm * pad_y_mm
     last_error = ""
     for nx, ny in _pick_grid(pad_x_mm, pad_y_mm):
@@ -145,10 +152,15 @@ def solve_stencil(pad_x_mm: float, pad_y_mm: float,
 
 
 def _uniform_grid_count(half_free_mm: float, pitch_mm: float) -> int:
-    """中心对称均匀阵列的最大格数：每格占 pitch，(n-1)/2 * pitch ≤ half_free。"""
+    """中心对称均匀阵列的最大格数：每格占 pitch，(n-1)/2 * pitch ≤ half_free。
+
+    支持偶数阵列（如 2.6–3.3 mm 散热盘在 1.0 mm 间距下对称放 2×2）。
+    """
     if half_free_mm < 0:
         return 0
-    return int(2 * half_free_mm / pitch_mm) // 2 * 2 + 1 if pitch_mm > 0 else 1
+    if pitch_mm <= 0:
+        return 1
+    return int((2 * half_free_mm + 1e-9) / pitch_mm) + 1
 
 
 def solve_thermal_vias(pad_x_mm: float, pad_y_mm: float, rule: ThermalViaRule,
@@ -180,15 +192,23 @@ def solve_thermal_vias(pad_x_mm: float, pad_y_mm: float, rule: ThermalViaRule,
         ys = [(j - (ny - 1) / 2) * rule.pitch_mm for j in range(ny)]
         centers = [(x, y) for x in xs for y in ys]
     else:  # web_placed_or_tented_2l4l：筋位十字交叉处
-        if stencil is None or (not stencil.web_x_lines_mm and not stencil.web_y_lines_mm):
-            # 无钢网参考时退化为盘中心单孔（最保守）
+        min_spacing = max(rule.pitch_mm, rule.pad_mm + 0.15)
+        web_x: list[float] = []
+        web_y: list[float] = []
+        if stencil is not None:
+            # 越出安全区的筋线直接过滤（绝不 clamp——防过孔重叠/侵入锡膏开窗）
+            web_x = sorted({v for v in stencil.web_x_lines_mm
+                            if abs(v) <= max_center_x + 1e-9})
+            web_y = sorted({v for v in stencil.web_y_lines_mm
+                            if abs(v) <= max_center_y + 1e-9})
+        candidates = [(x, y) for x in web_x for y in web_y]
+        centers = []
+        for x, y in sorted(candidates):  # 贪心稀疏化：保证两两孔心距 ≥ 最小间距
+            if all(math.hypot(x - px, y - py) >= min_spacing - 1e-9 for px, py in centers):
+                centers.append((x, y))
+        if not centers:
+            # 无可用筋位时退化为盘中心单孔（max_center ≥ 0 已保证单孔可容）
             centers = [(0.0, 0.0)]
-        else:
-            web_x = [min(max(v, -max_center_x), max_center_x) for v in stencil.web_x_lines_mm]
-            web_y = [min(max(v, -max_center_y), max_center_y) for v in stencil.web_y_lines_mm]
-            web_x = sorted(set(web_x)) or [0.0]
-            web_y = sorted(set(web_y)) or [0.0]
-            centers = [(x, y) for x in web_x for y in web_y]
 
     vias: list[ThermalViaGeom] = []
     seen: set[tuple[float, float]] = set()

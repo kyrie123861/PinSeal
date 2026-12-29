@@ -29,7 +29,7 @@ ProhibitType = Literal["COPPER", "TRACK", "VIA", "COMPONENT"]
 class DimensionRange(BaseModel):
     """三值尺寸区间（毫米）：`0 <= min_mm <= nom_mm <= max_mm`。"""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     min_mm: float = Field(ge=0, description="最小值（mm）")
     nom_mm: float = Field(description="标称值（mm）")
@@ -53,7 +53,7 @@ class DimensionRange(BaseModel):
 class PinSpec(BaseModel):
     """单引脚规格（含溯源证据）。"""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     number: str = Field(description="引脚编号，如 \"1\"、\"48\"、\"EP\"/\"57\"、BGA \"A1\"")
     name: str = Field(description="主引脚名，如 \"PA11\"、\"VDD_1\"、\"EPAD_GND\"")
@@ -74,7 +74,7 @@ class PinSpec(BaseModel):
 class PackageDimsIR(BaseModel):
     """封装机械尺寸 IR（全部毫米，出自数据手册机械图页）。"""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     package_name: str = Field(description="如 \"LQFP-48_7x7mm_P0.5mm\"")
     family: PackageFamily
@@ -127,7 +127,7 @@ class PackageDimsIR(BaseModel):
 class DecouplingRule(BaseModel):
     """去耦电容约束（Tier 3：元属性 + verify 补充审计）。"""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     target_pins: list[str] = Field(description="需去耦的引脚编号列表")
     cap_value: str = Field(description="电容值（含量级前缀，如 \"100nF\"、\"10uF\"）")
@@ -139,7 +139,7 @@ class DecouplingRule(BaseModel):
 class DiffPairRule(BaseModel):
     """差分对约束（Tier 1：DIFFER_ENTAIL 原生 DRC）。"""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     pair_name: str = Field(description="差分对名，如 \"USB_DIFF\"")
     pos_pin: str = Field(description="正端引脚编号")
@@ -151,11 +151,19 @@ class DiffPairRule(BaseModel):
     evidence_page: int = Field(ge=1)
     quote: str = Field(default="")
 
+    @model_validator(mode="after")
+    def _check_pins_distinct(self) -> DiffPairRule:
+        """三审加固：差分对正负端引脚不得相同（相同即非差分对，直接拒绝）。"""
+        if self.pos_pin.strip() == self.neg_pin.strip():
+            raise ValueError(
+                f"差分对 {self.pair_name} 的 pos_pin 与 neg_pin 不得相同：{self.pos_pin!r}")
+        return self
+
 
 class PowerTrackRule(BaseModel):
     """电源走线宽度约束（Tier 1：TRACK 原生 DRC）。"""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     net_pattern: str = Field(description="网络名模式，如 \"PWR\"、\"VBUS*\"、\"+5V\"")
     min_width_mm: float = Field(gt=0, description="最小线宽（mm）")
@@ -182,7 +190,7 @@ class ThermalViaRule(BaseModel):
       或 ``none`` 兜底，并在报告中显著 WARNING。
     """
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     drill_mm: float = Field(gt=0, description="钻孔直径（mm；推荐 0.30 避开小孔费）")
     pad_mm: float = Field(gt=0, description="孔环外径（mm；推荐 ≥ drill_mm + 0.15）")
@@ -206,7 +214,7 @@ class ThermalViaRule(BaseModel):
 class KeepoutRule(BaseModel):
     """禁布区约束（Tier 1：REGION PROHIBIT 原生 DRC）。"""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     zone_name: str = Field(description="区域名，如 \"RF_ANTENNA_KEEPOUT\"")
     prohibit_types: list[ProhibitType] = Field(
@@ -220,7 +228,7 @@ class KeepoutRule(BaseModel):
 class StrappingRule(BaseModel):
     """Strapping 引脚上下拉约束（Tier 3：元属性 + verify 语义审计）。"""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     pin_number: str = Field(description="引脚编号")
     pin_name: str = Field(description="引脚名，如 \"BOOT0\"")
@@ -233,7 +241,7 @@ class StrappingRule(BaseModel):
 class DesignRulesIR(BaseModel):
     """设计规则集合（每条规则强制 evidence_page >= 1 溯源）。"""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     decoupling_rules: list[DecouplingRule] = Field(default_factory=list)
     diff_pair_rules: list[DiffPairRule] = Field(default_factory=list)
@@ -255,15 +263,15 @@ class PinTableIR(BaseModel):
     ``VerificationReport(exit_code=2)``。本模型只提供只读辅助属性供 Phase 2 消费。
     """
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     pin_count_total: int = Field(ge=1, description="引脚总数（含 EPAD）")
     pins: list[PinSpec] = Field(description="全部引脚规格")
 
     @property
     def duplicate_numbers(self) -> list[str]:
-        """出现 >= 2 次的引脚编号（升序去重；V2 校验消费）。"""
-        numbers = [p.number for p in self.pins]
+        """出现 >= 2 次的引脚编号（strip 后计数，升序去重；V2 校验消费）。"""
+        numbers = [p.number.strip() for p in self.pins]
         return sorted({n for n in numbers if numbers.count(n) > 1})
 
     @property
@@ -275,7 +283,7 @@ class PinTableIR(BaseModel):
 class ChipSpecIR(BaseModel):
     """一颗芯片的完整 IR 聚合（端到端流水线的顶层契约）。"""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     part_number: str = Field(description="芯片完整型号，如 \"STM32G431CBT6\"")
     functional_title: str | None = Field(

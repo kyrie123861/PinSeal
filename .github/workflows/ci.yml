@@ -1,0 +1,33 @@
+name: PinSeal CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+jobs:
+  lint-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install PinSeal and dev dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Run Ruff lint
+        run: python -m ruff check src tests scripts benchmarks
+
+      - name: Run offline unit and integration tests
+        run: python -m pytest -v
+
+      - name: Run Case 04 fault injection regression script
+        run: bash cases/case04_fault_injection/run.sh

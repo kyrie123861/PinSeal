@@ -14,6 +14,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -43,7 +44,12 @@ def detect_lceda_executable() -> Path:
 
     which_hit = shutil.which("lceda-pro")
     if which_hit:
-        return Path(which_hit)
+        hit = Path(which_hit)
+        # 三审 H4：Windows 下 shutil.which 可能命中 .cmd/.bat 垫片（真机 CLI 契约仅对 .exe 验证）
+        if sys.platform == "win32" and hit.suffix.lower() != ".exe":
+            raise FileNotFoundError(
+                f"PATH 中的 lceda-pro 不是 .exe（{which_hit}），拒绝使用 .cmd/.bat 垫片")
+        return hit
 
     for candidate in _COMMON_INSTALL_PATHS:
         if candidate.is_file():
@@ -111,7 +117,9 @@ def run_cli(exe: Path | str, args: list[str], timeout: int = 120) -> dict:
     parsed: dict = {}
     if out:
         try:
-            parsed = json.loads(out)
+            data = json.loads(out)
+            # 三审 H4：非 dict 顶层 JSON（list/str/数字）安全包装，杜绝下游 KeyError/AttributeError
+            parsed = data if isinstance(data, dict) else {"_raw": out[:2000]}
         except json.JSONDecodeError:
             parsed = {"_raw": out[:2000]}
     return {"rc": completed.returncode, "json": parsed,
@@ -203,7 +211,7 @@ def close_session(session_id: str, *, exe: Path | str | None = None,
 # -- JS 代码模板（照抄探针真机验证过的两段式契约） ----------------------------
 
 _OPEN_DOC_CODE_TEMPLATE = (
-    'const pcb = "{pcb_uuid}"; '
+    "const pcb = {pcb_uuid}; "
     "let opened = null, ready = null, pcbs = null; "
     "for (let attempt = 0; attempt < 15; attempt++) { "
     "try { opened = await eda.dmt_EditorControl.openDocument(pcb); } catch(e) { opened = String(e); } "
@@ -237,6 +245,7 @@ class HeadlessDrcResult:
     rule_config: object = None
     readback_problems: list[str] = field(default_factory=list)
     closed: bool = False
+    close_error: str = ""  # 三审 H4：关闭失败/异常时的诊断信息（绝不覆盖主业务异常）
 
 
 def _dig(d: object, *keys: str):
@@ -321,8 +330,9 @@ def run_headless_drc(
     result = HeadlessDrcResult(session_id=session_id)
     try:
         time.sleep(open_doc_wait_seconds)  # 实测坑：open 返回后文档树仍需就绪时间
+        # 三审 H4：pcb_uuid 经 json.dumps 注入（产出合法 JS 字符串字面量，防引号注入/畸形 uuid）
         opened = invoke_js(session_id, _OPEN_DOC_CODE_TEMPLATE.replace(
-            "{pcb_uuid}", pcb_uuid), name="eda.dmt_EditorControl.openDocument", exe=exe)
+            "{pcb_uuid}", json.dumps(pcb_uuid)), name="eda.dmt_EditorControl.openDocument", exe=exe)
         value = opened.get("value") if isinstance(opened.get("value"), dict) else {}
         if value.get("ready") is not True:
             raise RuntimeError(
@@ -339,6 +349,24 @@ def run_headless_drc(
             v.get("cfg"), expected_rules or [])
         return result
     finally:
-        close_res = close_session(session_id, exe=exe)
-        close_json = (close_res or {}).get("json") if isinstance(close_res, dict) else None
-        result.closed = bool((close_json or {}).get("ok", True))
+        # 三审 H4：关闭失败绝不覆盖 try 中的真实业务异常；closed 严格判定
+        # （rc==0 且 JSON 为 dict 且 ok is True），空输出/非 JSON/非零退出码一律判 False。
+        try:
+            close_res = close_session(session_id, exe=exe)
+            close_json = close_res.get("json") if isinstance(close_res, dict) else None
+            close_rc = close_res.get("rc") if isinstance(close_res, dict) else None
+            result.closed = bool(
+                close_rc == 0
+                and isinstance(close_json, dict)
+                and close_json.get("ok") is True
+            )
+            if not result.closed:
+                result.close_error = (
+                    "session close 未确认成功: "
+                    f"rc={close_rc}, json={json.dumps(close_json, ensure_ascii=False)[:300]}"
+                )
+        except Exception as close_exc:  # noqa: BLE001
+            result.closed = False
+            result.close_error = (
+                f"session close 异常: {type(close_exc).__name__}: {close_exc}"
+            )

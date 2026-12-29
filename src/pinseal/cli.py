@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
 import sys
 import tempfile
 from importlib import metadata
@@ -58,6 +59,7 @@ from pinseal.models import (
 )
 from pinseal.models.ir import DensityLevel
 from pinseal.report import write_audit_report_html, write_validation_halt_html
+from pinseal.security import redact_text
 from pinseal.solvers.ipc7351 import solve_footprint
 from pinseal.solvers.stencil_thermal import (
     StencilViolationError,
@@ -81,6 +83,7 @@ KEY_DEPENDENCIES = (
     "httpx",
     "jsonschema",
     "typer",
+    "pyyaml",
 )
 
 BoardLayerOption = Literal[2, 4, 6]
@@ -257,7 +260,7 @@ def _format_validation_error(exc: Exception) -> str:
             for err in exc.errors(include_url=False)
         ]
         return "; ".join(parts) if parts else "Schema validation error"
-    return str(exc)
+    return redact_text(str(exc))
 
 
 def _emit_validation_halt(out_dir: Path, message: str, *, code: str = "IR_VALIDATION_ERROR") -> None:
@@ -448,17 +451,31 @@ def _run_verified_build(
         ingest_metrics=ingest_metrics,
     )
 
-    validate_failed = validate_summary is not None and not validate_summary["passed"]
+    validate_failed = validate_summary is not None and validate_summary.get("passed") is False
+    validate_skipped = validate_summary is not None and bool(validate_summary.get("skipped"))
+    if validate_failed:
+        # 三审 H2b：Exit-2 零脏文件契约——清除本次生成的全部 EDA 工程残件，
+        # 仅保留 audit_report.html / verification_report.json 等报告类产物供排障。
+        for p in (build_res.paths.eprj3, build_res.paths.esch2,
+                  build_res.paths.ecfg, build_res.paths.epcb2, build_res.paths.manifest):
+            try:
+                p.unlink(missing_ok=True)
+            except OSError:
+                pass
     payload: dict = {
-        "status": "FORMAT_VALIDATE_FAILED" if validate_failed else "PASSED",
+        "status": (
+            "FORMAT_VALIDATE_FAILED" if validate_failed
+            else ("PASSED_NO_CLI_VALIDATION_SKIPPED" if validate_skipped else "PASSED")
+        ),
         "exit_code": 2 if validate_failed else 0,
         "summary": report.summary(),
         "channel_b_mode": channel_b_mode,
         "report_path": str(report_path).replace("\\", "/"),
         "ir_path": str(ir_out).replace("\\", "/"),
         "audit_report": str(audit_html).replace("\\", "/"),
-        "eprj3": str(build_res.paths.eprj3).replace("\\", "/"),
-        "manifest": str(build_res.paths.manifest).replace("\\", "/"),
+        # 校验失败时工程已被清理：置空 eprj3/manifest 指针，绝不指向已删除文件
+        "eprj3": "" if validate_failed else str(build_res.paths.eprj3).replace("\\", "/"),
+        "manifest": "" if validate_failed else str(build_res.paths.manifest).replace("\\", "/"),
     }
     if ingest_metrics:
         payload["ingest"] = ingest_metrics
@@ -508,7 +525,15 @@ def _run_format_validate_bundle(files: list[Path]) -> dict:
     try:
         exe = detect_lceda_executable()
     except FileNotFoundError as exc:
-        return {"cli_available": False, "passed": True, "warning": str(exc), "files": []}
+        # 诚实语义（三审 H2c）：缺客户端绝不写 passed=True 混淆视听，
+        # 显式标注 SKIPPED_NO_CLI 由调用方决定状态字段。
+        return {
+            "cli_available": False,
+            "skipped": True,
+            "status": "SKIPPED_NO_CLI",
+            "warning": redact_text(str(exc)),
+            "files": [],
+        }
 
     results: list[dict] = []
     all_passed = True
@@ -704,7 +729,10 @@ def _audit_tier3_project(
     for rule in strapping_rules:
         pin_name = str(rule.get("pin_name", ""))
         pin_num = str(rule.get("pin_number", ""))
-        in_note = any(pin_name in n or f"#{pin_num}" in n for n in sch_notes)
+        in_note = any(
+            pin_name in n or re.search(rf"#{re.escape(str(pin_num))}(?!\d)", n)
+            for n in sch_notes
+        )
         if not (metadata_checks["esch2_device_has_strapping"] and in_note):
             status = "MISSING_ANNOTATION"
             tier3_failures.append(f"TIER3_STRAPPING_UNANNOTATED: {pin_name}#{pin_num}")
@@ -863,7 +891,7 @@ def build(
         assert cfg_a is not None
         cfg_vlm = _resolve_vlm_config(cfg_a) if use_vlm else None
     except MissingApiKeyError as exc:
-        typer.echo(json.dumps({"status": "CONFIG_ERROR", "error": str(exc)},
+        typer.echo(json.dumps({"status": "CONFIG_ERROR", "error": redact_text(str(exc))},
                               ensure_ascii=False, indent=2), err=True)
         raise typer.Exit(code=1) from exc
 
@@ -942,7 +970,7 @@ def verify(
         typer.echo(json.dumps({
             "status": "FAILED",
             "exit_code": 2,
-            "error": str(exc),
+            "error": redact_text(str(exc)),
         }, ensure_ascii=False, indent=2))
         raise typer.Exit(code=2) from exc
 
@@ -952,7 +980,13 @@ def verify(
     hygiene_problems = [*sch_hygiene, *ecfg_hygiene, *pcb_hygiene]
 
     cli_report = (
-        {"cli_available": False, "skipped": True, "passed": True, "files": []}
+        {
+            "cli_available": False,
+            "skipped": True,
+            "status": "SKIPPED_NO_CLI",
+            "warning": "显式 --skip-cli：跳过 lceda-pro format validate（纯离线 Tier 3 审计）",
+            "files": [],
+        }
         if skip_cli
         else _run_format_validate_bundle([esch2, ecfg, epcb2])
     )
@@ -973,15 +1007,22 @@ def verify(
                 "readback_problems": drc_res.readback_problems,
             }
 
-    overall_passed = (
-        not hygiene_problems
-        and bool(cli_report.get("passed"))
-        and bool(tier3_report.get("passed"))
-        and (drc_report is None or not drc_report.get("readback_problems"))
+    cli_skipped = bool(cli_report.get("skipped")) and cli_report.get("passed") is None
+    overall_failed = (
+        bool(hygiene_problems)
+        or (cli_report.get("passed") is False)
+        or (not tier3_report.get("passed"))
+        or (drc_report is not None and bool(drc_report.get("readback_problems")))
     )
     output: dict = {
-        "status": "PASSED" if overall_passed else "FAILED",
-        "exit_code": 0 if overall_passed else 2,
+        # 三审 H2c：缺客户端且未显式 --skip-cli 时，诚实输出 SKIPPED_NO_CLI（exit 0
+        # 不阻断离线流程），绝不写 passed=True 混淆「已通过真机校验」的事实；
+        # 真实失败（hygiene/tier3/CLI/DRC）始终 FAILED 优先。
+        "status": (
+            "FAILED" if overall_failed
+            else ("SKIPPED_NO_CLI" if cli_skipped else "PASSED")
+        ),
+        "exit_code": 2 if overall_failed else 0,
         "eprj3": str(eprj3_file).replace("\\", "/"),
         "container_hygiene": {"passed": not hygiene_problems, "problems": hygiene_problems},
         "format_validate": cli_report,
@@ -990,7 +1031,7 @@ def verify(
     if drc_report is not None:
         output["headless_drc"] = drc_report
     typer.echo(json.dumps(output, ensure_ascii=False, indent=2))
-    if not overall_passed:
+    if overall_failed:
         raise typer.Exit(code=2)
 
 

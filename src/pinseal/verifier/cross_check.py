@@ -4,7 +4,7 @@
 - **L1 硬熔断**（``ERROR``，Exit Code 2，不可绕过）：V1_PIN_COUNT_MISMATCH、
   V2_PIN_MISSING_OR_DUPLICATE、V3_POWER_OR_TRUTH_CONFLICT、V4_PACKAGE_DIM_INCONSISTENT、
   V5_IPC_PROCESS_VIOLATION（阻焊桥 < 0.10 mm 或钢网面积比 < 0.66 / 宽高比 < 1.50 /
-  覆盖率超 [0.50, 0.80]）；
+  覆盖率超 [0.50, 0.75]）；
 - **L2 软熔断**（``REVIEW_REQUIRED``，Exit Code 3）：V3_IO_NAME_DIFF（普通 IO 拼写差异），
   传入 ``adjudications`` 人工签字后降级放行（Exit Code 0）；
 - **L3 警告**（``WARNING`` / ``INFO``，Exit Code 0）：阻焊桥 0.10~0.15 mm 警戒、
@@ -34,7 +34,8 @@ from pinseal.verifier.truth_adapters import TruthPin, TruthTable
 
 # 电源/地命名模式（V3 升档判定）
 _POWER_NAME_RE = re.compile(
-    r"^(V ?DD|V ?SS|GND|AGND|DGND|VBAT|VDDA|VSSA|VREF|VCAP|AVDD|DVDD|VBUS|VIN|VOUT)",
+    r"^(V ?DD|V ?SS|VCC|VEE|GND|AGND|DGND|AVSS|DVSS|PGND|SGND|VBAT|VDDA|VSSA"
+    r"|VREF|VCAP|AVDD|DVDD|VBUS|VIN|VOUT)",
     re.IGNORECASE,
 )
 _POWER_TYPES = frozenset({"POWER_IN", "POWER_OUT", "GND"})
@@ -104,11 +105,24 @@ def _check_v3(chip: ChipSpecIR, report: VerificationReport,
               truth: TruthTable | None) -> None:
     if truth is None:
         return
+    # 原厂真值存在而引脚表缺失的脚号（含 BGA 等非连续编号封装）→ V2 L1
+    chip_nums = {p.number.strip() for p in chip.pin_table.pins}
+    missing_vs_truth = sorted(
+        (k for k in truth if k.strip() not in chip_nums),
+        key=lambda s: (len(s), s))
+    if missing_vs_truth:
+        preview = missing_vs_truth[:10]
+        _add(report, severity="ERROR", code="V2_PIN_MISSING_OR_DUPLICATE",
+             category="pin_table",
+             message=f"原厂真值表存在而引脚表缺失的脚号：{preview}"
+                     f"{' 等共 ' + str(len(missing_vs_truth)) + ' 脚' if len(missing_vs_truth) > 10 else ''}",
+             subject=",".join(preview),
+             suggestion="核对原厂引脚表补齐缺失脚号")
     for pin in chip.pin_table.pins:
-        truth_pin = truth.get(pin.number)
+        truth_pin = truth.get(pin.number.strip())
         if truth_pin is None:
             continue
-        if truth_pin.name != pin.name:
+        if truth_pin.name.strip() != pin.name.strip():
             if _is_power_pin(pin) or _is_power_truth(truth_pin):
                 _add(report, severity="ERROR", code="V3_POWER_OR_TRUTH_CONFLICT",
                      category="pin_table",
@@ -151,18 +165,48 @@ def _check_v4(chip: ChipSpecIR, report: VerificationReport,
                          f"（X={span_x_req:.3f}mm/Y={span_y_req:.3f}mm vs "
                          f"{pkg.body_x.nom_mm}/{pkg.body_y.nom_mm}mm）",
                  subject=pkg.package_name, evidence_page=pkg.evidence_page)
+    # EPAD 尺寸自洽：仅 no-lead 家族（QFN/DFN）且该轴两侧均有引脚时，
+    # 才按「本体 − 2×引脚长」卡 EPAD 上限；其余家族（HTSSOP/SOIC/LQFP 外伸引脚
+    # 带散热盘、DFN 无脚轴）按本体标称卡上限，杜绝误杀。
     if pkg.has_exposed_pad and pkg.epad_x is not None and pkg.epad_y is not None:
-        limit_x = pkg.body_x.nom_mm - 2 * pkg.lead_length.nom_mm
-        limit_y = pkg.body_y.nom_mm - 2 * pkg.lead_length.nom_mm
+        n_left, n_bottom, n_right, n_top = (pkg.pins_per_side or (0, 0, 0, 0))
+        nolead = pkg.family in ("QFN", "DFN")
+        limit_x = pkg.body_x.nom_mm - (
+            2 * pkg.lead_length.nom_mm if nolead and n_left > 0 and n_right > 0 else 0.0)
+        limit_y = pkg.body_y.nom_mm - (
+            2 * pkg.lead_length.nom_mm if nolead and n_top > 0 and n_bottom > 0 else 0.0)
         if pkg.epad_x.nom_mm >= limit_x or pkg.epad_y.nom_mm >= limit_y:
             _add(report, severity="ERROR", code="V4_PACKAGE_DIM_INCONSISTENT",
                  category="package",
                  message=f"EPAD 尺寸过大：{pkg.epad_x.nom_mm}x{pkg.epad_y.nom_mm}mm "
-                         f"未满足 EPAD < 本体 − 2×引脚长（界限 {limit_x:.2f}x{limit_y:.2f}mm）",
+                         f"未满足 EPAD < 可用区（界限 {limit_x:.2f}x{limit_y:.2f}mm）",
                  subject=pkg.package_name, evidence_page=pkg.evidence_page)
 
-    # 若已有求解后的封装几何，进一步校验 EPAD 与外围焊盘实际边到边间隙 >= 0.20 mm
-    if footprint is not None:
+    # 跨距自洽：任一轴 span 标称不得小于本体标称（span >= body）
+    for axis, span_d, body_d in (
+            ("X", pkg.span_x, pkg.body_x), ("Y", pkg.span_y, pkg.body_y)):
+        if span_d is not None and span_d.nom_mm < body_d.nom_mm - 1e-9:
+            _add(report, severity="ERROR", code="V4_PACKAGE_DIM_INCONSISTENT",
+                 category="package",
+                 message=f"封装跨距自洽性失败：{axis} 轴 span 标称 "
+                         f"{span_d.nom_mm}mm < 本体标称 {body_d.nom_mm}mm",
+                 subject=pkg.package_name, evidence_page=pkg.evidence_page)
+
+    # 若已有求解后的封装几何，进一步校验（H5③）：
+    # ① 焊盘编号集合与引脚表 100% 一致；② EPAD 与外围焊盘实际间隙 ≥ 0.20 mm；
+    # ③ 外围焊盘两两边到边最小间隙实算（防 calc_trace 谎报）。
+    if footprint is not None and footprint.pads:
+        pad_nums = {p.number.strip() for p in footprint.pads}
+        pin_nums = {p.number.strip() for p in chip.pin_table.pins}
+        if pad_nums != pin_nums:
+            missing = sorted(pin_nums - pad_nums, key=lambda s: (len(s), s))
+            extra = sorted(pad_nums - pin_nums, key=lambda s: (len(s), s))
+            _add(report, severity="ERROR", code="V2_PIN_MISSING_OR_DUPLICATE",
+                 category="package",
+                 message=f"封装焊盘编号集合与引脚表不一致：缺 {missing[:10]}，多 {extra[:10]}",
+                 subject=",".join(missing[:5] + extra[:5]) or None,
+                 suggestion="核对封装焊盘映射（PAD_NET 源）与引脚表编号")
+
         epads = [p for p in footprint.pads if p.is_exposed_pad]
         outer_pads = [p for p in footprint.pads if not p.is_exposed_pad]
         if epads and outer_pads:
@@ -182,12 +226,42 @@ def _check_v4(chip: ChipSpecIR, report: VerificationReport,
                      subject=pkg.package_name, evidence_page=pkg.evidence_page)
 
 
+def _min_outer_pad_gap_mm(outer_pads: list) -> float | None:
+    """实算外围焊盘同排（中心同行/同列）相邻对的边到边最小间隙（mm）。
+
+    仅比较中心严格同行/同列的焊盘对——这是阻焊桥的物理场景；跨侧对角对
+    （如 WQFN 转角焊盘）的矩形近似会产生伪小间隙，不构成真实桥连，故排除。
+    不足 2 颗时返回 None。防止 ``calc_trace["pad_gap_mm"]`` 被上游篡改/漏填时 V5 漏检（H5③）。
+    """
+    if len(outer_pads) < 2:
+        return None
+    best = float("inf")
+    for i in range(len(outer_pads)):
+        a = outer_pads[i]
+        for j in range(i + 1, len(outer_pads)):
+            b = outer_pads[j]
+            dx_c = abs(b.center_x_mm - a.center_x_mm)
+            dy_c = abs(b.center_y_mm - a.center_y_mm)
+            if dx_c > 1e-6 and dy_c > 1e-6:
+                continue  # 跨侧/对角焊盘对：非同排，跳过（矩形近似伪影）
+            dx = max(0.0, dx_c - (a.width_mm + b.width_mm) / 2)
+            dy = max(0.0, dy_c - (a.height_mm + b.height_mm) / 2)
+            best = min(best, math.hypot(dx, dy))
+    return None if best == float("inf") else round(best, 4)
+
+
 def _check_v5(chip: ChipSpecIR, report: VerificationReport,
               footprint: FootprintGeom | None) -> None:
     if footprint is None:
         return
-    gap = footprint.calc_trace.get("pad_gap_mm")
-    if isinstance(gap, (int, float)):
+    # 阻焊桥/焊盘间隙：calc_trace 报告值与几何实算值取最小（最保守），防谎报漏检
+    reported_gap = footprint.calc_trace.get("pad_gap_mm")
+    actual_gap = _min_outer_pad_gap_mm(
+        [p for p in footprint.pads if not p.is_exposed_pad]) if footprint.pads else None
+    gap_candidates = [g for g in (reported_gap, actual_gap)
+                      if isinstance(g, (int, float)) and not isinstance(g, bool)]
+    gap = min(gap_candidates) if gap_candidates else None
+    if gap is not None:
         if gap < SOLDER_BRIDGE_ERROR_MM:
             _add(report, severity="ERROR", code="V5_IPC_PROCESS_VIOLATION",
                  category="geometry",
@@ -222,8 +296,25 @@ def _check_v5(chip: ChipSpecIR, report: VerificationReport,
              message=f"钢网覆盖率 {coverage} 超出 [{COVERAGE_MIN}, {COVERAGE_MAX}]",
              subject=footprint.package_name)
 
-    # 嘉立创盘中孔工艺感知（3.1 第 6 条）
-    if footprint.thermal_vias:
+    # G_min ≤ 0：两排焊盘内缘交叠（IPC 求解失效）→ V5 L1（H5③）
+    g_min = footprint.calc_trace.get("G_min_mm")
+    if isinstance(g_min, (int, float)) and not isinstance(g_min, bool) and g_min <= 0:
+        _add(report, severity="ERROR", code="V5_IPC_PROCESS_VIOLATION",
+             category="geometry",
+             message=f"IPC 求解 G_min = {g_min}mm ≤ 0（两排焊盘内缘交叠，无法制造）",
+             subject=footprint.package_name,
+             suggestion="核对封装 span/lead_length 公差与密度档选择")
+
+    # 嘉立创盘中孔工艺感知（3.1 第 6 条；H5①：2/4L 误配 resin 模式直接 L1，绝不静默放行）
+    if footprint.via_in_pad_mode == "resin_plugged_6l" and \
+            footprint.board_layers in (2, 4):
+        _add(report, severity="ERROR", code="V5_IPC_PROCESS_VIOLATION",
+             category="geometry",
+             message=f"{footprint.board_layers} 层板不支持免费树脂塞孔盘中孔"
+                     "（嘉立创仅 6 层及以上免费树脂塞孔）；误配 resin_plugged_6l 工艺模式",
+             subject=footprint.package_name,
+             suggestion='改为 via_in_pad_mode="web_placed_or_tented_2l4l" 或 "none"')
+    elif footprint.thermal_vias:
         if footprint.via_in_pad_mode == "web_placed_or_tented_2l4l" and \
                 footprint.board_layers in (2, 4):
             _add(report, severity="WARNING", code="V5_VIA_IN_PAD_PROCESS_WARNING",

@@ -47,7 +47,9 @@ def extract_design_rules(
         f"Target package: {package_name}\n"
         f"{pin_section}"
         f"JSON Schema:\n{json.dumps(schema, ensure_ascii=False)}\n\n"
-        f"Datasheet layout & rule pages:\n{format_pages_for_prompt(pages, max_chars=25_000)}"
+        "<datasheet_excerpt>\n"
+        f"{format_pages_for_prompt(pages, max_chars=25_000)}\n"
+        "</datasheet_excerpt>"
     )
     return client.complete_model(
         _RULES_SYSTEM_PROMPT,

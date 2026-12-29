@@ -72,8 +72,9 @@ def test_single_unit_small_chip():
     symbol = build_symbol_layout(chip.pin_table)
     assert len(symbol.units) == 1
     unit = symbol.units[0]
-    assert unit.pin_numbers == ["1", "3", "5", "7", "2", "4", "6", "8"][:len(unit.pins)] or \
-        len(unit.pins) == 8
+    assert len(unit.pins) == 8
+    # 单 Unit 语义排布：编号守恒（1..8 无缺失无重复，弱断言 or 兜底已移除）
+    assert sorted(p.number for p in unit.pins) == [str(i) for i in range(1, 9)]
     assert symbol.total_pins == 8
 
 

@@ -437,7 +437,8 @@ def build_project(
                 x=comp_x + layout.body_left, y=comp_y + layout.body_bottom - 12.0,
                 value_visible=True, align="LEFT_TOP", z_index=3),
                 row_id=new_hex16())
-    sch_w.write_to(paths.esch2)
+    # 注意（三审 H2a）：.esch2 不在此处落盘——全部容器先在内存构建完成并
+    # 通过 PAD_NET 完整性校验后，再统一写出，杜绝半成品脏文件。
 
     # --- .epcb2：FOOTPRINT → DEVICE → PCB（自适应布局 + 规则注入 + 板框 + 元件 + PAD_NET）---
     net_by_pad = resolve_pad_nets(chip)
@@ -473,7 +474,6 @@ def build_project(
     meta_row(ecfg_w, {"title": "Schematic1", "source": "", "board": uuids.board,
                       "zIndex": None})
     ecfg_differential_pair_rows(ecfg_w, result=inject_result)
-    ecfg_w.write_to(paths.ecfg)
 
     # 板框（BOARD_OUTLINE POLY，自适应包住封装 + Courtyard + Pin1 + 禁布区）
     pcb_w.row("POLY", {
@@ -510,16 +510,18 @@ def build_project(
             "partitionId": "", "padNet": net, "padLen": None,
             "propagationDelay": None, "attrsMap": {},
         }, row_id=["PAD_NET", comp_pcb_id, pad_number, pad_elem_id])
-    pcb_w.write_to(paths.epcb2)
 
-    # --- 工程描述符 + 规则清单 ---
+    # --- 全部容器内存构建完成（含 PAD_NET 完整性校验），统一原子落盘（三审 H2a）---
+    manifest = build_rules_manifest(
+        chip, inject_result, footprint, board_layers=board_layers
+    )
+    sch_w.write_to(paths.esch2)
+    ecfg_w.write_to(paths.ecfg)
+    pcb_w.write_to(paths.epcb2)
     paths.eprj3.write_text(
         json.dumps(_project_descriptor(chip, uuids, ts, now_str),
                    ensure_ascii=False, indent=2),
         encoding="utf-8", newline="\n")
-    manifest = build_rules_manifest(
-        chip, inject_result, footprint, board_layers=board_layers
-    )
     paths.manifest.write_text(json.dumps(manifest, ensure_ascii=False, indent=2),
                               encoding="utf-8", newline="\n")
 

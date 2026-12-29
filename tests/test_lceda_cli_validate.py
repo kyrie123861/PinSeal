@@ -36,6 +36,84 @@ from pinseal.solvers.symbol_partition import build_symbol_layout
 T = 1797000000000
 
 
+# ---------------------------------------------------------------- 三审 H4：无头会话健壮性（离线）
+
+class TestHeadlessSessionRobustness:
+    def test_run_cli_wraps_non_dict_json(self, monkeypatch, tmp_path):
+        """stdout 顶层 JSON 非 dict（list/字符串/数字）时安全包装为 _raw，绝不崩下游。"""
+        f = tmp_path / "x.exe"
+        f.write_bytes(b"")
+        for raw in ('["a", "b"]', '"plain"', "42"):
+            monkeypatch.setattr(
+                lceda_cli.subprocess, "run",
+                lambda *a, _raw=raw, **k: _fake_completed(_raw))
+            res = lceda_cli.run_cli(f, ["doctor"])
+            assert res["rc"] == 0
+            assert isinstance(res["json"], dict) and "_raw" in res["json"]
+
+    def test_detect_rejects_cmd_bat_shims_on_windows(self, monkeypatch):
+        """Windows 下 PATH 命中 .cmd/.bat 垫片必须拒绝（真机契约仅对 .exe 验证）。"""
+        import sys as _sys
+        if _sys.platform != "win32":
+            pytest.skip("仅 Windows 平台校验 .exe 后缀拒绝逻辑")
+        monkeypatch.delenv("LCEDA_PRO_EXE", raising=False)
+        monkeypatch.setattr(lceda_cli, "_COMMON_INSTALL_PATHS", ())
+        monkeypatch.setattr(lceda_cli.shutil, "which", lambda _n: "C:/fake/lceda-pro.cmd")
+        with pytest.raises(FileNotFoundError, match="垫片"):
+            lceda_cli.detect_lceda_executable()
+
+    def test_finally_close_failure_does_not_mask_business_error(self, monkeypatch, tmp_path):
+        """close_session 抛异常时：closed=False、close_error 记录、主业务异常原样传播。"""
+        monkeypatch.setattr(lceda_cli, "open_session", lambda *a, **k: "sess-1")
+        monkeypatch.setattr(lceda_cli, "time", type("T", (), {"sleep": staticmethod(lambda s: None)}))
+
+        def _fail_close(*a, **k):
+            raise RuntimeError("close timed out")
+
+        monkeypatch.setattr(lceda_cli, "close_session", _fail_close)
+
+        def _fail_invoke(*a, **k):
+            raise RuntimeError("PCB 文档未能就绪: injected")
+
+        monkeypatch.setattr(lceda_cli, "invoke_js", _fail_invoke)
+        with pytest.raises(RuntimeError, match="未能就绪"):
+            run_headless_drc(tmp_path / "p.eprj3", pcb_uuid="abc")
+        # open_session 被 mock，主异常必须未被 close 异常覆盖；closed 语义见下一用例
+
+    def test_closed_strictly_requires_rc0_ok_true(self, monkeypatch, tmp_path):
+        """closed 严格判定：rc==0 且 JSON dict 且 ok is True，否则 False 并记录 close_error。"""
+        monkeypatch.setattr(lceda_cli, "open_session", lambda *a, **k: "sess-1")
+        monkeypatch.setattr(lceda_cli, "time", type("T", (), {"sleep": staticmethod(lambda s: None)}))
+        monkeypatch.setattr(lceda_cli, "invoke_js", lambda *a, **k: {"value": {"ready": True}})
+
+        cases = [
+            ({"rc": 1, "json": {"ok": True}, "stderr": ""}, False),
+            ({"rc": 0, "json": {"ok": False}, "stderr": ""}, False),
+            ({"rc": 0, "json": "not-a-dict", "stderr": ""}, False),
+            ({"rc": 0, "json": None, "stderr": ""}, False),
+            ({"rc": 0, "json": {"ok": True}, "stderr": ""}, True),
+        ]
+        for close_ret, expect_closed in cases:
+            monkeypatch.setattr(lceda_cli, "close_session", lambda *a, _r=close_ret, **k: dict(_r))
+            res = run_headless_drc(tmp_path / "p.eprj3", pcb_uuid="abc")
+            assert res.closed is expect_closed
+            assert (res.close_error != "") == (not expect_closed)
+
+    def test_pcb_uuid_injected_as_json_string(self):
+        """pcb_uuid 模板注入产出合法 JS 字符串字面量（防引号注入）。"""
+        import json as _json
+        rendered = lceda_cli._OPEN_DOC_CODE_TEMPLATE.replace(
+            "{pcb_uuid}", _json.dumps('weird"uuid'))
+        assert 'const pcb = "weird\\"uuid";' in rendered
+
+
+def _fake_completed(raw: str):
+    completed = lceda_cli.subprocess.CompletedProcess(args=["x"], returncode=0)
+    completed.stdout = raw
+    completed.stderr = ""
+    return completed
+
+
 # ---------------------------------------------------------------- 离线：解析契约
 
 

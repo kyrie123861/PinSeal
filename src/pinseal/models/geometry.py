@@ -25,9 +25,10 @@ SymbolSide = Literal["LEFT", "RIGHT", "TOP", "BOTTOM"]
 
 
 class PinsealModel(BaseModel):
-    """全项目模型基类：统一 ``extra="forbid"``，未知字段一律拒绝。"""
+    """全项目模型基类：统一 ``extra="forbid"``（未知字段一律拒绝）与
+    ``allow_inf_nan=False``（NaN/Inf 浮点一律拒绝，防 JSON 往返产生非法数值）。"""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
 
 class PadGeom(PinsealModel):

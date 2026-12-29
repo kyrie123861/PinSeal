@@ -15,6 +15,7 @@ dependencies = [
     "httpx>=0.28",
     "jsonschema>=4.23",
     "typer>=0.15",
+    "pyyaml>=6.0",
 ]
 
 [project.optional-dependencies]

@@ -17,37 +17,58 @@ from pinseal.solvers.ipc7351 import (
 )
 
 ABS = 0.02  # 强模型门禁：焊盘尺寸/坐标误差 < 0.02 mm
+RSS_ABS = 1e-4  # 未圆整 RSS 公式手算真值（三审 H1a：收紧至 1e-4）
+GRID_ABS = 0.005 + 1e-9  # 0.01mm 圆整网格理论最大偏差 0.005mm（三审 H1a）
 
 
 # ---------------------------------------------------------------- 单轴 RSS 公式
 
 def test_axis_rss_formula_matches_hand_calc_lqfp48():
-    """LQFP-48 B 档手算：RSS=sqrt(0.4^2+0.1^2+0.05^2)=0.415331。"""
+    """LQFP-48 B 档手算：RSS=sqrt(0.4^2+0.1^2+0.05^2)=0.415331（未圆整，abs=1e-4）。"""
     jv = jdec_values(make_lqfp48())
     axis = solve_axis(make_lqfp48().span_x, make_lqfp48().lead_length,
                       make_lqfp48().lead_width, jv,
                       FAB_TOLERANCE_MM, PLACEMENT_TOLERANCE_MM)
-    assert axis.z_max_mm == pytest.approx(8.4 + 2 * 0.35 + math.sqrt(0.1725), abs=ABS)
-    assert axis.g_min_mm == pytest.approx(7.9 - 0.7 - math.sqrt(1.0125), abs=ABS)
-    assert axis.x_max_mm == pytest.approx(0.17 - 0.04 + 0.15, abs=ABS)
-    assert axis.pad_len_mm == pytest.approx(1.660781, abs=ABS)
-    assert axis.pad_center_span_mm == pytest.approx(7.854550, abs=ABS)
-    assert axis.c_l_mm == pytest.approx(0.4) and axis.c_s_mm == pytest.approx(1.0)
-    assert axis.c_w_mm == pytest.approx(0.10)
+    assert axis.z_max_mm == pytest.approx(8.4 + 2 * 0.35 + math.sqrt(0.1725), abs=RSS_ABS)
+    assert axis.g_min_mm == pytest.approx(7.9 - 0.7 - math.sqrt(1.0125), abs=RSS_ABS)
+    assert axis.x_max_mm == pytest.approx(0.17 - 0.04 + 0.15, abs=RSS_ABS)
+    assert axis.pad_len_mm == pytest.approx(1.660781, abs=RSS_ABS)
+    assert axis.pad_center_span_mm == pytest.approx(7.854550, abs=RSS_ABS)
+    assert axis.c_l_mm == pytest.approx(0.4, abs=RSS_ABS)
+    assert axis.c_s_mm == pytest.approx(1.0, abs=RSS_ABS)
+    assert axis.c_w_mm == pytest.approx(0.10, abs=RSS_ABS)
 
 
 def test_axis_rss_formula_matches_hand_calc_qfn56():
-    """QFN-56 no-lead B 档手算（span=body → C_L=0.2）：Z=7.729130, G=6.084669。"""
+    """QFN-56 no-lead B 档手算（span=body → C_L=0.2）：Z=7.729130, G=6.084669（abs=1e-4）。"""
     pkg = make_qfn56()
     jv = jdec_values(pkg)
     axis = solve_axis(pkg.span_x, pkg.lead_length, pkg.lead_width, jv,
                       FAB_TOLERANCE_MM, PLACEMENT_TOLERANCE_MM)
-    assert axis.c_l_mm == pytest.approx(0.2, abs=ABS)
-    assert axis.z_max_mm == pytest.approx(6.9 + 0.6 + math.sqrt(0.0525), abs=ABS)
-    assert axis.g_min_mm == pytest.approx(6.5 - math.sqrt(0.1725), abs=ABS)
-    assert axis.pad_len_mm == pytest.approx(0.822230, abs=ABS)
-    assert axis.pad_center_span_mm == pytest.approx(6.906900, abs=ABS)
-    assert axis.x_max_mm == pytest.approx(0.22, abs=ABS)
+    assert axis.c_l_mm == pytest.approx(0.2, abs=RSS_ABS)
+    assert axis.z_max_mm == pytest.approx(6.9 + 0.6 + math.sqrt(0.0525), abs=RSS_ABS)
+    assert axis.g_min_mm == pytest.approx(6.5 - math.sqrt(0.1725), abs=RSS_ABS)
+    assert axis.pad_len_mm == pytest.approx(0.822230, abs=RSS_ABS)
+    assert axis.pad_center_span_mm == pytest.approx(6.906900, abs=RSS_ABS)
+    assert axis.x_max_mm == pytest.approx(0.22, abs=RSS_ABS)
+
+
+def test_rounded_pads_within_0_005mm_grid_error():
+    """三审 H1a：圆整后焊盘与未圆整 RSS 公式值偏差 ≤ 0.005mm（0.01mm 网格理论最大值），
+    远优于 ≤ 0.02mm 门禁。"""
+    for pkg in (make_lqfp48(), make_qfn56()):
+        jv = jdec_values(pkg)
+        ax = solve_axis(pkg.span_x, pkg.lead_length, pkg.lead_width, jv,
+                        FAB_TOLERANCE_MM, PLACEMENT_TOLERANCE_MM)
+        ay = solve_axis(pkg.span_y, pkg.lead_length, pkg.lead_width, jv,
+                        FAB_TOLERANCE_MM, PLACEMENT_TOLERANCE_MM)
+        fp = solve_footprint(pkg)
+        left = min(fp.pads, key=lambda p: p.center_x_mm)   # 左列焊盘（X 向长 = pad_len_x）
+        assert abs(left.width_mm - ax.pad_len_mm) <= GRID_ABS
+        assert abs(left.height_mm - ax.x_max_mm) <= GRID_ABS
+        bottom = min(fp.pads, key=lambda p: p.center_y_mm)  # 底行焊盘（Y 向长 = pad_len_y）
+        assert abs(bottom.width_mm - ay.x_max_mm) <= GRID_ABS
+        assert abs(bottom.height_mm - ay.pad_len_mm) <= GRID_ABS
 
 
 # ---------------------------------------------------------------- 完整封装几何

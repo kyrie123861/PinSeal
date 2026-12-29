@@ -23,7 +23,7 @@ _DERIVED_KEYS = frozenset(
 class CheckIssue(BaseModel):
     """单条校验问题（定位到具体对象，可携带证据页码与修复建议）。"""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     severity: Severity = Field(description="问题级别（决定熔断档位）")
     code: str = Field(description="机器可读规则号，如 \"V1_PIN_COUNT\"、\"V5_SOLDER_BRIDGE\"")
@@ -46,7 +46,7 @@ class AdjudicationItem(BaseModel):
     Phase 2/4 读取裁决文件后放行落盘，并在报告中记录裁决人与理由（可审计）。
     """
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     pin_or_field: str = Field(
         description="被裁决的引脚编号或字段路径，如 \"12\"、\"USB_DP.name\"、\"epad_x\"")
@@ -57,7 +57,7 @@ class AdjudicationItem(BaseModel):
 class VerificationReport(BaseModel):
     """校验报告：三级熔断状态全部由 issues 派生，构造后即自洽。"""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     subject: str = Field(default="", description="报告主体（如芯片型号 / 封装名）")
     issues: list[CheckIssue] = Field(default_factory=list, description="全部问题列表")

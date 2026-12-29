@@ -7,11 +7,37 @@ from conftest import make_qfn56
 
 from pinseal.models import ThermalViaRule
 from pinseal.solvers.stencil_thermal import (
+    COVERAGE_MAX,
+    StencilResult,
     solve_stencil,
     solve_thermal_vias,
 )
 
 # ---------------------------------------------------------------- 钢网求解
+
+def test_coverage_max_aligned_to_spec_gate():
+    """覆盖率验收上限必须与主方案 §6.1 硬门槛 50%–75% 对齐（H1b）。"""
+    assert COVERAGE_MAX == 0.75
+
+
+def test_solve_stencil_rejects_non_positive_inputs():
+    """solve_stencil 必须前置拒绝非正入参（H6③）。"""
+    with pytest.raises(ValueError):
+        solve_stencil(0.0, 4.0)
+    with pytest.raises(ValueError):
+        solve_stencil(4.0, -1.0)
+    with pytest.raises(ValueError):
+        solve_stencil(4.0, 4.0, thickness_mm=0.0)
+    with pytest.raises(ValueError):
+        solve_stencil(4.0, 4.0, target_coverage=0.0)
+    with pytest.raises(ValueError):
+        solve_stencil(4.0, 4.0, web_mm=-0.1)
+
+
+def test_grid2_pad_keeps_min_2x2_windows():
+    """Px,Py ≥ 2.2mm 时兜底循环不得退化出 Nx/Ny=1（H6③）。"""
+    stencil = solve_stencil(3.0, 3.0)
+    assert stencil.summary["Nx"] >= 2 and stencil.summary["Ny"] >= 2
 
 def test_esp32s3_epad_3x3_real_values():
     """4x4mm EPAD → 3x3 钢网：a=1.032796，coverage=0.60，双重验收达标。"""
@@ -49,7 +75,7 @@ def test_small_pad_single_window():
 
 
 def COVERAGE_OK(coverage: float) -> bool:
-    return 0.50 <= coverage <= 0.80
+    return 0.50 <= coverage <= COVERAGE_MAX
 
 
 def test_impossible_pad_raises():
@@ -99,6 +125,43 @@ def test_none_mode_empty():
 def test_resin_mode_needs_no_stencil():
     vias = solve_thermal_vias(4.0, 4.0, _rule("resin_plugged_6l", 6), stencil=None)
     assert len(vias) == 9
+
+
+def test_even_via_grid_supported_symmetric_2x2():
+    """2.6–3.3mm 散热盘 pitch 1.0 应能对称放 2×2=4 孔（H6①，旧公式强制奇数退化 1×1）。"""
+    vias = solve_thermal_vias(2.6, 2.6, _rule("resin_plugged_6l", 6, pitch=1.0))
+    assert len(vias) == 4
+    centers = {(v.center_x_mm, v.center_y_mm) for v in vias}
+    assert (0.0, 0.0) not in centers  # 偶数阵列不含中心孔
+    for v in vias:
+        # 孔缘不越界：max_center = 2.6/2 - 0.45 - 0.25 = 0.6
+        assert abs(v.center_x_mm) <= 0.6 + 1e-6
+        assert abs(v.center_y_mm) <= 0.6 + 1e-6
+
+
+def test_web_mode_filters_out_of_range_webs_and_min_spacing():
+    """筋位模式越界筋线必须过滤（非 clamp），且相邻孔心距 ≥ max(pitch, pad+0.15)（H6②）。"""
+    # 2.0x2.0 EPAD：max_center = 1.0 - 0.45 - 0.25 = 0.3；4x4 钢网筋线 ±0.6414 全部越界
+    stencil_4x4 = solve_stencil(4.0, 4.0)
+    vias = solve_thermal_vias(2.0, 2.0, _rule("web_placed_or_tented_2l4l", 2),
+                              stencil=stencil_4x4)
+    assert len(vias) == 1
+    assert vias[0].center_x_mm == 0.0 and vias[0].center_y_mm == 0.0
+
+    # 密集筋线：交叉点两两孔心距 < min_spacing 时必须贪心稀疏化，不产生重叠孔
+    dense = StencilResult(
+        apertures=[],
+        web_x_lines_mm=[-0.30, -0.20, 0.20, 0.30],
+        web_y_lines_mm=[-0.30, 0.30],
+        coverage_actual=0.6, summary={})
+    vias_dense = solve_thermal_vias(4.0, 4.0, _rule("web_placed_or_tented_2l4l", 2, pitch=1.0),
+                                    stencil=dense)
+    pts = [(v.center_x_mm, v.center_y_mm) for v in vias_dense]
+    assert pts, "无可用筋位时应退化中心单孔"
+    for i in range(len(pts)):
+        for j in range(i + 1, len(pts)):
+            d = ((pts[i][0] - pts[j][0]) ** 2 + (pts[i][1] - pts[j][1]) ** 2) ** 0.5
+            assert d >= 1.0 - 1e-6, f"孔心距 {d:.3f} < pitch 1.0：{pts[i]} vs {pts[j]}"
 
 
 def test_qfn56_epad_matches_rule_geometry():

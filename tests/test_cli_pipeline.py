@@ -235,6 +235,40 @@ class TestBuildFromIrCli:
         first_file = data["format_validate"]["files"][0]
         assert first_file["stderr"] == "FS_ERROR: permission denied"
         assert first_file["error"] == {"code": "FS_ERROR"}
+        # 三审 H2b：Exit-2 零脏文件契约——本次生成的 EDA 残件必须被清理，
+        # payload 的 eprj3/manifest 指针置空，报告类产物（audit/IR）保留供排障。
+        assert _has_dirty_eda_files(out) == [], "校验失败后不得残留 .eprj3/.esch2/.epcb2/.ecfg"
+        assert data["eprj3"] == "" and data["manifest"] == ""
+        assert Path(data["audit_report"]).is_file()
+        assert Path(data["ir_path"]).is_file()
+
+    def test_validate_skipped_without_lceda_reports_skipped_no_cli(self, monkeypatch, tmp_path):
+        """三审 H2c：缺客户端显式 --validate 时绝不静默判绿——
+        build 返回 PASSED_NO_CLI_VALIDATION_SKIPPED + format_validate.status=SKIPPED_NO_CLI，
+        verify 返回 status=SKIPPED_NO_CLI（exit 0，不阻断离线流程但诚实标注）。"""
+        def _raise_no_client():
+            raise FileNotFoundError("未找到 lceda-pro.exe")
+
+        monkeypatch.setattr(cli_mod, "detect_lceda_executable", _raise_no_client)
+        ir = _write_ir(tmp_path / "case1.json", make_chip(make_lqfp48()))
+        out = tmp_path / "skip_out"
+        res = runner.invoke(app, [
+            "build-from-ir", "--ir", str(ir), "--out", str(out), "--layers", "2", "--validate",
+        ])
+        assert res.exit_code == 0, res.output
+        data = json.loads(res.output)
+        assert data["status"] == "PASSED_NO_CLI_VALIDATION_SKIPPED"
+        assert data["format_validate"]["status"] == "SKIPPED_NO_CLI"
+        assert "passed" not in data["format_validate"], "缺客户端不得写 passed=True 混淆视听"
+        # 工程仍正常落盘（跳过校验 ≠ 校验失败）
+        assert Path(data["eprj3"]).is_file()
+
+        v_res = runner.invoke(app, ["verify", "--eprj3", str(out)])
+        assert v_res.exit_code == 0, v_res.output
+        v_data = json.loads(v_res.output)
+        assert v_data["status"] == "SKIPPED_NO_CLI"
+        assert v_data["format_validate"]["status"] == "SKIPPED_NO_CLI"
+        assert "passed" not in v_data["format_validate"]
 
 
 # ---------------------------------------------------------------- build（模拟 PDF + mock LLM）
@@ -393,11 +427,12 @@ class TestVerifyCli:
         res = runner.invoke(app, ["build-from-ir", "--ir", str(ir), "--out", str(out), "--layers", "2"])
         assert res.exit_code == 0, res.output
 
-        # 1. 单芯片库工程（未放外部去耦电容）：离线 verify 应 PASS，诚实标 UNPLACED_TARGET
+        # 1. 单芯片库工程（未放外部去耦电容）：离线 verify 退出 0，诚实标 SKIPPED_NO_CLI + UNPLACED_TARGET
         v1 = runner.invoke(app, ["verify", "--eprj3", str(out), "--skip-cli"])
         assert v1.exit_code == 0, v1.output
         d1 = json.loads(v1.output)
-        assert d1["status"] == "PASSED"
+        assert d1["status"] == "SKIPPED_NO_CLI"
+        assert d1["format_validate"]["status"] == "SKIPPED_NO_CLI"
         assert d1["tier3_audit"]["passed"] is True
         assert d1["tier3_audit"]["decoupling"][0]["status"] == "UNPLACED_TARGET"
         assert d1["tier3_audit"]["strapping"][0]["status"] == "ANNOTATED_PENDING_BOARD_SCH"

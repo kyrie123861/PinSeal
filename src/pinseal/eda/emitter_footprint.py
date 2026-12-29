@@ -106,6 +106,9 @@ def emit_footprint_doc(
     epad_net = ""
     z = 1
     for pad in fp.pads:
+        # 三审加固：重复焊盘号检测（重复 id 会导致真机 DUPLICATE_ID / PAD_NET 串线）
+        if pad.number in pad_ids:
+            raise ValueError(f"封装 {fp.package_name} 存在重复焊盘号：{pad.number!r}")
         pad_id = new_hex16()
         pad_ids[pad.number] = pad_id
         body = _pad_body(pad, z)

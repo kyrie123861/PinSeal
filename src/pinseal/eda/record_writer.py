@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import json
+import os
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -95,9 +96,12 @@ class RecordStreamWriter:
         return "\n".join(self._lines).rstrip("|")
 
     def write_to(self, path: Path) -> Path:
-        """写盘：UTF-8、纯 LF（显式 ``newline="\\n"``，杜绝 Windows CRLF 损坏容器）。"""
+        """写盘：UTF-8、纯 LF（显式 ``newline="\\n"``），原子替换（临时文件 + os.replace），
+        杜绝进程中断留下半截容器文件。"""
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(self.text(), encoding="utf-8", newline="\n")
+        tmp = path.with_name(path.name + ".tmp~")
+        tmp.write_text(self.text(), encoding="utf-8", newline="\n")
+        os.replace(tmp, path)
         return path
 
 

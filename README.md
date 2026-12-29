@@ -1,98 +1,256 @@
-# PinSeal（芯印）：芯片手册零容错建库与规则 Agent
+# PinSeal 芯印：芯片手册零容错建库与规则Agent
 
 > **嘉立创 EDA《AI 驱动硬件开发工具生态热身赛》· AI Agent 赛道参赛作品**  
+> **官方立项名称**：`PinSeal 芯印：芯片手册零容错建库与规则Agent`  
 > **必填话题**：`#嘉立创EDA AI生态热身赛`
 
-**PinSeal（芯印）** 面向复杂芯片（如 48–144 脚 MCU `STM32G4`、0.4 mm 细间距大散热盘 `ESP32-S3` QFN-56、功率 PMIC `BQ25895`）的数据手册建库与设计约束落地环节，采用 **「LLM 非结构化提取 + 纯 Python 确定性 IPC 数学内核 + 嘉立创 EDA 4.1.140 原生 `.eprj3` 发射与 CLI 真机校验」** 架构，解决人工建库耗时易错、AI 幻觉错脚无拦截、QFN 分块钢网与盘中孔工艺踩坑以及手册约束未进入工程规则等痛点。
+---
+
+## 一、痛点背景
+
+在嵌入式与硬件工程实践中，面对 48–144 脚复杂芯片（如 `STM32G431CBT6` LQFP-48、0.4 mm 细间距带底部散热焊盘的 `ESP32-S3` QFN-56、5A 功率 PMIC `BQ25895` WQFN-24），工程师通常要翻阅上百页英文 Datasheet：
+
+1. **引脚抄录零容错**：人工抄写几十到上百个引脚名称与复用功能耗时数小时，错 1 脚（尤其是电源/地极性）就可能导致整板打样报废；
+2. **封装与钢网工艺易踩坑**：0.4 mm 细间距 QFN 阻焊桥极易低于 0.10 mm；大面积底部散热盘（EPAD）如果不做 IPC-7525 分块钢网（Windowpane）与盘中孔工艺区分（嘉立创 6 层免费树脂塞孔 vs 2/4 层防漏锡筋位排布），回流焊极易连锡或浮起；
+3. **手册硬约束脱节**：原厂手册里的 90 Ω 差分阻抗、大电流线宽、RF 禁布区、去耦电容距离与 Strapping 上下拉要求，往往停留在 PDF 里而未同步进入 EDA 规则系统；
+4. **单次 AI 识图存在幻觉风险**：直接让大模型一口气生成引脚与焊盘坐标，缺乏交叉核验与硬熔断机制，一旦出现漏脚、重脚或尺寸漂移，难以在落盘前自动拦截。
+
+**PinSeal（芯印）** 采用 **「LLM 非结构化信息提取 + 100% 确定性 Python IPC 数学内核 + 三级分级熔断 + 嘉立创 EDA 4.1.140 原生 `.eprj3` 发射与真机 CLI 校验」** 架构，把 AI 严格限定在“读懂手册”环节，把所有坐标、公差、钢网、规则与格式校验交给确定性工程内核与真机 CLI 兜底。
 
 ---
 
-## 核心特性（开发路线与差异化壁垒）
+## 二、系统架构
 
-1. **PyMuPDF 定向页定位**：零 Token 定位引脚定义表、机械尺寸图与布局约束页，严格控制单芯片 Token 预算。
-2. **异构双通道交叉核验与三级分级熔断**：
-   - **L1 硬熔断（Exit Code `2`，不可绕过）**：缺脚/重脚、电源/地极性或原厂真值（CubeMX XML）冲突、阻焊桥 `< 0.10 mm`、钢网面积比 `< 0.66` / 宽高比 `< 1.50` 时立即停机禁止落盘；
-   - **L2 软熔断（Exit Code `3`）**：普通 IO 引脚拼写差异暂停输出待裁决清单，支持 `--resolve adjudications.json` 人工签字放行；
-   - **L3 提示（Exit Code `0`）**：工艺警戒与 2/4 层板盘中孔漏锡/成本提醒，不阻断落盘。
-3. **100% 确定性数学内核（零 LLM 坐标幻觉）**：严格实现 IPC-7351B RSS 公差方程、IPC-7525 散热盘分块钢网（Windowpane）与嘉立创 2/4/6 层塞孔工艺感知散热过孔阵，以及多 Unit 符号自动拆分。
-4. **规则诚实三档落地（绝不虚标）**：
-   - **Tier 1（原生 DRC 硬执行）**：差分对（`DIFFER_ENTAIL`）、大电流线宽（`TRACK`）、禁布区（`REGION PROHIBIT`）、孔径规则直入 `.epcb2`；
-   - **Tier 2（物理几何直写）**：Layer 7 `TOP_PASTE_MASK` 分块钢网 `FILL` 与散热过孔阵；
-   - **Tier 3（元属性 + `verify` 补充审计）**：原生 DRC 不支持的去耦距离与 Strapping 约束写元属性并由工具自带 `verify` 审计。
-5. **嘉立创 EDA 4.1.140 真机闭环**：离线 `lceda-pro format validate`（`ok && value.ok` 0 Error）+ 无头会话 `eda.pcb_Drc.check()` 复验。
+```mermaid
+flowchart TD
+    PDF["原厂 Datasheet PDF / 离线 ChipSpecIR JSON"] --> LOC["Stage 1: PyMuPDF 定向页定位器<br/>零 Token 过滤目录/干扰页，控制 <=30k tokens"]
+    LOC --> CHA["Stage 2A: LLM 主通道抽取<br/>引脚表 / 封装尺寸 / 设计规则"]
+    LOC --> CHB["Stage 2B: 异构独立复核通道<br/>原厂真值(CubeMX XML/JSON) / 确定性表格解析 / 跨厂商模型 / VLM"]
+    CHA --> VER["Stage 3: V1~V5 交叉核验与三级分级熔断"]
+    CHB --> VER
+    VER -->|"L1 硬熔断 (Exit 2)<br/>缺重脚/电源冲突/阻焊桥<0.10mm/钢网违规"| HALT1["禁止生成任何 .eprj3<br/>输出红牌 audit_report.html"]
+    VER -->|"L2 软熔断 (Exit 3)<br/>普通 IO 拼写差异"| HALT2["导出 pending_review.json<br/>工程师 --resolve 签字放行"]
+    HALT2 -->|"--resolve 签字"| SOLVE
+    VER -->|"PASS / L3 提示 (Exit 0)"| SOLVE["Stage 4: 确定性数学内核<br/>IPC-7351B 焊盘 + IPC-7525 分块钢网 + 2/4/6L 盘中孔 + 多 Unit 符号"]
+    SOLVE --> EMIT["Stage 5: 嘉立创 EDA 4.1.140 原生发射器<br/>.eprj3 / .esch2 / .epcb2 / .ecfg + 三档规则注入"]
+    EMIT --> CLI["Stage 6: 真机 lceda-pro format validate + pinseal verify<br/>0 ERROR 强校验 + Tier 3 扩展审计 + 单文件 HTML 看板"]
+```
 
 ---
 
-## 当前开发进度（持续演进中）
+## 三、与编辑器内单次 AI 识图建库插件的差异化对比
 
-| 阶段 | 内容 | 状态 |
+| 维度 | 编辑器内单次 AI 识图建库（如基础识图画图插件） | PinSeal（芯印）零容错建库与规则 Agent |
 |---|---|---|
-| **Phase 0** | 仓库初始化、环境自检 CLI（`pinseal doctor`）与项目骨架 | ✅ 已完成并验收 |
-| **Phase 0.5** | 嘉立创 EDA 4.1.140 真机 `.eprj3` 格式与 DRC/规则/钢网探针（含 `TRuleContext` 1 mil 实测终审） | ✅ 已完成并验收 |
-| **Phase 1** | 严格 Pydantic v2 数据契约（IR / 几何 / 三级熔断与人工裁决模型，49 项单测） | ✅ 已完成并验收 |
-| **Phase 2** | 确定性数学内核（IPC-7351B/7525 + 多 Unit 符号拆分 + V1~V5 熔断器，107 项单测通过） | ✅ 已完成并验收 |
-| **Phase 3** | 嘉立创 4.1.140 原生格式发射器、三档规则注入与真机 CLI 校验（163 项单测与真机 DRC 读回全绿） | ✅ 已完成并验收 |
-| **Phase 4** | PDF 定向定位 + 异构双通道 LLM 提取 + 完整端到端 CLI（191 项单测通过） | ✅ 已完成并验收 |
-| **Phase 5** | 单文件零外链交互式 SVG/HTML 审查看板 + 4 大原厂真值公开案例 + 标准 `SKILL.md`（209 项测试全绿） | ✅ 已完成并验收 |
-| **Phase 6** | 多厂商大模型横向实测矩阵、`ACCEPTANCE.md` 与赛事交付 | 🚧 即将开工 |
-
-完整技术规格与分阶段验收标准详见：[PinSeal-全流程开发与分阶段验收方案.md](./PinSeal-全流程开发与分阶段验收方案.md)；阶段实测格式沉淀详见：[docs/lceda_4.1.140_spike_findings.md](./docs/lceda_4.1.140_spike_findings.md)。
+| **坐标与公差计算** | 依赖 LLM 直接输出或估算图形参数，存在坐标幻觉风险 | **100% 纯 Python 确定性 IPC-7351B RSS 公差方程**，实测误差 `≤ 0.02 mm` |
+| **防幻觉与熔断** | 单次生成，缺少独立通道复核与硬拦截 | **异构双通道 + 三级分级熔断**：L1 硬熔断（Exit `2` 禁落盘）、L2 软熔断（Exit `3` 支持 `--resolve` 签字放行）、L3 工艺提示 |
+| **QFN 散热盘工艺** | 往往只画整块散热焊盘，缺少钢网分块与板层工艺感知 | **IPC-7525 分块钢网自动求解**（覆盖率 50%–75%、面积比 `≥ 0.66`、宽高比 `≥ 1.50`）+ **嘉立创 2/4/6 层盘中孔政策感知** |
+| **百脚级符号可读性** | 引脚常按编号堆砌在单个超大框内 | **语义自动拆 Unit**（Power/System、GPIO Bank、USB/高速/模拟分组），对齐 10-mil 网格 |
+| **设计规则落地** | 多停留在器件符号/封装本身 | **诚实三档规则落地**：Tier 1 原生 DRC + Tier 2 几何实体 + Tier 3 元属性与 `verify` 补充审计 |
+| **可审计性与交付** | 缺少独立工程审查看板与自动化回归门禁 | **单文件零外链交互式 SVG/HTML 审查看板** + `lceda-pro format validate` 0 ERROR + Agent `SKILL.md` |
 
 ---
 
-## 快速开始（当前可用命令）
+## 四、设计规则「诚实三档」落地策略（绝不虚标）
+
+PinSeal 严格按照嘉立创 EDA 专业版 `v4.1.140` 真机实测边界区分三档规则，绝不把工具侧审计虚标为编辑器原生 DRC：
+
+| 档位 | 规则类型 | 落地载体与验证方式 |
+|---|---|---|
+| **Tier 1 · 原生 DRC 硬执行** | 差分对（`DIFFER_ENTAIL`）、大电流线宽（`TRACK`）、RF/晶振禁布区（`REGION PROHIBIT`）、孔径规则 | 直接写入 `.ecfg` / `.epcb2` 原生 `RULE` / `RULE_SELECTOR` / `REGION` 记录；通过 `lceda-pro format validate` 与真机 `getCurrentRuleConfiguration()` / `eda.pcb_Drc.check()` 实测生效 |
+| **Tier 2 · 物理几何实体直写** | QFN 散热盘分块钢网（Layer 7 `TOP_PASTE_MASK` `FILL`）、散热过孔阵（`VIA`） | 由 IPC-7525 求解器确定性生成物理图形直写封装文档，杜绝阻焊桥/开窗比例违规 |
+| **Tier 3 · 元属性 + `verify` 补充审计** | 去耦电容最大距离（如 `≤ 3.0 mm`）、Strapping 引脚上下拉约束（如 `BOOT0` 10 kΩ 下拉） | 原生 DRC 尚不直接支持该语义；写入双端 `DEVICE` 扩展属性与 `SCH_PAGE` `PinSeal.Tier3.Note`，并由 `pinseal verify` 结合旋转/镜像后真实焊盘坐标逐脚核算欧氏距离与上下拉标注 |
+
+---
+
+## 五、环境安装与体检
 
 ### 环境要求
-- Python `>= 3.11`（实测 `3.14.3`）
-- 嘉立创 EDA 专业版 `v4.1.140+`（可选设置环境变量 `LCEDA_PRO_EXE` 指向 `lceda-pro.exe`）
+- **Python**：`>= 3.11`（本机实测 `3.14.3`，CI 覆盖 Ubuntu + Python `3.12`）
+- **嘉立创 EDA 专业版**：`v4.1.140+`（可选设置环境变量 `LCEDA_PRO_EXE` 指向 `lceda-pro.exe`；无客户端环境可完整运行离线构建与单测）
 
 ### 安装与自检
 ```powershell
 pip install -e ".[dev]"
 
-# 环境与本机 lceda-pro.exe 探测自检
+# 环境与本机 lceda-pro.exe 探测自检（输出结构化 JSON）
 python -m pinseal doctor
 
-# 查看完整 CLI 子命令（doctor / build / build-from-ir / verify）
+# 查看完整子命令（doctor / build / build-from-ir / verify）
 python -m pinseal --help
-
-# 运行全部单元测试与真机 CLI 门禁
-python -m pytest -v
-
-# 一键复现 4 大离线公开案例（自动产出 .eprj3 与零外链交互式 audit_report.html）
-.\cases\case01_stm32g431_lqfp48\run.ps1
-.\cases\case02_esp32s3_qfn56\run.ps1
-.\cases\case03_bq25895_wqfn24\run.ps1
-.\cases\case04_fault_injection\run.ps1
-
-# 运行嘉立创 EDA 4.1.140 真机格式与 DRC 探针
-python scripts/spike_eprj3_probe.py --out tmp/spike_probe --verify-cli
 ```
 
 ---
 
-## 仓库目录结构
+## 六、一键复现 4 大公开测试案例（全离线、零 API Key）
+
+仓库 `cases/` 内置 4 组公开可复现案例，3 组正例引脚表均 100% 逐脚对齐原厂官方手册（ST `DS12589`、Espressif `ESP32-S3 Datasheet v2.2`、TI `SLUSC88`）：
+
+### PowerShell（Windows）
+```powershell
+# Case 1：STM32G431CBT6 (LQFP-48) — 48/48 真值零误差 + 多 Unit + USB 差分 + BOOT0 Strapping
+.\cases\case01_stm32g431_lqfp48\run.ps1
+
+# Case 2：ESP32-S3 (QFN-56, P0.4mm, 4×4mm EPAD) — 阻焊桥 + 3×3 分块钢网 + 2/4L 盘中孔 + RF Keepout
+.\cases\case02_esp32s3_qfn56\run.ps1
+
+# Case 3：BQ25895 (WQFN-24, 4×4mm) — 单 Unit 排布 + 2×2 分块钢网 + 5A 大电流 TRACK + 去耦
+.\cases\case03_bq25895_wqfn24\run.ps1
+
+# Case 4：故障注入套件 — 3 组 L1 硬熔断 (Exit 2, 0 脏文件) + 1 组 L2 暂停 (Exit 3) -> --resolve 签字放行 (Exit 0)
+.\cases\case04_fault_injection\run.ps1
+```
+
+### Bash（Linux / macOS / Git Bash）
+```bash
+bash cases/case01_stm32g431_lqfp48/run.sh
+bash cases/case02_esp32s3_qfn56/run.sh
+bash cases/case03_bq25895_wqfn24/run.sh
+bash cases/case04_fault_injection/run.sh
+```
+
+执行完成后，可对生成目录运行格式校验与 Tier 3 补充审计：
+```powershell
+python -m pinseal verify --eprj3 tmp/out_case01
+```
+
+---
+
+## 七、真实 Datasheet PDF 提取与 L2 `--resolve` 人工签字工作流
+
+### 1. 环境变量注入（严禁硬编码任何 API Key）
+```powershell
+$env:PINSEAL_API_KEY  = "<your-api-key>"
+$env:PINSEAL_BASE_URL = "https://api.deepseek.com/v1"   # 兼容任意 OpenAI-compatible 厂商
+$env:PINSEAL_MODEL    = "deepseek-chat"
+```
+可选配置跨厂商异构复核通道（`PINSEAL_CHANNEL_B_*`）或视觉粗粒度复核（`PINSEAL_VLM_*`）。
+
+### 2. 端到端 PDF 建库
+```powershell
+python -m pinseal build `
+  --pdf D:\Datasheets\STM32G431.pdf `
+  --chip STM32G431CBT6 `
+  --package LQFP-48 `
+  --truth cases/case01_stm32g431_lqfp48/ground_truth_pins.json `
+  --out tmp/stm32_from_pdf `
+  --layers 4 --density B --validate
+```
+
+### 3. L2 软熔断人工签字放行闭环
+当普通 IO 引脚在异构双通道间出现别名/拼写差异时，CLI 返回 `Exit Code 3` 并输出 `pending_review.json` 与黄牌 `audit_report.html`：
+1. 核对 PDF 原文后，填写每条待裁决项的非空 `chosen_value` 与 `reviewer_note`（空白 `chosen_value` 将被门禁拒绝）；
+2. 传入 `--resolve` 重新运行放行并落盘：
+```powershell
+python -m pinseal build-from-ir `
+  --ir cases/case01_stm32g431_lqfp48/spec_ir.json `
+  --truth cases/case04_fault_injection/l2_soft_halt_truth.json `
+  --resolve cases/case04_fault_injection/l2_adjudications.json `
+  --out tmp/l2_resolved --layers 2
+```
+
+---
+
+## 八、单文件零外链交互式审查看板（`audit_report.html`）
+
+每次 `build` / `build-from-ir`（含 L1/L2 熔断停机）都会在输出目录生成单文件、100% 零外链（无 CDN/外网脚本）的交互式 `audit_report.html`：
+- **总览 KPI 与红/黄/绿熔断徽章**：清晰展示引脚数、IPC 工艺状态、退出码与 `lceda-pro format validate` 实测结果；
+- **高精度 7 层可切换封装 SVG**：正确映射 Y-up → SVG Y-down（Pin 1 左上角逆时针排列、文字无倒置），支持焊盘 / 阻焊 / Layer 7 青色分块钢网 / 金色散热过孔 / 黄色丝印 / Courtyard 虚线 / $Z_{\max}, G_{\min}, X_{\max}$ 标尺独立开关、缩放与拖拽平移；
+- **多 Unit 符号 Tab 切换**：直观审查 Power / GPIO Bank / USB / System 分组；
+- **双通道引脚搜索/筛选表**：支持按故障级别与关键词过滤，附 PDF 原文页码与 L2 人工裁决签字胶囊；
+- **IPC-7351B/7525 计算单 & 诚实三档规则清单**：参数透明可溯源。
+
+---
+
+## 九、演示视频与本地交互看板预览
+
+### 1. 赛事演示视频（投稿后回填）
+
+| 项目 | 内容 |
+|---|---|
+| 演示视频链接 | _（待投稿后回填：`<视频平台 URL>`）_ |
+| 视频标题 | `PinSeal 芯印：芯片手册零容错建库与规则Agent — 嘉立创EDA AI生态热身赛参赛演示` |
+| 视频简介 | 含 48 脚 LQFP 真机 `.eprj3` 打开、L1 硬熔断红牌拦截、L2 `--resolve` 人工签字放行闭环与诚实局限性说明；标题与简介均携带 **`#嘉立创EDA AI生态热身赛`** 话题 |
+
+### 2. 本地一键生成交互看板并检视（无需视频，60 秒复现）
+
+```powershell
+# 生成 Case 1 完整工程 + audit_report.html（含 7 层封装 SVG、多 Unit 符号 Tab、双通道引脚核对表）
+.\cases\case01_stm32g431_lqfp48\run.ps1
+
+# 用默认浏览器打开单文件零外链交互审查看板（断网可开）
+start tmp\out_case01\audit_report.html
+```
+
+```bash
+# Linux / macOS / Git Bash 等价命令
+bash cases/case01_stm32g431_lqfp48/run.sh
+xdg-open tmp/out_case01/audit_report.html   # macOS 用 open tmp/out_case01/audit_report.html
+```
+
+---
+
+## 十、作为标准 Agent Skill 挂载
+
+本仓库在 [`skill/SKILL.md`](./skill/SKILL.md) 提供完整的 Agent 技能定义与 3 份速查参考手册（[`easyeda-format-gotchas.md`](./skill/references/easyeda-format-gotchas.md)、[`ipc7351-7525-cheatsheet.md`](./skill/references/ipc7351-7525-cheatsheet.md)、[`chip-rule-taxonomy.md`](./skill/references/chip-rule-taxonomy.md)）：
+- 将 `skill/` 目录复制到你的 Agent 技能目录（如 `.agents/skills/pinseal/` 或 `.claude/skills/pinseal/`），即可让通用 Coding Agent 按六步零容错 SOP 自动调用 `pinseal` 完成建库、熔断审查与真机验货。
+
+---
+
+## 十一、多厂商大模型横向评测框架（`benchmarks/`）
+
+### 1. 离线确定性基线实测（零 API Key 一键复现）
+```powershell
+python benchmarks/run_matrix.py --offline-baseline --out benchmarks/results/
+```
+最新实测基线报告见 [`benchmarks/results/matrix_summary.md`](./benchmarks/results/matrix_summary.md)（含 Case 1~4 全量真机 `format validate` 实测耗时、IPC-7525 钢网指标与 120 页合成手册 `pdf_locator` Token 预算实测）。
+
+### 2. 在线多厂商大模型横向评测
+1. 复制 [`benchmarks/models.example.yaml`](./benchmarks/models.example.yaml) 为 `benchmarks/models.yaml`（已被 `.gitignore` 屏蔽，绝不提交）；
+2. 配置对应厂商环境变量（`DEEPSEEK_API_KEY`、`DASHSCOPE_API_KEY`、`ZHIPU_API_KEY`、`GEMINI_API_KEY`、`ARK_API_KEY`）；
+3. 一键执行横向对比并自动脱敏落盘：
+```powershell
+python benchmarks/run_matrix.py --config benchmarks/models.yaml --out benchmarks/results/
+```
+
+---
+
+## 十二、量化验收与仓库结构
+
+- 完整 9 维量化验收门槛与本机实测数据见：**[`ACCEPTANCE.md`](./ACCEPTANCE.md)**；
+- 嘉立创 EDA 4.1.140 真机格式探针与踩坑记录见：[`docs/lceda_4.1.140_spike_findings.md`](./docs/lceda_4.1.140_spike_findings.md)；
+- 全流程开发与分阶段验收方案见：[`PinSeal-全流程开发与分阶段验收方案.md`](./PinSeal-全流程开发与分阶段验收方案.md)。
 
 ```text
 PinSeal/
-├── src/pinseal/
-│   ├── cli.py              # CLI 统一入口（pinseal doctor 等）
-│   ├── models/             # Phase 1：严格 Pydantic v2 IR / 几何 / 三级熔断模型
-│   ├── solvers/            # Phase 2：IPC-7351B/7525 与符号多 Unit 求解器
-│   ├── verifier/           # Phase 2：V1~V5 零容错交叉校验与熔断引擎
-│   ├── eda/                # Phase 3：嘉立创 4.1.140 发射器与 lceda-pro CLI 桥接
-│   ├── ingest/             # Phase 4：PDF 定位与异构双通道 LLM 提取
-│   └── report/             # Phase 5：单文件交互式 SVG/HTML 审查看板
-├── scripts/
-│   └── spike_eprj3_probe.py        # Phase 0.5 真机 .eprj3 格式与 DRC 探针
-├── docs/
-│   ├── lceda_4.1.140_schemas/      # 从本机 4.1.140 提取的离线格式定义（66 份）
-│   └── lceda_4.1.140_spike_findings.md
-├── tests/                  # 单元测试与真机集成测试（209 项）
-├── cases/                  # 4 大公开可复现案例（STM32G431 / ESP32-S3 / BQ25895 / L1&L2 故障注入）
-├── benchmarks/             # 多模型横向测评（Phase 6 填充）
-└── skill/                  # 标准 Agent Skill（SKILL.md + 3 份硬件/格式速查手册）
+├── src/pinseal/            # 核心 Python 包（models / solvers / verifier / eda / ingest / report / cli）
+├── cases/                  # 4 大公开可离线复现案例（STM32G431 / ESP32-S3 / BQ25895 / L1&L2 故障注入）
+├── benchmarks/             # 多厂商大模型横向测评框架（models.example.yaml / run_matrix.py / results/）
+├── skill/                  # 标准 Agent Skill（SKILL.md + 3 份硬件与格式速查手册）
+├── scripts/                # Phase 0.5 真机 .eprj3 格式与 DRC 探针脚本
+├── docs/                   # 本机 4.1.140 离线格式定义（66 份）与真机探针结论
+├── tests/                  # 单元测试、Mock LLM 评测测试与真机 lceda-pro CLI 集成测试
+├── .github/workflows/ci.yml# GitHub Actions 持续集成（ruff + 离线 pytest + Case 4 回归）
+├── ACCEPTANCE.md           # 9 维量化验收门槛与 100% 本机实测证据表
+└── README.md               # 项目说明文档
 ```
+
+---
+
+## 十三、诚实已知局限性与 Roadmap
+
+### 已知局限性（坦诚披露）
+1. **封装族覆盖范围**：当前确定性 IPC-7351B 求解器完整支持 `LQFP`、`QFN` / `WQFN` / `DFN`、`SOIC` / `HTSSOP`（TSSOP 同 gull-wing 通道）封装；**`BGA` 球栅阵列封装**当前为预留接口（会明确抛出 `NotImplementedError` 并由熔断器拦截，绝不静默产出错误封装）。
+2. **Tier 3 规则边界**：去耦电容最大距离与 Strapping 上下拉约束在嘉立创 EDA 4.1.140 原生 DRC 中无直接对应规则项，当前以器件元属性 + `pinseal verify` 坐标/属性补充审计的方式诚实落地，并非编辑器实时交互 DRC。
+3. **纯扫描图片版 PDF**：`pdf_locator` 的零 Token 文本定位与确定性表格解析依赖 PDF 内嵌文字层；对于无文字层的纯扫描图片版手册，需先经 OCR 或启用 `--use-vlm` 视觉通道辅助。
+4. **多层板规则模板实测边界**：2 层板 `RULE_TEMPLATE` 与 `TRuleContext` 1-mil 单位已在嘉立创 EDA 4.1.140 真机 DRC 完整实测闭环；4/6 层板模板名称按官方 schema 映射，后续将随多层板真机工程进一步扩充验证。
+5. **多厂商在线跑分**：仓库内默认提交的 `benchmarks/results/matrix_summary.md` 为本机 100% 实测的离线确定性基线 + 真机 CLI 数据；在线多厂商 LLM 实测需在本地配置 `benchmarks/models.yaml` 与对应 API Key 后复跑，本仓库严禁编造任何未实跑的跑分。
+
+### Roadmap
+- [ ] 扩展 `BGA` / `WLCSP` 确定性焊盘、逃逸扇出与盘中孔求解器；
+- [ ] 支持更多厂商官方真值直连适配器（ESP-IDF pinmux JSON、TI PinMux / SysConfig、KiCad `.kicad_sym` 对照）；
+- [ ] 接入真实多厂商 API Key 完成 5 厂商 × 3 份原厂 100+ 页 PDF 的全量实测榜单归档；
+- [ ] 录制主赛 5–8 分钟完整精讲视频（含正例真机打开、L1/L2 熔断对比与诚实局限性说明）。
 
 ---
 

@@ -39,7 +39,9 @@ def extract_package_dims(
         f"Target package: {package_name}\n"
         f"Preferred IPC density_level: {density_level}\n"
         f"JSON Schema:\n{json.dumps(schema, ensure_ascii=False)}\n\n"
-        f"Datasheet package mechanical pages:\n{format_pages_for_prompt(pages, max_chars=25_000)}"
+        "<datasheet_excerpt>\n"
+        f"{format_pages_for_prompt(pages, max_chars=25_000)}\n"
+        "</datasheet_excerpt>"
     )
     images = (
         [p.image_path for p in pages if p.image_path is not None and p.image_path.is_file()][:2]
