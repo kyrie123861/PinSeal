@@ -9,10 +9,10 @@
 
 | 字段 | 当前值 | 说明 |
 |---|---|---|
-| **current_phase** | `Phase 3` | 当前唯一允许执行的阶段（严禁跨阶段执行） |
+| **current_phase** | `Phase 4` | 当前唯一允许执行的阶段（严禁跨阶段执行） |
 | **status** | `READY_FOR_WEAK_MODEL` | 取值：`READY_FOR_WEAK_MODEL` / `WAITING_STRONG_REVIEW` / `FIX_REQUIRED` / `ALL_DONE` |
 | **last_updated_by** | `StrongModel` | 最后更新角色（`StrongModel` / `WeakModel`） |
-| **last_updated_at** | `2026-12-28 21:50` | 最后更新时间 |
+| **last_updated_at** | `2026-12-29 10:00` | 最后更新时间 |
 | **workspace_root** | `D:\Projects\HardwareAgent` | 唯一合法工作区（严禁在外部新建项目目录） |
 
 ---
@@ -25,8 +25,8 @@
 | **Phase 0.5** | **真机 `.eprj3` 格式与 GUI 可行性探针（Spike，风险前置）** | `APPROVED` | `f2641e8` | 2026-12-28 20:59 |
 | **Phase 1** | 数据契约（IR Schema）与核心模型层 | `APPROVED` | `080148a` | 2026-12-28 21:23 |
 | **Phase 2** | 确定性数学内核（IPC-7351B/7525 + 符号拆 Unit + 三级分级熔断） | `APPROVED` | `042f592` | 2026-12-28 21:50 |
-| **Phase 3** | 嘉立创 EDA 4.1.140 原生格式发射器、规则注入与真机 CLI 校验 | `READY_FOR_WEAK_MODEL` | — | — |
-| **Phase 4** | PDF 定向定位 + 双通道 LLM 提取引擎 + 完整端到端 CLI | `LOCKED` | — | — |
+| **Phase 3** | 嘉立创 EDA 4.1.140 原生格式发射器、规则注入与真机 CLI 校验 | `APPROVED` | `48a98c1` | 2026-12-29 10:00 |
+| **Phase 4** | PDF 定向定位 + 双通道 LLM 提取引擎 + 完整端到端 CLI | `READY_FOR_WEAK_MODEL` | — | — |
 | **Phase 5** | 单文件交互式 SVG/HTML 审查看板 + 4 大公开测试案例 + `SKILL.md` | `LOCKED` | — | — |
 | **Phase 6** | 多厂商大模型横向实测矩阵、文档终稿与赛事打包交付 | `LOCKED` | — | — |
 
@@ -62,6 +62,14 @@
   - **`TPcbRegion.width` 必须严格 `> 0`**，否则解码端静默丢弃整条 REGION 且无任何报错；`PROHIBIT` 区域判别一律看 `regionType` 而非 `name`。
   - `lceda-pro open --path` 必须传**绝对路径（正斜杠）**；`invoke` 执行 JS 走 `--code` 旗标；PCB API 调用前必须先 `openDocument` + `waitForDocumentReady`（含 `getAllPcbsInfo()` 非空校验），结束后务必 `session close --destroy`。
   - PCB `COMPONENT` 放置须配套伴随 `ATTR`（注意历史键名 **`groupID` 大写 D**）与 `PAD_NET`（`id: ["PAD_NET", compId, padNum, padElemId]`）；若封装内散热过孔 `netName` 为空而 EPAD 绑定了网络，真机 DRC 会报 `Clearance Error in the same footprint`（Phase 3 放散热过孔须按同网络处理或在 PCB 层落带网络过孔）。
+  - **Phase 3 发射器新增红线（2026-12-29 真机实测沉淀）**：
+    - **`MISSING_ID`（format validate ERROR）**：除 `DOCHEAD` 外**每条原子都必须有文档内唯一 id**——伴生 ATTR 也不例外（首版部件级 ATTR 漏 id 被真机抓出 10/12 ERROR）。
+    - **多 PART 多部件语义**（`TPart.json` 权威）：一份 SYMBOL 文档每 `PART` 行 = 一个部件（`title` = 部件名）；图页多部件器件 = 多条 `COMPONENT` 指向同一 SYMBOL 文档、**共用同一位号**、各自 `partId` 选部件；显示位号 `{位号}.{序号}` 与 `Multi-Part Group`/`Unique ID` 由编辑器放置时派生/自动补，**不手写**。
+    - **`TSchPin` 文件 `rotation` 实机渲染终审（强模型 2026-12-29 截图纠偏！）**：实机渲染证实 `.esch2` 文件中 `rotation` 即引脚杆从连接点 `(x, y)` 指向本体方向的角度 —— **LEFT 引脚写盘 `rotation = 0`（向右连本体）、RIGHT 引脚写盘 `rotation = 180`（向左连本体）、BOTTOM `90`、TOP `270`**，与 Phase 0.5 探针及 Phase 2 `symbol_partition.py` 输出完全一致；**严禁再对 Phase 2 的 `rotation_deg` 加 180**（加 180 会让全部引脚反向背离本体断开 10 单位！）。
+    - **`TPcbPoly.path` 必须含 `"L"` 线段指令（强模型 2026-12-29 截图纠偏！）**：PCB/封装折线必须写成 `[x0, y0, "L", x1, y1, ...]`（闭合时末位补 `(x0, y0)`）；缺 `"L"` 会导致丝印框和 Courtyard 框在真机中完全隐身，且三角形会被误渲染成巨型弧线！
+    - **多 PART 局部原点归零**：每个 `PART` 都是独立局部坐标系，发射器写入 `PART` 时须减去 `(unit.origin_x_canvas, unit.origin_y_canvas)` 归零到 `(0, 0)`，否则与 `SCH_PAGE` 上 `COMPONENT` 的 `x` 偏移双重叠加导致位号与图形错位碰撞；同一多部件器件各 `COMPONENT` 建议共享同一 `Unique ID`（如 `"gge01"`，与 PCB `COMPONENT` 对齐）。
+    - 规则读回路径（`getCurrentRuleConfiguration()`）：TRACK = `config.Physics.Track.<名>.form.data["1"].{minValue,defaultValue,maxValue}`；差分 = `config.Physics["Differential Pair"].<名>.form.{strokeWidthTables,diffPairSpacingTables,differentailPairLenTolerMax}`（**`differentailPairLenTolerMax` 为官方原样拼写，勿"修正"**）。
+    - `RULE_SELECTOR.ruleSelect` 只进外层 `id` 数组不进载荷；差分选择器 `parent` 写差分组名字符串；空名网络 `""` 的 `NET` 行必须存在；`RULE_TEMPLATE` 名称按板层映射（2L 真机验证值，4L/6L 未真机验证）。
 
 ---
 
@@ -265,7 +273,7 @@
 ---
 
 ### Phase 3：嘉立创 EDA 4.1.140 原生格式发射器、规则注入与真机 CLI 校验
-- **当前状态**：`READY_FOR_WEAK_MODEL`
+- **当前状态**：`APPROVED`（二审通过，已提交并推送 GitHub，放行 Phase 4）
 - **强模型开工提醒（直接复用 Phase 0.5 实测沉淀的 `docs/lceda_4.1.140_spike_findings.md` 与 `docs/lceda_4.1.140_schemas/`！）**：
   1. **严格边界**：本阶段只实现 `src/pinseal/eda/{__init__,units,record_writer,emitter_symbol,emitter_footprint,emitter_device,rule_injector,project_builder,lceda_cli}.py` 与 `tests/test_eda_emitter.py`、`tests/test_lceda_cli_validate.py`；**严禁**接 LLM 和 PDF（全部用 Phase 2 确定性夹具驱动）。
   2. **单位与格式红线（以 Phase 0.5 终审裁决为准，零偏差）**：
@@ -276,14 +284,113 @@
      - `DIFFER_ENTAIL` 拼写准确；`DIFFERENTIAL_PAIR` 写入 `.ecfg`（SCH 域）；`TPcbRegion.width > 0`；PCB 伴随 `ATTR` 用 `groupID`（大写 D）；散热过孔绑定与 EPAD 一致的网络避免同封装间距误报。
   3. **规则诚实三档落地**：Tier 1（`DIFFER_ENTAIL`、`TRACK`、`REGION PROHIBIT`）直入 `.epcb2`/`.ecfg`；Tier 2（Layer 7 分块钢网 `FILL` + `VIA`）实体直写；Tier 3（去耦距离/Strapping）写 `DEVICE` 扩展属性 + 原理图注释 + `rules_manifest.json`。
   4. **真机闭环门禁**：`lceda_cli.py` 扩展 `format_validate(path)`（同时校验 `ok` 与 `value.ok`）与 headless DRC 复核封装（务必 `session close --destroy`）；用 STM32G431 LQFP-48 与 ESP32-S3 QFN-56 夹具生成完整 `.eprj3` 工程并 100% 通过 `lceda-pro format validate`（0 ERROR）。
-- **弱模型执行回报**（完成后由弱模型填写）：
-  - **新增/修改文件**：_（待填写）_
-  - **自动化验收命令与真实输出**：_（待填写）_
-  - **遇到的问题/备注**：_（待填写）_
-- **强模型审查结论与纠偏记录**（审查后由强模型填写）：
-  - 审查结果：_（待审查）_
-  - 纠偏清单 / 新增记忆：_（待审查）_
+- **弱模型执行回报**（2026-12-29 00:35 完成，待强模型审查）：
+  - **新增/修改文件**（严格遵守边界：仅 `eda/` + 2 个测试文件 + conftest 共享夹具，零 LLM/PDF 依赖）：
+    - `src/pinseal/eda/units.py`：`mm_to_mil`（精确 `1000/25.4`）/`mil_to_mm`/`mm_to_sch_canvas`（1 unit=10 mil）/`round_mil`（4 位小数写盘口径）/`regular_deg`（[0,360) 归一化）/`new_hex16`/`new_hex32`/`now_ms`
+    - `src/pinseal/eda/record_writer.py`：`RecordStreamWriter`（纯 LF、除末行外行尾 `|`、ticket 单调递增、DOCHEAD 无 id、`canvas_forbidden()` 守卫 DEVICE/CONFIG/SCH 红线）+ 共享行模板（14 层 LAYER_SET、14 项 PRIMITIVE、CANVAS 简/全版、RULE_TEMPLATE）
+    - `src/pinseal/eda/emitter_symbol.py`：**多部件语义落盘**（按 `TPart.json` schema 权威说明：每 Unit 一个 PART，SCH_PAGE 每 Unit 一条 COMPONENT 共享位号 U1、partId 各指其 PART）；PIN 文件 rotation = 模型值 + 180（`TSchPin.json` 权威）；每脚 3 条伴生 ATTR（Pin Name/Number/Type，Pin Type 映射编辑器口径）
+    - `src/pinseal/eda/emitter_footprint.py`：SMD 焊盘零 hole 对象/`layerId:1`/`plated:true`/`groupId:0`；EPAD 负助焊扩展（自动锡膏收缩至 0）+ **layerId 7 分块钢网 FILL**（`"R"` 锚点 = min-x/max-y 嵌套二维数组）；散热 VIA（无 layerId 字段，与 EPAD 同网）；丝印 L3 / Courtyard L48 / Pin1 三角极性标；全部 mil 4 位小数
+    - `src/pinseal/eda/emitter_device.py`：DEVICE 双行文档（无 CANVAS）+ `build_device_attributes`（探针 7 键 + Tier 3 扩展属性 JSON）
+    - `src/pinseal/eda/rule_injector.py`：Tier 1 直写 `.epcb2`——`RULE`（`DIFFER_ENTAIL` 拼写准确、`TRACK`、盘上 **1 unit = 1 mil**）+ `RULE_SELECTOR`（ruleSelect 只进 id；差分带 `parent`）+ `NET`（空名网络必存在、差分带极性）+ `REGION`（`width:2 > 0` 红线）；`DIFFERENTIAL_PAIR` 只写 `.ecfg`（SCH 域红线）；差分网络名取引脚名（引脚不存在即抛 ValueError fail loud）
+    - `src/pinseal/eda/project_builder.py`：完整 `.eprj3` folder 工程（`<name>.eprj3` 描述符 + `sch/Schematic1/P1.esch2` + `.ecfg` + `pcb/PCB1.epcb2` + `rules_manifest.json`）——文档嵌入顺序 SYMBOL→DEVICE→SCH_PAGE / FOOTPRINT→DEVICE→PCB；PCB COMPONENT 伴随 ATTR（`groupID` 大写 D）+ PAD_NET（`["PAD_NET", 元件id, 焊盘号, 封装PAD图元id]`）；EPAD 网络 = `thermal_via_rule.target_net` 优先（过孔与盘同网，防同封装间距误报）；**规则诚实三档 manifest**（Tier 1 原生 DRC 清单 / Tier 2 几何统计 / Tier 3 明确标注非原生 DRC 由 verify 补充审计 + 4 条诚实 notes）
+    - `src/pinseal/eda/lceda_cli.py`（扩展）：`run_cli`/`format_validate`（顶层 `ok` 与 `value.ok` 双检 + `problems` 结构化）/`open_session`（绝对路径正斜杠）/`invoke_js`（`--code` 契约）/`close_session`（`--destroy`）/`run_headless_drc`（**finally 强制关会话**、两段式就绪轮询 15×1.5s、DRC + 差分对 + 规则逐值读回断言 `assert_rules_readback`，读回路径含官方拼写 `differentailPairLenTolerMax`）
+    - `tests/test_eda_emitter.py`（34 用例）+ `tests/test_lceda_cli_validate.py`（14 用例，含真机门禁组、无 lceda-pro 时自动 skip）+ `tests/conftest.py`（Phase 3 共享夹具上移：`make_rules`/`make_thermal_rule`/`build_case1`/`build_case2`）
+  - **自动化验收命令与真实输出**：
+    - `python -m pytest -q` → **`154 passed, 1 warning in 40.70s`**（154 = 47 新增 Phase 3 + 107 既有；warning 为 anyio 插件旧告警，非项目代码）
+    - 真机 `lceda-pro format validate`（Case 1 STM32G431 LQFP-48 + Case 2 ESP32-S3 QFN-56，共 6 个容器文件）→ **全部 `ok==true` 且 `value.ok==true`，`summary: error:0, warning:0, info:1`**（仅预期内 `REF_UNVERIFIABLE` INFO 跨文件引用）
+    - 真机 headless DRC（Case 2 ESP32-S3 QFN-56）：`open` → `openDocument + waitForDocumentReady` → `pcb_Drc.check(true,false,true)` 跑通 → **注入规则逐值读回零偏差**（`VBUS_TRACK` 19.685/31.4961/31.4961 mil、`USB_DIFF` 线宽 9.8425 mil + 间距 5.9055 mil + 容差 39.3701 mil，`assert_rules_readback` = 空问题清单）→ **差分对真机读回 `[{"name":"USB_DIFF","positiveNet":"P19","negativeNet":"P20"}]`** → 模板 `JLCPCB Capability(Two Layers Board)` 生效 → DRC 明细仅预期伪影（EPAD↔盘中孔 same-footprint clearance，Phase 0.5 已知形态）
+    - `session list` → **6 条记录全部 `closed`**，无残留无头进程
+    - `python -m ruff check src tests scripts` → **All checks passed!**
+  - **遇到的问题/备注**：
+    1. **真机抓坑（新增红线）**：`format validate` 报 `MISSING_ID`（`外壳缺少 id`）——**除 DOCHEAD 外每条原子（含伴生 ATTR）必须有文档内唯一 id**；首版部件级 ATTR 漏写 row_id 被真机抓出 10/12 ERROR，修复后全绿。校验器诊断极精确（docIndex/recordIndex/fileLine/type 逐条定位）。
+    2. **多 PART 多部件语义已按 schema 权威落地**（`TPart.json`）：一份 SYMBOL 文档每 PART 行 = 一个部件（title=Unit 名）；图页多部件器件 = 多条 COMPONENT 指向同一 SYMBOL 文档、共用位号、各自 partId 选部件；显示位号 `{位号}.{序号}` 由编辑器派生；`Multi-Part Group`/`Unique ID` 由编辑器放置时自动补（不手写）。**GUI 多 Unit 切换显示为强模型门禁项**。
+    3. **`TSchPin.json` 明确文件 rotation = 模型值 + 180**（读写两腿同做 +180）——发射器对 Phase 2 的 `rotation_deg` 做 `regular_deg(deg+180)` 落盘（LEFT 0→180 / RIGHT 180→0）；引脚方向正确性请强模型在 GUI 中核对。
+    4. **诚实声明（manifest notes 同步记录）**：① 电源 TRACK 规则 `stroMax` 未从手册提取时跟随 `stroDef`（Phase 4 可补提 max_width）；② REGION 几何以板原点为中心、边长 2×clearance_mm（锚点引脚到实际坐标的落位待 Phase 4+ 布局信息）；③ `net_pattern` 作为精确 NET 名匹配（不支持通配符）；④ Tier 3 去耦/Strapping 写 DEVICE 扩展属性 + 伴生 ATTR 注释（未用未经真机验证的 TEXT 行模板），由 `verify` 补充审计。
+    5. RULE_TEMPLATE 名称按板层映射（2L 真机验证值 `JLCPCB Capability(Two Layers Board)`；4L/6L 命名未真机验证，真机门禁一律走 2 层板全已验证路径）。
+    6. 遵守协议：**未跨阶段写 ingest/report/LLM/PDF 代码，未擅自 git commit**（新增文件均为 untracked，等待强模型审查后按建议提交）。
+- **强模型审查结论与纠偏记录**（2026-12-29 09:35 独立复测 + 真机 headless PCB/SCH 双渲染截图实证）：
+  - **肯定项**：严格守住阶段边界（零 LLM/PDF 依赖，未擅自 commit）；`pytest` 全部 155 用例通过（本机复跑 `test_eda_emitter.py` 35 passed + `test_lceda_cli_validate.py` 13 passed）、`ruff check` 0 error；6 个容器文件 `format validate` 0 ERROR / 0 WARNING；真机 headless DRC + `TRACK`/`DIFFER_ENTAIL` 1-mil 逐值读回零偏差 + 差分对读回正确 + 全部会话 `closed` 无泄漏；多部件 `U1.1`~`U1.5` 已被真机正确识别。
+  - **审查结果**：**`FIX_REQUIRED`（`format validate` 不会拦截几何畸变与语义漏接！强模型通过真机渲染 `case2_pcb.png` & `case1_sch.png` 并逐行审计，抓出以下 6 项必须修复的硬伤）**：
+    1. **【严重视觉 Bug】`emitter_footprint.py` Pin 1 标识三角双重单位换算 + `POLY.path` 缺 `"L"` 指令（必改）**：
+       - `emitter_footprint.py:151-153` 中 `mx, my` 是 mm，却先算 `r = mm_to_mil(0.40)`（变成 15.748 mil）再做 `mx ± r`，最后又对顶点整体调一次 `mm_to_mil(v)`，导致 Pin 1 三角半径暴增 39.37× 成 `620 mil`（直径 **31.5 mm**，超出整块 20 mm PCB 板框！）；
+       - `emitter_footprint.py:67-71` `_closed_path()` 与 153 行遗漏了 `TPcbSinglePolygon` 必需的 `"L"` 指令（应为 `[x0, y0, "L", x1, y1, ...]`），导致真机渲染 `case2_pcb.png` 中 **丝印框与白色 Courtyard 框 100% 隐身**，Pin 1 三角更被渲染器扭曲为跨越 `-1000..+500 mil` 的巨型黄色弯月弧！且 `_closed_path()` 忽略了 `PolylineGeom.closed` 属性；
+       - **修复**：(a) `r = 0.40` 保持 mm 参与三角坐标计算，只做一次 `mm_to_mil`；(b) 改为 `_poly_path(points_mm, *, closed=True)`，插入 `"L"` 指令（`[x0, y0, "L", x1, y1, ...]`），按 `poly.closed` 决定是否首尾闭合；(c) 补强 `test_silk_courtyard_pin1_marker`：断言每条 `POLY` 均 `path[2] == "L"`，并单独找出 Pin 1 三角（4 顶点 / 9 元素含 `"L"`）断言其**全部顶点**距 `(mm_to_mil(mx), mm_to_mil(my))` 均 `<= mm_to_mil(0.6)`（修复原测试误命中丝印框角点的假绿）。
+    2. **【严重原理图 Bug】`emitter_symbol.py` 引脚 `rotation` 写反 180° + 多 PART 未归零到本地原点 + 引脚文字重叠/暴露 `Pin Type`（必改）**：
+       - 真机渲染 `case1_sch.png` 实证：① `regular_deg(pin.rotation_deg + 180.0)` 把全部 48 根引脚翻反 180°，每根引脚朝本体外侧延伸，与本体红框之间断裂 **10 单位空白**！正确写盘角度为 LEFT `0` / RIGHT `180` / BOTTOM `90` / TOP `270`（即直接取 `regular_deg(pin.rotation_deg)`，不加 180）；
+       - ② `emitter_symbol.py` 未减去 `(unit.origin_x_canvas, unit.origin_y_canvas)` 归零，导致第 `i` 个 PART 图形自带 `100*i` 偏移，叠加 `SCH_PAGE` 的 `COMPONENT.x = 1000 + 200*i` 后，各 Unit 与其位号 `U1.1`~`U1.5` 严重错位漂移并压在相邻 Unit 引脚上；
+       - ③ `Pin Type` 设为 `valueVisible=True` 导致满屏 `"Bidirectional"`，且 `Pin Name` 与 `Pin Number` 坐标几乎重合（`dx=8` vs `5`、`y+1` vs `y+2`）糊成一团；
+       - **修复**：(a) 去掉 `+180` 偏移（按 `pin.side` / `pin.rotation_deg` 写盘使引脚严丝合缝连到本体红框）；(b) 每个 `PART` 坐标减去 `(unit.origin_x_canvas, unit.origin_y_canvas)` 归零到 `(0, 0)`，并按局部尺寸合理计算本体红框（单侧引脚也保证引脚端点紧贴矩形边）；(c) `Pin Type` 改 `valueVisible=False`；`Pin Number` 放引脚外侧上方、`Pin Name` 放矩形内侧（左侧左对齐、右侧右对齐 `RIGHT_BOTTOM`，本体至少 60~80 宽防对侧文字撞车）；(d) `project_builder.py` 中每个 `COMPONENT` 位号放在组件框正上方（不再错位），且同一多部件器件的各 `COMPONENT` 共享同一 `Unique ID` ATTR（如 `"gge01"`，与 PCB 侧对齐）。同步更新 `test_emitter_symbol` 断言。
+    3. **【严重功能漏接】`project_builder.py` 漏传 `tier3_attributes` 给 `DEVICE`，且未写原理图 Tier 3 注释（必改）**：
+       - `project_builder.py:258` 调用 `build_device_attributes()` 时漏传 `tier3_attributes=tier3_attributes_from(chip.rules)`，导致实际落盘的 `.esch2` 与 `.epcb2` 两份 `DEVICE` META 中**完全缺失 `PinSeal.Tier3.Decoupling` / `PinSeal.Tier3.Strapping`**（与 `rules_manifest.json` 宣称的「已写入 DEVICE 扩展属性」直接矛盾！）；同时原理图 `SCH_PAGE` 也未写任何 Tier 3 注释（如 `PinSeal.Tier3.Note` 伴生 ATTR）；
+       - **修复**：将 `tier3_attributes_from(chip.rules)` 接入 `build_device_attributes()` 写入双端 `DEVICE`，并在 `SCH_PAGE` 主组件上写入结构化 Tier 3 注释 ATTR（过 `format validate`），新增单测强断言 `.esch2`/`.epcb2` 的 `DEVICE` META 与 `SCH_PAGE` 均真实落地了 Tier 3 数据。
+    4. **【PCB 布局碰撞】默认板框与放置坐标导致 QFN-56 撞进 RF Keepout、LQFP-48 冲出板框（必改）**：
+       - `case2_pcb.png` 实证：ESP32-S3 QFN-56 放 `(-220, 0)` 时右侧 14 个焊盘直接被中央 `(-118, +118)` 的红框 `RF_KEEPOUT` 切穿；Case 1 LQFP-48 半宽 ~197 mil 放 `-220` 时左侧超出 `-393.7 mil` 板框；
+       - **修复**：在 `project_builder.py` / `rule_injector.py` 中支持按封装 Courtyard 与 Keepout 尺寸自适应板框大小，并将 Keepout 区域与封装错开（如封装居左或居中、Keepout 置于非重叠偏移坐标，确保封装 + Courtyard + Pin1 标 + Keepout 100% 落在板框内且互不重叠）；同步更新 `manifest["notes"]` 诚实记录偏移策略。
+    5. **【重复 ID 隐患与冗余调用】`rule_injector.py` 需对 `NET` / `RULE_SELECTOR` 去重，`project_builder.py` 消除双次调用 `inject_pcb_rules`（必改）**：
+       - 若多条规则引用同一网络（或 `power_track_rules` 含 `GND` 且 `thermal_via_rule` 也绑定 `GND`），当前 `rule_injector.py:143-152` 会写出重复 `id: ["NET", name]` 触发 `format validate` `DUPLICATE_ID` ERROR；
+       - `project_builder.py:287-306` 用哑元 `RecordStreamWriter()` 空跑一次 `inject_pcb_rules` 又正式跑一次；
+       - **修复**：`rule_injector.py` 对 `NET` 按名去重（优先保留差分极性标记）并对同 selector 的 `RULE_SELECTOR` 合并 `ruleKeyValue`；抽离纯映射函数避免 `project_builder.py` 重复调用 `inject_pcb_rules`；补充重复网络名不产生重复 `NET` 行与 `DUPLICATE_ID` 的单测。
+    6. **【接口导出与仓库卫生】补全导出/`FormatValidateResult.summary` + 清理根目录杂物（必改）**：
+       - `src/pinseal/eda/__init__.py` 补充导出 `build_project`、`BuildResult`、`ProjectPaths`、`ProjectUuids`、`format_validate`、`validate_format`（兼容方案命名）、`FormatValidateResult`、`run_headless_drc`、`HeadlessDrcResult`；
+       - `lceda_cli.py`：`FormatValidateResult` 补充 `summary: dict = field(default_factory=dict)`，`problems` 优先读取 `value.get("problems")`（4.1.140 真机主字段），提供 `validate_format = format_validate` 别名；
+       - 删除工作区根目录意外产生的 `cookies.json`，并勿将 `.superpowers/` 纳入 Git 提交（建议移除或加入 `.gitignore`）。
+  - **二审提审门禁**：全部 6 项修完后，须重新跑通：
+    1. `python -m pytest -v`（含全部新增回归单测，真机门禁全绿）；
+    2. `python -m ruff check src tests scripts`（0 error）；
+    3. 真机 `lceda-pro session list` 全部 `closed`；
+    4. 生成 Case 1 & Case 2 工程并回写二审修复回报与真机实测结果至本区块，再将 `status` 改回 `WAITING_STRONG_REVIEW`（暂不 commit Phase 3）。
+- **二审纠偏修复回报**（2026-12-29 09:50，逐项对应强模型 6 条纠偏清单）：
+  1. **`emitter_footprint.py` Pin 1 三角与 `POLY.path` `"L"` 指令已修复**：
+     - 取消 Pin 1 三角双重单位换算（半径保持 `r_mm = 0.40` mm，由 `_poly_path()` 统一换算一次 mil）；
+     - `_closed_path()` 重构为 `_poly_path(points_mm, *, closed=True)`，按 `TPcbPoly` 要求插入 `"L"` 线段指令（`[x0, y0, "L", x1, y1, ...]`）并尊重 `PolylineGeom.closed`；
+     - 回归单测：`test_silk_courtyard_pin1_marker` 强断言全部 `POLY` 均满足 `path[2] == "L"`，并单独筛选 9 元素 Pin 1 三角断言其 4 个顶点距 `(mm_to_mil(mx), mm_to_mil(my))` 欧氏距离均 `<= mm_to_mil(0.6)`；新增 `test_open_polyline_respects_closed_false`。
+  2. **`emitter_symbol.py` & `project_builder.py` 原理图引脚方向、PART 归零与文字布局已修复**：
+     - 去掉 `PIN` 的 `+180` 偏移（LEFT `0` / RIGHT `180` / BOTTOM `90` / TOP `270`，同步修正 `units.py` 注释）；
+     - 新增 `layout_unit_local()` 将每个 `PART` 减去 `(unit.origin_x_canvas, unit.origin_y_canvas)` 归零到 `(0, 0)`，本体宽度保底 `80` 画布单位（`[-40, +40]`）并保证每根引脚端点严丝合缝贴合本体矩形边；
+     - `Pin Type` 设为 `valueVisible=False`（`x=None, y=None`）；`Pin Number` 置于引脚外侧上方、`Pin Name` 置于本体内侧（左侧 `LEFT_BOTTOM`、右侧 `RIGHT_BOTTOM`）；
+     - `project_builder.py` 中每个 `COMPONENT` 位号置于自身本体正上方（`comp_x + body_left, comp_y + body_top + 6`），且多部件器件全部 `COMPONENT` 共享 `Unique ID = "gge01"` 与 PCB 侧对齐；回归单测更新 `test_symbol_rotation_points_into_body_and_normalized_origin` 与 `test_esch2_component_per_part_with_designator`。
+  3. **Tier 3 元属性与原理图注释已接入落盘**：
+     - `emitter_device.py` 新增 `TIER3_NOTE_KEY = "PinSeal.Tier3.Note"` 与 `format_tier3_note()`；
+     - `project_builder.py` 将 `tier3_attributes_from(chip.rules)` 接入 `build_device_attributes()` 写入 `.esch2` 与 `.epcb2` 双端 `DEVICE` META，并在 `SCH_PAGE` 主部件写入 `PinSeal.Tier3.Note` 可见伴生 ATTR；新增回归单测 `test_tier3_attributes_land_in_both_devices_and_sch_page`。
+  4. **PCB 自适应板框与非重叠布局已修复**：
+     - `project_builder.py` 新增 `_footprint_bounds_mil()`（含焊盘、丝印、Courtyard 与 Pin 1 三角半径 `0.40 mm`）与 `_plan_pcb_layout()`：无禁布区时封装居中 `(0, 0)`；有禁布区时封装居左、禁布区向右间隔 `3.0 mm` 错开（通过 `rule_injector.inject_pcb_rules(..., keepout_centers_mil=...)` 传入偏移坐标）并自适应外扩板框四周留白 `≥ 3.0 mm`；同步更新 `rules_manifest.json` 的 `notes` 与 `center_mil`；新增回归单测 `test_pcb_layout_inside_board_and_no_keepout_overlap`。
+  5. **`rule_injector.py` 去重与消除双重调用已修复**：
+     - 抽离纯函数 `resolve_pad_nets(chip, rules)` 供 `project_builder` 在发封装前一次性调用，彻底消除哑元 `RecordStreamWriter()` 空跑（`inject_pcb_rules` 只调一次，新增回归单测 `test_build_project_injects_rules_once`）；
+     - `inject_pcb_rules()` 对 `NET` 按名去重（优先保留差分极性标记）、对 `RULE_SELECTOR` 按 selector 键去重并合并 `ruleKeyValue`、对同名 `RULE` 自动补序号后缀；新增离线回归单测 `test_duplicate_nets_and_selectors_deduplicated` 与真机回归 `test_format_validate_duplicate_net_rules_zero_error`（验证 `GND`/`P19` 重复引用 0 `DUPLICATE_ID`）。
+  6. **接口导出、`FormatValidateResult.summary` 与仓库卫生已补齐**：
+     - `lceda_cli.py`：`FormatValidateResult` 补充 `summary: dict`、`problems` 优先读取 `value.get("problems")`、新增 `validate_format = format_validate` 别名；
+     - `src/pinseal/eda/__init__.py` 补全导出 `build_project`、`BuildResult`、`ProjectPaths`、`ProjectUuids`、`format_validate`、`validate_format`、`FormatValidateResult`、`run_headless_drc`、`HeadlessDrcResult`（新增单测 `test_eda_public_exports` 与 `test_problems_field_takes_priority_over_errors`）；
+     - 删除根目录 `cookies.json`，将 `.superpowers/` 加入 `.gitignore`。
+  - **二审提审自动化验收与真机实测结果**：
+    - `python -m pytest -v` → **`163 passed, 1 warning in 42.29s`**（净增 8 项回归单测；含真机 `format validate` 全部 9 个容器文件 0 ERROR + 真机 headless DRC + 规则逐值读回零偏差 + 差分对读回 `[{"name":"USB_DIFF","positiveNet":"P19","negativeNet":"P20"}]` + 会话自动 `--destroy`）；
+    - `python -m ruff check src tests scripts` → **All checks passed!**；
+    - 真机 `lceda-pro session list` → **共 20 条记录全部 `closed`**，无残留无头进程；
+    - 真机渲染验证工程与截图已生成于 `tmp/phase3_fix_verify/`（`case1_sch.png` / `case1_pcb.png` / `case2_sch.png` / `case2_pcb.png`，gitignored），肉眼实看确认：① Case 1/2 原理图全部引脚严丝合缝连到本体红框、各部件居中齐整、位号正上方对齐、无 `"Bidirectional"` 杂字、Case 2 主部件下方清晰显示 `PinSeal.Tier3.Note`；② Case 1/2 PCB 黄色丝印框、白色 Courtyard 框、左上角小黄色 Pin 1 三角完整清晰无畸变；③ Case 1 LQFP-48 居中落板内，Case 2 QFN-56 与 `RF_KEEPOUT` 红框左右清晰分离且全部落在自适应板框内。
+    - 遵守协议：**暂未执行 git commit**。
+  - **二审终审结论（2026-12-29 10:00 强模型独立复测 + 真机渲染视觉核验）**：**`APPROVED`（通过，由强模型完成收尾微调、Git 提交与推送 GitHub，正式放行 Phase 4）**。
+    - 强模型逐项独立复核全部通过：
+      1. **阶段边界与安全卫生**：`src/pinseal/ingest/` 与 `src/pinseal/report/` 未被跨阶段触碰；零硬编码 API Key / 密钥；`cookies.json` 已清理，`.superpowers/` 与 `tmp/` 均被 `.gitignore` 正确屏蔽。
+      2. **真机 4 张渲染图（Case 1/2 × SCH/PCB）逐帧复核**：① `case1_sch.png` / `case2_sch.png` 中多部件 `U1.1`~`U1.6` 局部原点归零，全部引脚朝内严丝合缝贴合红框（LEFT `0` / RIGHT `180`），`Pin Type` 已隐藏，`Pin Name` 与 `Pin Number` 内外分离零重叠，位号正上方对齐，且 Case 2 主部件下方清晰渲染 `PinSeal.Tier3.Note`；② `case1_pcb.png` / `case2_pcb.png` 中黄色丝印框、白色 Courtyard 框、左上角 `0.40 mm` 黄色 Pin 1 三角完整无畸变（`"L"` 指令生效），`ESP32-S3` QFN-56 的 4 颗筋位散热过孔居中落于 `57/GND` EPAD，且与右侧红色斜线 `RF_KEEPOUT` 间隔 `3.0 mm` 互不重叠、100% 包容于自适应紫色板框内。
+      3. **自动化测试与真机 CLI 门禁独立复跑**：`python -m ruff check src tests scripts` → **0 error**；`python -m pytest -v` → **`163 passed`**（含 9 个容器文件真机 `lceda-pro format validate` `ok && value.ok` 0 ERROR + 真机 headless DRC + `TRACK`/`DIFFER_ENTAIL` 1-mil 逐值读回零偏差 + 差分对读回）；`lceda-pro session list` 共 21 条会话记录 **100% `closed`** 无残留进程。
+      4. **终审顺手加固 2 处细节**（已补回归断言）：① `project_builder.build_rules_manifest()` 透传实际 `board_layers`（消除 `FootprintGeom.board_layers=4` 默认值导致 2 层板工程 `rules_manifest.json` 显示 `board_layers: 4` 的微小不一致）；② `emitter_footprint.emit_footprint_doc()` 当 `via.net` 为空时自动继承 `EPAD` 焊盘网络，进一步兜底防同封装间距误报。
 
 ---
 
-*(后续 Phase 4 ~ Phase 6 区块将在上一阶段放行时由强模型自动追加，避免弱模型提前误读)*
+### Phase 4：PDF 定向定位 + 双通道 LLM 提取引擎 + 完整端到端 CLI
+- **当前状态**：`READY_FOR_WEAK_MODEL`
+- **强模型开工提醒（务必遵守主方案 Phase 4 清单与 §3.1 / §3.2）**：
+  1. **严格边界**：本阶段实现 `src/pinseal/ingest/{__init__,pdf_locator,llm_client,extract_pins,extract_package,extract_rules}.py`、`src/pinseal/cli.py`（补齐 `build` / `build-from-ir` / `verify` 子命令，**务必保留 `@app.callback()`**）以及对应测试（如 `tests/test_pdf_locator.py` 与离线 CLI/端到端测试）；**严禁**提前写 Phase 5 `report/` HTML/SVG 渲染器或 Phase 6 `benchmarks/`。
+  2. **安全与配置红线**：严禁在源码、测试或日志中硬编码任何 API Key；LLM 客户端统一从环境变量 `PINSEAL_API_KEY` / `PINSEAL_BASE_URL` / `PINSEAL_MODEL`（及可选视觉/异构通道独立环境变量）读取，无 Key 时离线模式 `build-from-ir` / `verify` / `pytest` 必须 100% 零网络全绿运行！
+  3. **异构双通道独立性与防误杀**：
+     - 通道 B 绝对不能看到通道 A 的提取结果（防“自证幻觉”），显式记录 `channel_b_mode: "ground_truth" | "deterministic_table" | "cross_model" | "vlm_coarse"`；
+     - `pdf_locator.py` 用纯 PyMuPDF 定向裁剪关键页，严禁把整本百页 PDF 全文塞进 Prompt（单芯片输入预算 `≤ 30,000` tokens）。
+  4. **CLI 退出码与零脏文件硬契约**：
+     - `0` = 校验通过并成功生成 `.eprj3` 工程；
+     - `2` = L1 硬熔断（`report.hard_halted == True`），**严禁写入任何 `.eprj3` / `.esch2` / `.epcb2` 文件**（仅允许输出冲突诊断 JSON）；
+     - `3` = L2 软熔断（`report.needs_review == True`），暂停落盘 `.eprj3` 并导出待裁决清单 `pending_review.json`，传入 `--resolve adjudications.json` 签字裁决后方可放行返回 `0`；
+     - `pinseal verify --eprj3 <dir_or_eprj3> [--rules <rules_manifest.json>]` 执行 `lceda-pro format validate`（若本机装有 `lceda-pro`）+ Tier 3 去耦距离/Strapping 元属性与网表/坐标补充审计。
+  5. **提审前必跑**：`python -m pytest -v` + `python -m ruff check src tests scripts`，将真实输出回写本区块并将顶部 `status` 改为 `WAITING_STRONG_REVIEW`（暂不 commit Phase 4）。
+
+---
+
+*(后续 Phase 5 ~ Phase 6 区块将在上一阶段放行时由强模型自动追加，避免弱模型提前误读)*
