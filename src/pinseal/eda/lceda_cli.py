@@ -9,10 +9,13 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
 import subprocess
+import time
+from dataclasses import dataclass, field
 from pathlib import Path
 
 # Windows 常见安装路径（按优先级排列；末位为本机实测路径）
@@ -82,3 +85,260 @@ def get_version_info(exe: Path | None = None) -> dict:
     if not match:
         info["hint"] = "未在 --help 输出中匹配到版本号，请人工核对"
     return info
+
+
+# ================================================================ Phase 3 扩展
+# format validate（离线强校验）+ headless 会话 DRC 复核。
+# 全部遵守 Phase 0.5 实测契约（docs/lceda_4.1.140_spike_findings.md §八）：
+# - 路径统一正斜杠；subprocess.run([...], capture_output=True, text=True, encoding="utf-8")；
+# - format validate 必须同时检查顶层 ok 与嵌套 value.ok；
+# - open --path 必须绝对路径（正斜杠）；invoke 用 --code 传 JS 源码；
+# - 会话任何异常路径都必须 `session close --session <id> --destroy`。
+
+_HEADLESS_OPEN_TIMEOUT = 300
+_HEADLESS_INVOKE_TIMEOUT = 300
+_CLOSE_TIMEOUT = 120
+
+
+def run_cli(exe: Path | str, args: list[str], timeout: int = 120) -> dict:
+    """调用 lceda-pro 子命令并解析 JSON stdout（返回 {rc, json, stderr}）。"""
+    completed = subprocess.run(
+        [str(exe).replace("\\", "/"), *args],
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+        timeout=timeout, check=False,
+    )
+    out = (completed.stdout or "").strip()
+    parsed: dict = {}
+    if out:
+        try:
+            parsed = json.loads(out)
+        except json.JSONDecodeError:
+            parsed = {"_raw": out[:2000]}
+    return {"rc": completed.returncode, "json": parsed,
+            "stderr": (completed.stderr or "").strip()[:1500]}
+
+
+@dataclass
+class FormatValidateResult:
+    """`format validate` 结构化结果（``passed`` = 顶层 ok 且 value.ok 双真）。"""
+
+    file_path: str
+    returncode: int
+    ok_top: bool
+    ok_value: bool
+    problems: list
+    raw: dict
+    summary: dict = field(default_factory=dict)
+    stderr: str = ""
+
+    @property
+    def passed(self) -> bool:
+        return self.ok_top and self.ok_value
+
+
+def format_validate(file_path: Path, *, exe: Path | str | None = None,
+                    timeout: int = 180) -> FormatValidateResult:
+    """离线语法/引用强校验：``lceda-pro format validate --file <posix abs path>``。"""
+    if exe is None:
+        exe = detect_lceda_executable()
+    posix_path = str(file_path.resolve()).replace("\\", "/")
+    result = run_cli(exe, ["format", "validate", "--file", posix_path], timeout=timeout)
+    doc = result["json"]
+    value = doc.get("value") if isinstance(doc.get("value"), dict) else {}
+    problems = value.get("problems") or value.get("errors") or value.get("messages") or []
+    summary = value.get("summary") if isinstance(value.get("summary"), dict) else {}
+    return FormatValidateResult(
+        file_path=posix_path, returncode=result["rc"],
+        ok_top=bool(doc.get("ok")), ok_value=bool(value.get("ok")),
+        problems=list(problems), raw=doc, summary=dict(summary), stderr=result["stderr"])
+
+
+# 方案命名兼容别名
+validate_format = format_validate
+
+
+def open_session(eprj3_path: Path, *, exe: Path | str | None = None,
+                 timeout: int = _HEADLESS_OPEN_TIMEOUT) -> str:
+    """``lceda-pro open --path <绝对路径 .eprj3 文件>`` → sessionId。
+
+    红线：相对路径能 open 成功但文档树永不就绪（静默失败），必须绝对路径。
+    """
+    if exe is None:
+        exe = detect_lceda_executable()
+    abs_path = str(Path(eprj3_path).resolve()).replace("\\", "/")
+    result = run_cli(exe, ["open", "--path", abs_path], timeout=timeout)
+    value = result["json"].get("value")
+    session_id = value.get("sessionId") if isinstance(value, dict) else None
+    if not session_id:
+        raise RuntimeError(
+            f"lceda-pro open 未返回 sessionId: "
+            f"{json.dumps(result['json'], ensure_ascii=False)[:800]} / {result['stderr']}")
+    return str(session_id)
+
+
+def invoke_js(session_id: str, code: str, *, name: str = "eda.pcb_Drc.check",
+              exe: Path | str | None = None,
+              timeout: int = _HEADLESS_INVOKE_TIMEOUT) -> dict:
+    """``invoke --session <id> --extUuid eda --name <name> --code '<JS>'`` → JSON。"""
+    if exe is None:
+        exe = detect_lceda_executable()
+    result = run_cli(exe, ["invoke", "--session", str(session_id), "--extUuid", "eda",
+                           "--name", name, "--code", code], timeout=timeout)
+    if not result["json"].get("ok"):
+        raise RuntimeError(
+            f"invoke 失败（{name}）: "
+            f"{json.dumps(result['json'], ensure_ascii=False)[:1200]} / {result['stderr']}")
+    return result["json"]
+
+
+def close_session(session_id: str, *, exe: Path | str | None = None,
+                  timeout: int = _CLOSE_TIMEOUT) -> dict:
+    """``session close --session <id> --destroy``（绝不遗留无头进程）。"""
+    if exe is None:
+        exe = detect_lceda_executable()
+    return run_cli(exe, ["session", "close", "--session", str(session_id), "--destroy"],
+                   timeout=timeout)
+
+
+# -- JS 代码模板（照抄探针真机验证过的两段式契约） ----------------------------
+
+_OPEN_DOC_CODE_TEMPLATE = (
+    'const pcb = "{pcb_uuid}"; '
+    "let opened = null, ready = null, pcbs = null; "
+    "for (let attempt = 0; attempt < 15; attempt++) { "
+    "try { opened = await eda.dmt_EditorControl.openDocument(pcb); } catch(e) { opened = String(e); } "
+    "try { ready = await eda.dmt_EditorControl.waitForDocumentReady(pcb); } catch(e) { ready = String(e); } "
+    "if (ready === true) { "
+    "try { pcbs = await eda.dmt_Pcb.getAllPcbsInfo(); } catch(e) { pcbs = String(e); } "
+    "if (Array.isArray(pcbs) && pcbs.length > 0) break; "
+    "} "
+    "await new Promise(r => setTimeout(r, 1500)); "
+    "} "
+    "return {opened, ready, pcbs};"
+)
+
+_DRC_PROBE_CODE = (
+    'let drc = null; try { drc = await eda.pcb_Drc.check(true, false, true); } catch(e) { drc = String(e); } '
+    'let rulesName = null; try { rulesName = await eda.pcb_Drc.getCurrentRuleConfigurationName(); } catch(e) { rulesName = String(e); } '
+    'let pairs = null; try { pairs = await eda.pcb_Drc.getAllDifferentialPairs(); } catch(e) { pairs = String(e); } '
+    'let cfg = null; try { cfg = await eda.pcb_Drc.getCurrentRuleConfiguration(); } catch(e) { cfg = String(e); } '
+    'return {drc, rulesName, pairs, cfg};'
+)
+
+
+@dataclass
+class HeadlessDrcResult:
+    """headless DRC 复核结果（规则逐值读回断言在内，会话必关）。"""
+
+    session_id: str
+    drc: object = None
+    rules_name: object = None
+    diff_pairs: object = None
+    rule_config: object = None
+    readback_problems: list[str] = field(default_factory=list)
+    closed: bool = False
+
+
+def _dig(d: object, *keys: str):
+    for k in keys:
+        if not isinstance(d, dict) or k not in d:
+            return None
+        d = d[k]
+    return d
+
+
+def _num_ok(v: object, expect: float) -> bool:
+    try:
+        return v is not None and abs(float(v) - expect) < 1e-6
+    except (TypeError, ValueError):
+        return False
+
+
+def assert_rules_readback(cfg: object, expected: list[dict]) -> list[str]:
+    """断言 ``getCurrentRuleConfiguration()`` 逐值读回注入规则（真机门禁项）。
+
+    ``expected`` 由 :func:`expected_from_inject` 从注入统计生成；返回问题清单
+    （空 = 全部零偏差）。读回路径为探针实测的编辑器内部结构（含拼写
+    ``differentailPairLenTolerMax``——官方原样，勿"修正"）。
+    """
+    problems: list[str] = []
+    for exp in expected:
+        if exp["kind"] == "TRACK":
+            form = _dig(cfg, "config", "Physics", "Track", exp["name"], "form")
+            table = _dig(form, "data", "1") if isinstance(form, dict) else None
+            if not (_num_ok(_dig(table, "minValue"), exp["min"])
+                    and _num_ok(_dig(table, "defaultValue"), exp["def"])
+                    and _num_ok(_dig(table, "maxValue"), exp["max"])):
+                problems.append(f"TRACK 规则 {exp['name']} 读回不符: {table}")
+        elif exp["kind"] == "DIFFER_ENTAIL":
+            form = _dig(cfg, "config", "Physics", "Differential Pair",
+                        exp["name"], "form")
+            stro = _dig(form, "strokeWidthTables", "data", "1")
+            if not (_num_ok(_dig(stro, "minValue"), exp["width_min"])
+                    and _num_ok(_dig(stro, "defaultValue"), exp["width_def"])
+                    and _num_ok(_dig(stro, "maxValue"), exp["width_max"])):
+                problems.append(f"差分规则 {exp['name']} 线宽读回不符: {stro}")
+            if not _num_ok(_dig(form, "diffPairSpacingTables", "data", "1", "minValue"),
+                           exp["spacing"]):
+                problems.append(f"差分规则 {exp['name']} 间距读回不符: "
+                                f"{_dig(form, 'diffPairSpacingTables')}")
+            if not _num_ok(_dig(form, "differentailPairLenTolerMax"), exp["tolerance"]):
+                problems.append(f"差分规则 {exp['name']} 容差读回不符: "
+                                f"{_dig(form, 'differentailPairLenTolerMax')}")
+        else:
+            problems.append(f"未知规则类型 {exp['kind']}（无法断言读回）")
+    return problems
+
+
+def expected_from_inject(rules) -> list[dict]:
+    """RuleInjectResult → 真机规则读回断言期望值清单。"""
+    expected: list[dict] = []
+    for t in rules.track_rules:
+        expected.append({"kind": "TRACK", "name": t["name"],
+                         "min": t["min_mil"], "def": t["def_mil"], "max": t["max_mil"]})
+    for d in rules.diff_rules:
+        expected.append({"kind": "DIFFER_ENTAIL", "name": d["name"],
+                         "width_min": d["width_mil"], "width_def": d["width_mil"],
+                         "width_max": d["width_mil"], "spacing": d["spacing_mil"],
+                         "tolerance": d["tolerance_mil"]})
+    return expected
+
+
+def run_headless_drc(
+    eprj3_path: Path,
+    *,
+    pcb_uuid: str,
+    expected_rules: list[dict] | None = None,
+    exe: Path | str | None = None,
+    open_doc_wait_seconds: float = 1.0,
+) -> HeadlessDrcResult:
+    """headless 会话复核：open → openDocument 就绪轮询 → DRC/规则读回 → finally 关会话。
+
+    任何异常路径都保证 ``session close --destroy``（僵尸进程红线）；就绪/执行失败
+    在会话关闭后原样抛出。
+    """
+    session_id = open_session(eprj3_path, exe=exe)
+    result = HeadlessDrcResult(session_id=session_id)
+    try:
+        time.sleep(open_doc_wait_seconds)  # 实测坑：open 返回后文档树仍需就绪时间
+        opened = invoke_js(session_id, _OPEN_DOC_CODE_TEMPLATE.replace(
+            "{pcb_uuid}", pcb_uuid), name="eda.dmt_EditorControl.openDocument", exe=exe)
+        value = opened.get("value") if isinstance(opened.get("value"), dict) else {}
+        if value.get("ready") is not True:
+            raise RuntimeError(
+                f"PCB 文档未能就绪: {json.dumps(opened, ensure_ascii=False)[:1200]}")
+
+        probe = invoke_js(session_id, _DRC_PROBE_CODE, name="eda.pcb_Drc.check",
+                          exe=exe)
+        v = probe.get("value") if isinstance(probe.get("value"), dict) else {}
+        result.drc = v.get("drc")
+        result.rules_name = v.get("rulesName")
+        result.diff_pairs = v.get("pairs")
+        result.rule_config = v.get("cfg")
+        result.readback_problems = assert_rules_readback(
+            v.get("cfg"), expected_rules or [])
+        return result
+    finally:
+        close_res = close_session(session_id, exe=exe)
+        close_json = (close_res or {}).get("json") if isinstance(close_res, dict) else None
+        result.closed = bool((close_json or {}).get("ok", True))

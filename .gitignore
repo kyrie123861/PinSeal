@@ -14,9 +14,10 @@ venv/
 .coverage
 htmlcov/
 
-# 临时输出（探针 / 生成物）
+# 临时输出（探针 / 生成物 / 辅助过程目录）
 tmp/
 out/
+.superpowers/
 
 # 机密与密钥（严禁提交任何 API Key）
 .env
