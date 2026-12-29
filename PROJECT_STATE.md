@@ -9,10 +9,10 @@
 
 | 字段 | 当前值 | 说明 |
 |---|---|---|
-| **current_phase** | `Phase 4` | 当前唯一允许执行的阶段（严禁跨阶段执行） |
+| **current_phase** | `Phase 5` | 当前唯一允许执行的阶段（严禁跨阶段执行） |
 | **status** | `READY_FOR_WEAK_MODEL` | 取值：`READY_FOR_WEAK_MODEL` / `WAITING_STRONG_REVIEW` / `FIX_REQUIRED` / `ALL_DONE` |
 | **last_updated_by** | `StrongModel` | 最后更新角色（`StrongModel` / `WeakModel`） |
-| **last_updated_at** | `2026-12-29 10:00` | 最后更新时间 |
+| **last_updated_at** | `2026-12-29 12:25` | 最后更新时间 |
 | **workspace_root** | `D:\Projects\HardwareAgent` | 唯一合法工作区（严禁在外部新建项目目录） |
 
 ---
@@ -26,8 +26,8 @@
 | **Phase 1** | 数据契约（IR Schema）与核心模型层 | `APPROVED` | `080148a` | 2026-12-28 21:23 |
 | **Phase 2** | 确定性数学内核（IPC-7351B/7525 + 符号拆 Unit + 三级分级熔断） | `APPROVED` | `042f592` | 2026-12-28 21:50 |
 | **Phase 3** | 嘉立创 EDA 4.1.140 原生格式发射器、规则注入与真机 CLI 校验 | `APPROVED` | `48a98c1` | 2026-12-29 10:00 |
-| **Phase 4** | PDF 定向定位 + 双通道 LLM 提取引擎 + 完整端到端 CLI | `READY_FOR_WEAK_MODEL` | — | — |
-| **Phase 5** | 单文件交互式 SVG/HTML 审查看板 + 4 大公开测试案例 + `SKILL.md` | `LOCKED` | — | — |
+| **Phase 4** | PDF 定向定位 + 双通道 LLM 提取引擎 + 完整端到端 CLI | `APPROVED` | `1a5b61d` | 2026-12-29 12:25 |
+| **Phase 5** | 单文件交互式 SVG/HTML 审查看板 + 4 大公开测试案例 + `SKILL.md` | `READY_FOR_WEAK_MODEL` | — | — |
 | **Phase 6** | 多厂商大模型横向实测矩阵、文档终稿与赛事打包交付 | `LOCKED` | — | — |
 
 ---
@@ -70,6 +70,10 @@
     - **多 PART 局部原点归零**：每个 `PART` 都是独立局部坐标系，发射器写入 `PART` 时须减去 `(unit.origin_x_canvas, unit.origin_y_canvas)` 归零到 `(0, 0)`，否则与 `SCH_PAGE` 上 `COMPONENT` 的 `x` 偏移双重叠加导致位号与图形错位碰撞；同一多部件器件各 `COMPONENT` 建议共享同一 `Unique ID`（如 `"gge01"`，与 PCB `COMPONENT` 对齐）。
     - 规则读回路径（`getCurrentRuleConfiguration()`）：TRACK = `config.Physics.Track.<名>.form.data["1"].{minValue,defaultValue,maxValue}`；差分 = `config.Physics["Differential Pair"].<名>.form.{strokeWidthTables,diffPairSpacingTables,differentailPairLenTolerMax}`（**`differentailPairLenTolerMax` 为官方原样拼写，勿"修正"**）。
     - `RULE_SELECTOR.ruleSelect` 只进外层 `id` 数组不进载荷；差分选择器 `parent` 写差分组名字符串；空名网络 `""` 的 `NET` 行必须存在；`RULE_TEMPLATE` 名称按板层映射（2L 真机验证值，4L/6L 未真机验证）。
+  - **Phase 4 提取与 CLI 管道红线（2026-12-29 审查沉淀）**：
+    - **PyMuPDF 1.28+ stdout 污染隔离**：`page.find_tables()` 首次调用会直接向 stdout 打印 `pymupdf_layout` 推广横幅，必须用 `redirect_stdout` 拦截，否则会破坏 CLI 纯 JSON 输出。
+    - **多封装并列表头正则坑**：原厂手册（如 ST `DS12589`）表头常写无连字符 `"LQFP48"` / `"QFN56"` / `"UFQFPN32"`，字母与数字同属 `\w` 无词边界 `\b`，表头与 `package_hint` 匹配必须使用弹性封装族+脚数正则并按目标封装选列。
+    - **零脏文件与 L2 非空签字门禁**：规则引脚引用合法性必须在调用 `build_project()` 写任何容器文件前于 `cross_check` 中完成（防止写出一半 `P1.esch2` 后抛异常残留脏文件）；L2 `--resolve` 裁决必须强校验 `chosen_value.strip()` 非空，严禁未填写的 `pending_review.json` 直接放行。
 
 ---
 
@@ -377,7 +381,7 @@
 ---
 
 ### Phase 4：PDF 定向定位 + 双通道 LLM 提取引擎 + 完整端到端 CLI
-- **当前状态**：`READY_FOR_WEAK_MODEL`
+- **当前状态**：`APPROVED`（二审通过，已提交并推送 GitHub，放行 Phase 5）
 - **强模型开工提醒（务必遵守主方案 Phase 4 清单与 §3.1 / §3.2）**：
   1. **严格边界**：本阶段实现 `src/pinseal/ingest/{__init__,pdf_locator,llm_client,extract_pins,extract_package,extract_rules}.py`、`src/pinseal/cli.py`（补齐 `build` / `build-from-ir` / `verify` 子命令，**务必保留 `@app.callback()`**）以及对应测试（如 `tests/test_pdf_locator.py` 与离线 CLI/端到端测试）；**严禁**提前写 Phase 5 `report/` HTML/SVG 渲染器或 Phase 6 `benchmarks/`。
   2. **安全与配置红线**：严禁在源码、测试或日志中硬编码任何 API Key；LLM 客户端统一从环境变量 `PINSEAL_API_KEY` / `PINSEAL_BASE_URL` / `PINSEAL_MODEL`（及可选视觉/异构通道独立环境变量）读取，无 Key 时离线模式 `build-from-ir` / `verify` / `pytest` 必须 100% 零网络全绿运行！
@@ -390,7 +394,96 @@
      - `3` = L2 软熔断（`report.needs_review == True`），暂停落盘 `.eprj3` 并导出待裁决清单 `pending_review.json`，传入 `--resolve adjudications.json` 签字裁决后方可放行返回 `0`；
      - `pinseal verify --eprj3 <dir_or_eprj3> [--rules <rules_manifest.json>]` 执行 `lceda-pro format validate`（若本机装有 `lceda-pro`）+ Tier 3 去耦距离/Strapping 元属性与网表/坐标补充审计。
   5. **提审前必跑**：`python -m pytest -v` + `python -m ruff check src tests scripts`，将真实输出回写本区块并将顶部 `status` 改为 `WAITING_STRONG_REVIEW`（暂不 commit Phase 4）。
+- **弱模型执行回报**（2026-12-29 11:48 完成，待强模型审查）：
+  - **新增/修改文件**（严格守住 Phase 4 边界：仅 `src/pinseal/ingest/`、`src/pinseal/cli.py`、`tests/test_pdf_locator.py`、`tests/test_cli_pipeline.py`，未触碰 `report/`、`cases/`、`skill/`、`benchmarks/`）：
+    - `src/pinseal/ingest/pdf_locator.py`：纯 PyMuPDF 零 Token 定向定位器（`locate_datasheet_pages` / `format_pages_for_prompt`）——按关键词打分定位 `pinout_pages` / `package_pages` / `rule_pages`，自动识别目录页（`Table of Contents` / 密集点状引导线）并降权 0.15× 防止目录页抢占，仅在命中分类特征后施加 `package_hint` 加分避免封面页误选；调用 `page.find_tables()` 提取结构化二维表（通过 `redirect_stdout` 吞掉 PyMuPDF 1.28+ 首次调用向 stdout 打印的 `pymupdf_layout` 推广横幅，防止污染 CLI JSON stdout！）；支持按需渲染 250 DPI PNG 与强制字符预算裁剪（默认 ≤ 100,000 chars ≈ 25,000 tokens < 30,000 token 红线）。
+    - `src/pinseal/ingest/llm_client.py`：统一 OpenAI-compatible 客户端（`LLMConfig.from_env`、`OpenAICompatibleClient`、`LLMCallMetrics`、`LLMResponse`、`MissingApiKeyError`）——零硬编码 API Key，`repr(cfg)` 隐藏密钥；支持 `PINSEAL_*` / `PINSEAL_CHANNEL_B_*` / `PINSEAL_VLM_*` 环境变量、文本 + base64 PNG 多模态输入、`json_schema` 失败自动降级 `json_object`、Markdown 代码块剥离、指数退避重试（最多 3 次）、Prompt 预算拦截与累计 Token/耗时统计。
+    - `src/pinseal/ingest/extract_pins.py`：异构双通道引脚提取器——通道 A（`extract_pins_channel_a`）产出 `PinTableIR`；通道 B 与通道 A **100% 独立**（绝不读取通道 A 输出），按权威度支持全部 4 种 `channel_b_mode`：`ground_truth`（JSON / ST CubeMX XML）> `cross_model`（跨厂商独立 LLM）> `vlm_coarse`（视觉仅核总脚数/四边分布/Pin 1/电源地脚，绝不比对普通 IO 拼写防误杀）> `deterministic_table`（零 LLM 的 PyMuPDF 表格 + 文本行正则解析器）。
+    - `src/pinseal/ingest/extract_package.py`、`src/pinseal/ingest/extract_rules.py`、`src/pinseal/ingest/__init__.py`：封装尺寸提取（`PackageDimsIR`）、设计规则提取（`DesignRulesIR`，无规则页时 0 Token 直接返回空规则集）与端到端聚合入口 `extract_chip_spec_from_pdf()`。
+    - `src/pinseal/cli.py`：保留 `@app.callback()` 多命令模式与既有 `doctor`，补齐 `build-from-ir`（离线零费用模式）、`build`（PDF → 定位 → 双通道提取 → 三级熔断 → `.eprj3`）与 `verify`（容器纯 LF/末行 `|` 卫生 + `lceda-pro format validate` + Tier 3 去耦欧氏距离/Strapping 元属性与坐标补充审计）。严格落实退出码契约：`0` 通过落盘、`2` L1 硬熔断（零 `.eprj3`/`.esch2`/`.epcb2`/`.ecfg` 脏文件）、`3` L2 软熔断（零脏文件 + 导出 `pending_review.json`，支持 `--resolve` 人工签字放行并回写签字引脚名）。
+    - `tests/test_pdf_locator.py`（10 用例）+ `tests/test_cli_pipeline.py`（8 用例，含真机 `TestRealCliVerify`）：共净增 **18 项测试**，覆盖合成多页 PDF 定向定位与目录页降权、60 页大 PDF 预算裁剪、确定性表格/纯文本解析、LLM 客户端环境变量脱敏/降级重试/多模态/超预算拒收、4 种通道 B 模式独立性、CLI 退出码 0/2/3 与零脏文件、L2 `--resolve` 闭环、Tier 3 去耦电容近距 PASS / 远距 FAIL 欧氏距离审计及真机 `build-from-ir --validate` + `verify`。
+  - **自动化验收命令与真实输出**：
+    - `python -m pytest -v` → **`181 passed, 1 warning in 45.24s`**（181 = 163 既有 + 18 Phase 4 新增；warning 为 anyio 插件旧告警，非项目代码）
+    - `python -m ruff check src tests scripts` → **All checks passed!**
+    - `python -m pinseal --help` → 正常列出 `doctor` / `build-from-ir` / `build` / `verify` 4 个子命令
+    - 真机 `lceda-pro session list` → **共 23 条记录全部 `closed`**，无残留无头进程
+  - **遇到的问题与排坑记录**：
+    1. **PyMuPDF 1.28+ `find_tables()` stdout 污染坑（已彻底修复）**：PyMuPDF 1.28.0 首次调用 `page.find_tables()` 时会直接向 stdout 打印 `"Consider using the pymupdf_layout package for a greatly improved page layout analysis."`，导致 `pinseal build` 的 JSON 输出首行被污染。已在 `pdf_locator._extract_tables_safe()` 中用 `contextlib.redirect_stdout(io.StringIO())` 拦截隔离，保证 CLI stdout 永远是纯净可解析 JSON。
+    2. **遵守协议**：未硬编码任何 API Key、未跨阶段写 Phase 5/6 代码、**暂未执行 git commit**。
+- **强模型审查结论与纠偏记录**（2026-12-29 11:58 独立复测 + 故障注入探针实证）：
+  - **肯定项**：严格守住阶段边界（`report/`、`cases/`、`skill/`、`benchmarks/` 零越界改动，零硬编码 API Key，未擅自 commit）；`ruff check` 0 error，既有 + 新增共 `181 passed`（含真机 `TestRealCliVerify` 实测通过）；主动抓出并隔离了 PyMuPDF 1.28+ `find_tables()` 污染 CLI JSON stdout 的隐蔽坑，工程意识值得肯定。
+  - **审查结果**：**`FIX_REQUIRED`（强模型通过故障探针与真实 ST/Espressif 多封装手册特征回放，现场复现出 6 项会破坏零容错门禁或导致真实 PDF 提取翻车的硬伤，须全部修复后二审，暂不 commit/push）**：
+    1. **【零容错门禁绕过漏洞】未填写的 `pending_review.json` 原样传 `--resolve` 会直接以 `exit_code = 0` 无签字放行（必改）**：
+       - **强模型探针实测**：L2 软熔断导出的 `pending_review.json` 中 `chosen_value: ""`，直接原样传回 `pinseal build-from-ir --resolve pending_review.json`，当前竟返回 **`exit_code = 0`** 并生成 `.eprj3`！原因：`AdjudicationItem` 允许空串，`cross_check._apply_adjudications()` 仅判断 `a.pin_or_field == issue.subject` 而未校验 `a.chosen_value.strip()` 非空。
+       - **修复**：(a) 在 `cross_check._apply_adjudications()` 中仅当 `a.pin_or_field.strip()` 与 `a.chosen_value.strip()` **均非空**时才允许降级 `REVIEW_REQUIRED`（同时在 `cli._load_adjudications()` 中对空白 `chosen_value` 明确拒绝或忽略使其继续保持 Exit Code `3`）；(b) 新增回归单测：把未填写 `chosen_value` 的 `pending_review.json` 传给 `--resolve`，必须绝不放行落盘！
+    2. **【半成品脏文件与崩溃】规则引用未知引脚号/引脚名导致写出脏 `P1.esch2` 后未捕获 `ValueError` 崩溃，且 `--validate` 失败 JSON 状态自相矛盾（必改）**：
+       - **强模型探针实测**：当 LLM 在 `DiffPairRule` 中把 `pos_pin/neg_pin` 提取为引脚名（如 `"USB_DP"`）或越界脚号时，`cross_check()` 未校验规则引脚引用而误判 `PASS`，随后 `build_project()` **先把 `sch/Schematic1/P1.esch2` 写入 `--out`**，再在 `resolve_pad_nets()` 抛未捕获 `ValueError`（`exit_code = 1`，且 `--out` 目录残留脏文件 `P1.esch2`，直接违反 Exit Code 2 与零脏文件硬契约！）。此外 `cli.py:354-371` 在 `--validate` 失败时竟先向 stdout 打印 `"status": "PASSED", "exit_code": 0` 再 `raise typer.Exit(code=2)`！
+       - **修复**：
+         - (a) 提取/构建前支持将规则中的引脚引用（当不匹配 `PinSpec.number` 但唯一匹配 `PinSpec.name` 时）归一化为 `PinSpec.number`；并在 `cross_check.py` 中校验 `diff_pair_rules`（`pos_pin`/`neg_pin`）、`decoupling_rules`（`target_pins`）、`keepout_rules`（`anchor_pins`）、`strapping_rules`（`pin_number`）引用的引脚必须存在于 `chip.pin_table.pins`，否则报 L1 `ERROR`（如 `V3_RULE_PIN_UNKNOWN` → Exit Code `2`，在 `build_project()` 前硬拦截，确保 **0 脏 EDA 文件**）；
+         - (b) 在 `extract_pins` / `extract_package` / `extract_rules` 中将 Pydantic `ValidationError` 纳入 LLM 重试闭环（重试仍失败或 `build-from-ir` 读入非法物理公差 JSON 时，CLI 统一捕获并输出结构化错误 JSON + Exit Code `2`，禁止裸 Python Traceback 与脏文件）；
+         - (c) 修正 `cli.py:354-371`：当 `validate_summary["passed"] is False` 时，JSON 必须输出 `"status": "FORMAT_VALIDATE_FAILED", "exit_code": 2`，且 `_run_format_validate_bundle()` 在 CLI 异常时保留 `stderr` / `raw.get("error")` 诊断信息。
+    3. **【真实多封装手册失明】`extract_pins_deterministic` 表头词边界正则漏配 `"LQFP48"` 且缺失 `package_name` 选列（必改）**：
+       - **强模型探针实测**：`_detect_table_columns(["UFQFPN32", "LQFP48", "LQFP64", "Pin name", "Pin type", "Alternate functions"])`（ST `DS12589` 真实多封装表头）直接返回 **`None`**！原因：① `_HEADER_PIN_NUM_RE` 写了 `\b(?:...|lqfp|qfn|...)\b`，而 `"LQFP48"` / `"QFN56"` / `"WQFN24"` 字母与数字同属 `\w` 不存在 `\b`；② 未传入目标 `package_name`，多封装并列表头即使命中也会误取第 1 列（如拿 `UFQFPN32` 脚号去核对 `LQFP48`），引发全表假冲突。
+       - **修复**：`extract_pins_deterministic(pages, *, package_name: str = "")` 接收 `package_name`（并在 `extract_pins_dual_channel` 透传），表头识别优先匹配归一化目标封装列（如 `LQFP-48` ↔ `LQFP48` / `LQFP 48`），其次才回退通用 `Pin No. / Position` 列；该封装列为 `"-"` / `"—"` / `"N/A"` 的行自动跳过；新增 ST 风格多封装并列表头（`UFQFPN32 | LQFP48 | LQFP64`）单测。
+    4. **【百页真实 PDF 漏页与错选封装】`pdf_locator.py` 引脚表页配额过小、续表漏抓、多封装权重不足及 Prompt 预算膨胀（必改）**：
+       - **问题定位**：① 真实 STM32（如 `DS12589`）引脚定义表跨 **10~15 页**，当前 `max_pinout_pages=6` 硬截断会丢弃后半张引脚表（必致缺脚 L1 熔断），且无章节大标题的跨页续表易因 `score < 4.0` 漏选；② 多封装手册中带散热盘的 `UFQFPN48` 因命中 `exposed_pad (+4.0)` 基础分高于无散热盘的 `LQFP48`，当前 `package_hint` 仅 `+3.0` 且不支持 `LQFP48` ↔ `LQFP-48` 互配，会误抓错误封装机械页；③ `_enforce_char_budget()` 未计入 `tables` 文本，`format_pages_for_prompt(max_chars=40_000)` 3 次调用总和可超 `120,000` 字符（突破 30k tokens 预算红线），且超限时直接 `break` 丢弃末尾引脚页。
+       - **修复**：(a) 将 `max_pinout_pages` 默认提升至 `16`，并对已命中引脚表页之后连续出现有效引脚表/含 `(continued)` 的续表页做保底召回；(b) 将 `package_hint` 转为弹性“封装族+脚数”正则（互配 `LQFP-48` / `LQFP48`），在 `package_pages` 中提高目标封装命中加分（如 `+12.0`）并对明确属于其他封装型号的机械页降权；(c) 优化 `format_pages_for_prompt`（有完整结构化引脚表时避免冗余重复大段原始文本，按页均衡预算不丢尾部页），确保单芯片 3 次提取总 Prompt 预算严格 `≤ 100,000` 字符（`≤ 25,000` tokens）；新增 120+ 页多封装（含 10 页跨页引脚表 + `UFQFPN48` 干扰页 vs `LQFP48` 目标页）合成 PDF 单测。
+    5. **【Tier 3 `verify` 几何与防篡改缺陷】PCB 元件旋转/底面镜像未变换 + 多电源脚去耦“一容顶全片”误判（必改）**：
+       - `cli.py:_audit_tier3_project()` 中：① 焊盘绝对坐标直接按 `(hx + pad_x, hy + pad_y)` 计算，忽略了 `host_comp.get("angle")` 二维旋转与底层 `layerId == 2` 镜像（U1 旋转 90°/180° 时距离算错数毫米）；② `DecouplingRule.target_pins` 含分布在四边的多个电源脚（如 `["12", "24", "36", "48"]`）时，当前只取全部目标脚的全局最小距离，导致仅放 1 颗电容、其余 3 边裸奔仍判 `PASS`——须改为**每个存在于封装中的 `target_pin` 各自最近 `C*` 距离均 `<= max_distance_mm`**；③ 无 `rules_manifest.json` 回落读 `DEVICE` 属性时须合并检查 `pcb_dev_attrs` 与 `sch_dev_attrs` 防单端漏检。新增旋转 U1 与对侧多电源脚去耦单测。
+    6. **【CLI 旗标静默失效】`pinseal build --use-vlm` 未配环境变量时静默退化且残留 `_locate_pages`（必改）**：
+       - `cli.py:696-699` 中用户显式传 `--use-vlm` 但未配 `PINSEAL_VLM_*` 时，`required=False` 导致静默退化为 `deterministic_table`，却仍在 `out/_locate_pages` 渲染落盘无用 PNG。
+       - **修复**：显式传 `--use-vlm` 时，若配置了 `PINSEAL_VLM_API_KEY` 则使用之，若仅配了 `PINSEAL_VLM_MODEL` 可复用主 `PINSEAL_API_KEY`/`PINSEAL_BASE_URL`，若均未配置则报 `CONFIG_ERROR`（Exit Code `1`）明确提示；渲染临时图改用临时目录或结束后清理，避免污染 `--out`。
+  - **二审提审门禁**：全部 6 项修复并补齐回归单测后，重新跑通 `python -m pytest -v` 与 `python -m ruff check src tests scripts`，确认 `lceda-pro session list` 全部 `closed`，将修复回报回写本区块并把顶部 `status` 改回 `WAITING_STRONG_REVIEW`（暂不 commit Phase 4）。
+- **二审纠偏修复回报**（2026-12-29 12:17，逐项对应强模型 6 条纠偏清单）：
+  1. **L2 空白裁决绕过漏洞已封堵**（`src/pinseal/verifier/cross_check.py`）：
+     - `_apply_adjudications()` 严格要求 `a.pin_or_field.strip()` 与 `a.chosen_value.strip()` **均非空**才允许降级 `REVIEW_REQUIRED`，空白项记为 `ADJUDICATION_INCOMPLETE` INFO 且绝不放行；
+     - 回归单测 `test_l2_blank_chosen_value_pending_review_never_releases`：将未填写 `chosen_value` 的 `pending_review.json` 原样传给 `--resolve`，严格保持 Exit Code `3`（`REVIEW_REQUIRED`）且 0 脏 EDA 文件。
+  2. **规则引脚引用校验、LLM Schema 重试与 `--validate` 一致性已修复**（`cross_check.py`、`llm_client.py`、`extract_*.py`、`ingest/__init__.py`、`cli.py`）：
+     - 新增 `normalize_rule_pin_refs(chip)`（同时在 `extract_chip_spec_from_pdf` 与 `_run_verified_build` 调用），将唯一匹配 `PinSpec.name` 的规则引脚名归一化为 `PinSpec.number`；
+     - `cross_check.py` 新增 `_check_rule_pin_refs()`，核对 `diff_pair_rules` / `decoupling_rules` / `keepout_rules` / `strapping_rules` 全部引脚引用，不存在即报 L1 `V3_RULE_PIN_UNKNOWN`（Exit Code `2`），在 `build_project()` 前硬拦截、确保 0 脏文件；
+     - `OpenAICompatibleClient` 新增 `complete_model()` 将 Pydantic `ValidationError` 纳入重试闭环并向模型回传纠错提示，`extract_pins_channel_a` / `extract_package_dims` / `extract_design_rules` 全量切换；CLI `build-from-ir` / `build` 统一捕获 `ValidationError`/`ValueError`/`RuntimeError` 输出结构化 JSON + Exit Code `2`；
+     - 修正 `cli.py` `--validate` 失败时 JSON 输出为 `"status": "FORMAT_VALIDATE_FAILED", "exit_code": 2`，`_run_format_validate_bundle()` 完整保留 `stderr` 与 `raw.get("error")`；新增回归单测 5 项。
+  3. **`extract_pins_deterministic` 多封装表头选列已修复**（`src/pinseal/ingest/extract_pins.py`）：
+     - 修正正则去除封装族后错误 `\b` 边界，新增 `_norm_pkg_token()` 互配 `LQFP-48` ↔ `LQFP48` / `QFN-56` ↔ `QFN56` 等；
+     - `extract_pins_deterministic(pages, *, package_name="")` 透传目标封装名，按“精确匹配目标封装列 > 通用 Pin No./Position 列 > 无目标时首个封装列”优先级选列，自动跳过 `-`/`—`/`–`/`N/A`/`NC` 行并支持跨页无表头续表沿用列映射；新增 ST `UFQFPN32 | LQFP48 | LQFP64` 并列表头单测 `test_multi_package_st_header_column_selection`。
+  4. **百页多封装 PDF 定位、续表召回与 Prompt 预算已重构**（`src/pinseal/ingest/pdf_locator.py`）：
+     - `max_pinout_pages` 默认提至 `16`，新增 `_recall_pinout_continuations()` 自动保底召回种子引脚页后的 `(continued)` / 引脚行续表页；
+     - 目标封装机械页加分 `+12.0`，明确标出其他封装型号的机械页降权（`×0.35`），且已命中目标封装机械页时剔除异封装干扰页（防混入 `UFQFPN48` 散热盘尺寸）；
+     - `_enforce_char_budget()` 计入结构化表格序列化长度，`format_pages_for_prompt()` 对含 ≥3 行表格页去除重复大段原文并采用两轮按页均衡配额（不贪心丢尾页），3 阶段上限 `50k + 25k + 25k = 100k` chars（`≤ 25,000` tokens）；新增 120 页多封装合成 PDF 单测 `test_120_page_multi_package_pdf_continuation_and_target_pkg`。
+  5. **Tier 3 `verify` 旋转/镜像变换、逐脚去耦审计与双端防篡改已修复**（`src/pinseal/cli.py`）：
+     - 新增 `_transform_pad_mil()` 按 `host_comp.angle` 二维旋转（Y-up CCW）与底层 `layerId == 2` X 镜像计算焊盘绝对坐标；
+     - 去耦规则改为逐个 `target_pin` 分别核算最近 `C*` 距离（全部目标脚均 `<= max_distance_mm` 才判 PASS，杜绝一容顶全片）；
+     - 无 `rules_manifest.json` 回落时合并读取 `pcb_dev_attrs` 与 `sch_dev_attrs`，防单端删除属性逃逸审计；新增多边对侧电源脚 + U1 旋转 90° + 单端剥离篡改回归单测 `test_verify_multi_pin_opposite_sides_and_rotated_host_ic`。
+  6. **`--use-vlm` 显式配置校验与临时目录清理已修复**（`src/pinseal/cli.py`）：
+     - 新增 `_resolve_vlm_config()`：显式传 `--use-vlm` 时支持 `PINSEAL_VLM_API_KEY` 或仅配 `PINSEAL_VLM_MODEL`（复用主 Key/Base URL），均未配置则报 `CONFIG_ERROR`（Exit Code `1`）绝不静默退化；
+     - VLM 临时渲染 PNG 改用 `tempfile.TemporaryDirectory`，退出自动清理不污染 `--out`；新增回归单测 `test_use_vlm_requires_config_and_cleans_temp_images`。
+  - **二审提审自动化验收与真机复测结果**：
+    - `python -m pytest -v` → **`191 passed, 1 warning in 44.69s`**（较一审净增 10 项回归单测，含真机 `TestRealCli` 与 `TestRealCliVerify` 全绿）；
+    - `python -m ruff check src tests scripts` → **All checks passed!**；
+    - 真机 `lceda-pro session list` → **共 24 条记录全部 `closed`**，无残留无头进程；
+    - 遵守协议：未跨阶段触碰 Phase 5/6 文件，**暂未执行 git commit**。
+  - **二审终审结论（2026-12-29 12:25 强模型独立复测）**：**`APPROVED`（通过，由强模型顺手加固下划线后缀封装正则边界与 `verify` 缺文件 JSON 兜底后完成 Git 提交并推送 GitHub，正式放行 Phase 5）**。
+    - 强模型逐项独立复核全部通过：
+      1. **一审 6 项硬伤全部彻底闭环**：① 空白 `chosen_value` 的 `pending_review.json` 传 `--resolve` 严格保持 `REVIEW_REQUIRED`（Exit Code `3`）且 0 脏文件；② `normalize_rule_pin_refs()` + `cross_check._check_rule_pin_refs()` 在写盘前硬拦截未知规则引脚（`V3_RULE_PIN_UNKNOWN` Exit Code `2`，0 脏 `.esch2`），`OpenAICompatibleClient.complete_model()` 将 `ValidationError` 纳入带纠错提示的重试闭环，且 `--validate` 失败时 JSON 状态一致输出 `FORMAT_VALIDATE_FAILED`（`exit_code: 2`）并保留 `stderr`/`error`；③ ST 风格 `UFQFPN32 | LQFP48 | LQFP64` 多封装表头精准选列并跳过 `-` 行；④ 120 页多封装合成手册实测完整召回 10 页跨页引脚表、目标 `LQFP48` 机械页压过带散热盘干扰页 `UFQFPN48`、两轮均衡配额不丢尾页且预算 `≤ 25,000` tokens；⑤ `verify` 支持 `host_comp.angle` 旋转与底面镜像变换、逐 `target_pin` 独立核验去耦距离并合并双端 `DEVICE` 属性防单端篡改；⑥ `--use-vlm` 显式校验配置并用 `TemporaryDirectory` 自动清理渲染图。
+      2. **终审顺手加固 2 处细节（已补回归断言）**：① `pdf_locator.py` 与 `extract_pins.py` 封装代号正则边界由 `\b` 改为 `(?<![A-Za-z0-9])...(?![A-Za-z0-9])`，修复带下划线尺寸后缀的标准完整封装名（如 `LQFP-48_7x7mm_P0.5mm`，`_` 属 `\w`）无法归一化匹配的问题；② `cli.py:verify` 捕获 `FileNotFoundError`/`JSONDecodeError` 输出结构化 JSON + Exit Code `2`。
+      3. **独立验收门禁复跑**：`python -m ruff check src tests scripts` → **All checks passed!（0 error）**；`python -m pytest` → **`191 passed`**（169 离线 + 22 本机真机 `lceda-pro` CLI 测试全绿）。
 
 ---
 
-*(后续 Phase 5 ~ Phase 6 区块将在上一阶段放行时由强模型自动追加，避免弱模型提前误读)*
+### Phase 5：单文件交互式 SVG/HTML 审查看板 + 4 大公开测试案例 + `SKILL.md`
+- **当前状态**：`READY_FOR_WEAK_MODEL`
+- **强模型开工提醒（务必遵守主方案 Phase 5 清单与 §3.2）**：
+  1. **严格边界**：本阶段实现 `src/pinseal/report/{__init__,svg_render,html_builder}.py` + `src/pinseal/report/templates/audit_report.html.j2`（并在 `cli.py` 的 `build` / `build-from-ir` 中自动产出 `audit_report.html`）、`cases/` 下 4 套公开可复现测试案例、`skill/SKILL.md` + `skill/references/` 3 份参考手册，以及 `tests/test_end_to_end_cases.py`；**严禁**提前写 Phase 6 `benchmarks/run_matrix.py`、`ACCEPTANCE.md` 或 `.github/workflows/`。
+  2. **SVG 坐标系与单文件零外链硬红线**：
+     - **Y 轴方向转换（高频易错点！）**：本项目 `FootprintGeom` 与 `SymbolGeom` 均为 **Y-up（`+Y` 向上，Pin 1 在左上 `(-X, +Y)`）**，而浏览器 SVG 画布为 **Y-down（`+Y` 向下）**！`svg_render.py` 渲染封装与符号时必须正确做 `svg_y = -geom_y` 映射（文字坐标同步处理，切勿把整张 SVG 连同文字一起 `scale(1,-1)` 导致文字倒置！），确保 SVG 中 Pin 1 仍在**左上角**、引脚按 **逆时针（CCW）** 排列，与嘉立创真机渲染截图 100% 一致！
+     - `audit_report.html` 必须 **100% 单文件零外链**（严禁引用任何 `https://cdn...` 外部 CSS/JS/字体，断网离线打开必须零报错），且所有插入 HTML/SVG 的字符串必须正确转义（Jinja2 `autoescape` / `html.escape` 防特殊引脚名如 `I/O`、`<`、`&` 破坏 DOM/SVG）。
+     - **L1 硬熔断 / L2 软熔断时同样生成 `audit_report.html`**（只禁写 `.eprj3`/`.esch2`/`.epcb2`/`.ecfg` 脏工程文件！在 `--out/audit_report.html` 输出醒目的红牌/黄牌熔断报告，才能让评委在 Case 4 埋雷反例中直观看到红牌拦截看板！）。
+  3. **4 大公开测试案例全离线一键复现**：
+     - `cases/README.md` + `case01_stm32g431_lqfp48`（含 ST CubeMX 来源真值表 48/48 零误差对比）、`case02_esp32s3_qfn56`（0.4mm 间距 QFN-56 + 4×4mm EPAD 3×3 分块钢网 + 散热过孔 + USB 差分 + RF Keepout + Strapping/去耦）、`case03_bq25895_wqfn24`（WQFN-24 4×4mm P0.5mm EPAD 电源芯片 + 大电流 `TRACK` + 热过孔 + 去耦规则，验证 ≤36 脚单 Unit 语义排布）、`case04_fault_injection`（3 个可控埋雷反例：① 缺脚/重脚 V1/V2；② 电源/真值冲突 V3；③ 阻焊桥 `< 0.10mm` 或钢网面积比 `< 0.66` V5 —— 全部预期 `exit_code == 2`、`hard_halted == True`、零 `.eprj3` 脏文件且产出红牌 `audit_report.html`）；
+     - 每个案例含 `spec_ir.json`、`expected.json`（硬核量化断言）、`run.ps1` / `run.sh` 与 `README.md`。
+  4. **标准 `skill/SKILL.md` 与 `skill/references/`**：按主方案 §3.2 补齐 `SKILL.md`（清晰 YAML frontmatter `name`/`description` + 6 步零容错 SOP + L1/L2 熔断铁律 + CLI 命令速查）与 `easyeda-format-gotchas.md`、`ipc7351-7525-cheatsheet.md`、`chip-rule-taxonomy.md`（数据必须与 Phase 0.5/3 真机终审口径一致，如 `TRuleContext` 盘上 `1 unit = 1 mil`！）。
+  5. **提审前必跑**：`python -m pytest -v`（含 `tests/test_end_to_end_cases.py` 跑通 Case 1~4 全部量化断言与真机 `format validate`）+ `python -m ruff check src tests scripts`，回写本区块并将顶部 `status` 改为 `WAITING_STRONG_REVIEW`（暂不 commit Phase 5）。
+
+---
+
+*(后续 Phase 6 区块将在 Phase 5 放行时由强模型自动追加，避免弱模型提前误读)*

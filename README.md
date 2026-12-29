@@ -32,8 +32,8 @@
 | **Phase 1** | 严格 Pydantic v2 数据契约（IR / 几何 / 三级熔断与人工裁决模型，49 项单测） | ✅ 已完成并验收 |
 | **Phase 2** | 确定性数学内核（IPC-7351B/7525 + 多 Unit 符号拆分 + V1~V5 熔断器，107 项单测通过） | ✅ 已完成并验收 |
 | **Phase 3** | 嘉立创 4.1.140 原生格式发射器、三档规则注入与真机 CLI 校验（163 项单测与真机 DRC 读回全绿） | ✅ 已完成并验收 |
-| **Phase 4** | PDF 定向定位 + 异构双通道 LLM 提取 + 完整端到端 CLI | 🚧 即将开工 |
-| **Phase 5** | 单文件交互式 SVG/HTML 审查看板 + 公开测试案例 + `SKILL.md` | ⏳ 待开发 |
+| **Phase 4** | PDF 定向定位 + 异构双通道 LLM 提取 + 完整端到端 CLI（191 项单测通过） | ✅ 已完成并验收 |
+| **Phase 5** | 单文件交互式 SVG/HTML 审查看板 + 公开测试案例 + `SKILL.md` | 🚧 即将开工 |
 | **Phase 6** | 多厂商大模型横向实测矩阵、`ACCEPTANCE.md` 与赛事交付 | ⏳ 待开发 |
 
 完整技术规格与分阶段验收标准详见：[PinSeal-全流程开发与分阶段验收方案.md](./PinSeal-全流程开发与分阶段验收方案.md)；阶段实测格式沉淀详见：[docs/lceda_4.1.140_spike_findings.md](./docs/lceda_4.1.140_spike_findings.md)。
@@ -53,7 +53,10 @@ pip install -e ".[dev]"
 # 环境与本机 lceda-pro.exe 探测自检
 python -m pinseal doctor
 
-# 运行全部单元测试
+# 查看完整 CLI 子命令（doctor / build / build-from-ir / verify）
+python -m pinseal --help
+
+# 运行全部单元测试与真机 CLI 门禁
 python -m pytest -v
 
 # 运行嘉立创 EDA 4.1.140 真机格式与 DRC 探针
