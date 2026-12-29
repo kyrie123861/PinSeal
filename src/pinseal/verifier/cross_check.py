@@ -240,22 +240,76 @@ def _check_v5(chip: ChipSpecIR, report: VerificationReport,
                  subject=footprint.package_name)
 
 
+def _check_rule_pin_refs(chip: ChipSpecIR, report: VerificationReport) -> None:
+    """校验 DesignRulesIR 中所有引脚引用均存在于 pin_table（防止 build_project 半成品脏文件崩溃）。"""
+    valid_nums = {p.number.strip() for p in chip.pin_table.pins}
+    rules = chip.rules
+
+    def _report_missing(pin_ref: str, rule_desc: str, evidence_page: int) -> None:
+        _add(
+            report,
+            severity="ERROR",
+            code="V3_RULE_PIN_UNKNOWN",
+            category="rules",
+            message=f"设计规则 {rule_desc} 引用了引脚表中不存在的引脚 \"{pin_ref}\"",
+            subject=pin_ref,
+            evidence_page=evidence_page,
+            suggestion="核对引脚编号或将引脚名修正为对应 PinSpec.number",
+        )
+
+    for diff in rules.diff_pair_rules:
+        for role, ref in (("pos_pin", diff.pos_pin), ("neg_pin", diff.neg_pin)):
+            if ref.strip() not in valid_nums:
+                _report_missing(ref, f"差分对 {diff.pair_name}.{role}", diff.evidence_page)
+
+    for dec in rules.decoupling_rules:
+        for ref in dec.target_pins:
+            if ref.strip() not in valid_nums:
+                _report_missing(ref, f"去耦规则({dec.cap_value})", dec.evidence_page)
+
+    for ko in rules.keepout_rules:
+        for ref in ko.anchor_pins:
+            if ref.strip() not in valid_nums:
+                _report_missing(ref, f"禁布区 {ko.zone_name}", ko.evidence_page)
+
+    for strap in rules.strapping_rules:
+        if strap.pin_number.strip() not in valid_nums:
+            _report_missing(strap.pin_number, f"Strapping {strap.pin_name}", strap.evidence_page)
+
+
 def _apply_adjudications(report: VerificationReport,
                          adjudications: list[AdjudicationItem] | None) -> None:
-    """L2 → 放行：命中 subject 的 REVIEW_REQUIRED 问题降级为 INFO 并留审计痕迹。"""
+    """L2 → 放行：仅当 pin_or_field 与 chosen_value 均非空且命中 subject 时降级为 INFO。"""
     if not adjudications:
         return
-    remaining = list(adjudications)
+    valid_items: list[AdjudicationItem] = []
+    for item in adjudications:
+        if not item.pin_or_field.strip() or not item.chosen_value.strip():
+            _add(
+                report,
+                severity="INFO",
+                code="ADJUDICATION_INCOMPLETE",
+                category="adjudication",
+                message=(
+                    f"裁决项未填写有效 chosen_value，已忽略且不放行："
+                    f"{item.pin_or_field or '<empty>'}"
+                ),
+                subject=item.pin_or_field or None,
+            )
+            continue
+        valid_items.append(item)
+
+    remaining = list(valid_items)
     for issue in report.issues:
         if issue.severity != "REVIEW_REQUIRED":
             continue
-        hit = next((a for a in remaining if a.pin_or_field == issue.subject), None)
+        hit = next((a for a in remaining if a.pin_or_field.strip() == issue.subject), None)
         if hit is None:
             continue
         remaining.remove(hit)
         issue.severity = "INFO"
         issue.detail = ((issue.detail or "") +
-                        f"［已人工裁决放行 → {hit.chosen_value}；{hit.reviewer_note}］")
+                        f"［已人工裁决放行 → {hit.chosen_value.strip()}；{hit.reviewer_note}］")
     for unused in remaining:
         _add(report, severity="INFO", code="ADJUDICATION_UNUSED",
              category="adjudication",
@@ -271,12 +325,13 @@ def cross_check(chip: ChipSpecIR,
                 ) -> VerificationReport:
     """对一颗芯片的 IR 做全部交叉校验并产出三级分级熔断报告。
 
-    顺序：V1/V2 → V3（真值）→ V4（封装自洽）→ V5（IPC 工艺）→ L2 裁决降级。
+    顺序：V1/V2 → V3（真值 + 规则引脚引用）→ V4（封装自洽）→ V5（IPC 工艺）→ L2 裁决降级。
     报告状态（passed/needs_review/hard_halted/exit_code）全部由 issues 派生。
     """
     report = VerificationReport(subject=chip.part_number)
     _check_v1_v2(chip, report)
     _check_v3(chip, report, truth)
+    _check_rule_pin_refs(chip, report)
     _check_v4(chip, report, footprint)
     _check_v5(chip, report, footprint)
     _apply_adjudications(report, adjudications)

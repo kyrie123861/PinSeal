@@ -1,0 +1,329 @@
+"""统一 OpenAI-compatible 多厂商大模型客户端（Phase 4）。
+
+安全红线（PROJECT_STATE 3.1 第 7 条 / Phase 4 清单）：
+- 严禁在源码、测试或日志中硬编码任何 API Key；
+- 统一从环境变量读取：
+  - 主通道（Channel A）：``PINSEAL_API_KEY`` / ``PINSEAL_BASE_URL`` / ``PINSEAL_MODEL``；
+  - 可选跨厂商异构通道（Channel B）：``PINSEAL_CHANNEL_B_API_KEY`` / ``PINSEAL_CHANNEL_B_BASE_URL`` / ``PINSEAL_CHANNEL_B_MODEL``；
+  - 可选视觉粗粒度复核（VLM）：``PINSEAL_VLM_API_KEY`` / ``PINSEAL_VLM_BASE_URL`` / ``PINSEAL_VLM_MODEL``；
+- 支持文本 + base64 PNG 多模态输入、JSON Schema 严格约束（不支持的厂商自动回退 ``json_object``）、
+  指数退避重试（最多 3 次）以及完整 ``model_name / prompt_tokens / completion_tokens / elapsed_ms`` 统计。
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import os
+import re
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, TypeVar
+
+from openai import APIConnectionError, APIError, APITimeoutError, OpenAI, RateLimitError
+from pydantic import BaseModel, ValidationError
+
+_ModelT = TypeVar("_ModelT", bound=BaseModel)
+
+_RETRIABLE_ERRORS = (
+    APIError,
+    APIConnectionError,
+    APITimeoutError,
+    RateLimitError,
+    ValidationError,
+    json.JSONDecodeError,
+    KeyError,
+    IndexError,
+    ValueError,
+    RuntimeError,
+    OSError,
+)
+
+DEFAULT_MODEL = "gpt-4o-mini"
+DEFAULT_MAX_PROMPT_CHARS = 120_000  # 防止把 200 页 PDF 全文塞进单次 Prompt
+
+_FENCE_RE = re.compile(r"^\s*```(?:json)?\s*(.*?)\s*```\s*$", re.DOTALL | re.IGNORECASE)
+
+
+class MissingApiKeyError(RuntimeError):
+    """未配置大模型 API Key 时抛出（离线模式 build-from-ir / verify 绝不触发）。"""
+
+
+@dataclass(frozen=True)
+class LLMConfig:
+    """OpenAI-compatible 端点配置（``repr`` 中绝不打印明文 ``api_key``）。"""
+
+    api_key: str = field(repr=False)
+    model: str = DEFAULT_MODEL
+    base_url: str | None = None
+    timeout_seconds: float = 120.0
+    max_retries: int = 3
+    retry_base_delay_s: float = 0.5
+    temperature: float = 0.0
+
+    @classmethod
+    def from_env(cls, *, prefix: str = "PINSEAL_", required: bool = True) -> LLMConfig | None:
+        """从环境变量加载配置；``required=False`` 且未配置模型/Key 时返回 ``None``。"""
+        api_key = os.environ.get(f"{prefix}API_KEY", "").strip()
+        model = os.environ.get(f"{prefix}MODEL", "").strip()
+        base_url = os.environ.get(f"{prefix}BASE_URL", "").strip() or None
+
+        if not required and (not api_key or not model):
+            return None
+        if not api_key:
+            raise MissingApiKeyError(
+                f"未检测到环境变量 {prefix}API_KEY：请配置后再执行真实 PDF 提取，"
+                "或使用离线模式 `pinseal build-from-ir`"
+            )
+        return cls(
+            api_key=api_key,
+            model=model or DEFAULT_MODEL,
+            base_url=base_url,
+        )
+
+
+@dataclass
+class LLMCallMetrics:
+    """单次 LLM 调用的成本与性能指标（零密钥信息，可安全落盘日志）。"""
+
+    model_name: str
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    total_tokens: int = 0
+    elapsed_ms: int = 0
+    attempts: int = 1
+    task_label: str = ""
+
+
+@dataclass
+class LLMResponse:
+    """结构化调用返回体。"""
+
+    content: str
+    parsed_json: dict[str, Any] | list[Any]
+    metrics: LLMCallMetrics
+
+
+def _strip_code_fence(text: str) -> str:
+    m = _FENCE_RE.match(text)
+    return m.group(1) if m else text.strip()
+
+
+def _extract_json_payload(text: str) -> dict[str, Any] | list[Any]:
+    cleaned = _strip_code_fence(text)
+    try:
+        return json.loads(cleaned)
+    except json.JSONDecodeError:
+        # 容错：部分兼容接口会在 JSON 前后附带说明文字，尝试截取最外层对象/数组
+        start_obj = cleaned.find("{")
+        start_arr = cleaned.find("[")
+        starts = [i for i in (start_obj, start_arr) if i >= 0]
+        if not starts:
+            raise
+        start = min(starts)
+        end = max(cleaned.rfind("}"), cleaned.rfind("]"))
+        if end <= start:
+            raise
+        return json.loads(cleaned[start:end + 1])
+
+
+def _encode_image_data_url(image_path: Path) -> str:
+    raw = Path(image_path).read_bytes()
+    b64 = base64.b64encode(raw).decode("ascii")
+    suffix = image_path.suffix.lower().lstrip(".")
+    mime = "image/jpeg" if suffix in ("jpg", "jpeg") else "image/png"
+    return f"data:{mime};base64,{b64}"
+
+
+class OpenAICompatibleClient:
+    """统一 OpenAI-compatible 客户端（支持多厂商切换、多模态与 Token 审计）。"""
+
+    def __init__(
+        self,
+        config: LLMConfig,
+        *,
+        sdk_client: Any | None = None,
+        max_prompt_chars: int = DEFAULT_MAX_PROMPT_CHARS,
+    ) -> None:
+        self.config = config
+        self._max_prompt_chars = max_prompt_chars
+        self._sdk = sdk_client
+        self.usage_history: list[LLMCallMetrics] = []
+
+    def _get_sdk(self) -> Any:
+        if self._sdk is None:
+            kwargs: dict[str, Any] = {
+                "api_key": self.config.api_key,
+                "timeout": self.config.timeout_seconds,
+            }
+            if self.config.base_url:
+                kwargs["base_url"] = self.config.base_url
+            self._sdk = OpenAI(**kwargs)
+        return self._sdk
+
+    @property
+    def total_prompt_tokens(self) -> int:
+        return sum(m.prompt_tokens for m in self.usage_history)
+
+    @property
+    def total_completion_tokens(self) -> int:
+        return sum(m.completion_tokens for m in self.usage_history)
+
+    @property
+    def total_tokens(self) -> int:
+        return sum(m.total_tokens for m in self.usage_history)
+
+    def complete_json(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        *,
+        json_schema: dict[str, Any] | None = None,
+        schema_name: str = "pinseal_output",
+        image_paths: list[Path] | None = None,
+        task_label: str = "",
+    ) -> LLMResponse:
+        """发送结构化 JSON 请求（带多模态图片、Schema 降级与指数退避重试）。"""
+        if len(system_prompt) + len(user_prompt) > self._max_prompt_chars:
+            raise ValueError(
+                f"Prompt 长度超预算（{len(system_prompt) + len(user_prompt)} > "
+                f"{self._max_prompt_chars} 字符），请先经 pdf_locator 定向裁剪关键页"
+            )
+
+        user_content: Any
+        if image_paths:
+            blocks: list[dict[str, Any]] = [{"type": "text", "text": user_prompt}]
+            for img in image_paths:
+                blocks.append({
+                    "type": "image_url",
+                    "image_url": {"url": _encode_image_data_url(img)},
+                })
+            user_content = blocks
+        else:
+            user_content = user_prompt
+
+        messages = [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_content},
+        ]
+
+        sdk = self._get_sdk()
+        last_error: Exception | None = None
+        use_json_schema = json_schema is not None
+        t0 = time.perf_counter()
+
+        for attempt in range(1, max(1, self.config.max_retries) + 1):
+            req_kwargs: dict[str, Any] = {
+                "model": self.config.model,
+                "messages": messages,
+                "temperature": self.config.temperature,
+            }
+            if use_json_schema and json_schema is not None:
+                req_kwargs["response_format"] = {
+                    "type": "json_schema",
+                    "json_schema": {
+                        "name": schema_name,
+                        "schema": json_schema,
+                        "strict": False,
+                    },
+                }
+            else:
+                req_kwargs["response_format"] = {"type": "json_object"}
+
+            try:
+                completion = sdk.chat.completions.create(**req_kwargs)
+                raw_content = completion.choices[0].message.content or ""
+                parsed = _extract_json_payload(raw_content)
+                usage = getattr(completion, "usage", None)
+                prompt_tok = int(getattr(usage, "prompt_tokens", 0) or 0)
+                comp_tok = int(getattr(usage, "completion_tokens", 0) or 0)
+                total_tok = int(getattr(usage, "total_tokens", 0) or (prompt_tok + comp_tok))
+                elapsed_ms = int((time.perf_counter() - t0) * 1000)
+                metrics = LLMCallMetrics(
+                    model_name=self.config.model,
+                    prompt_tokens=prompt_tok,
+                    completion_tokens=comp_tok,
+                    total_tokens=total_tok,
+                    elapsed_ms=elapsed_ms,
+                    attempts=attempt,
+                    task_label=task_label,
+                )
+                self.usage_history.append(metrics)
+                return LLMResponse(content=raw_content, parsed_json=parsed, metrics=metrics)
+            except _RETRIABLE_ERRORS as exc:
+                last_error = exc
+                # 部分兼容厂商不支持 response_format=json_schema，首轮失败时降级 json_object
+                if use_json_schema and "response_format" in str(exc).lower():
+                    use_json_schema = False
+                if attempt < self.config.max_retries:
+                    delay = self.config.retry_base_delay_s * (2 ** (attempt - 1))
+                    if delay > 0:
+                        time.sleep(delay)
+
+        raise RuntimeError(
+            f"LLM 调用失败（model={self.config.model}, attempts={self.config.max_retries}）: "
+            f"{last_error}"
+        ) from last_error
+
+    def complete_model(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        model_cls: type[_ModelT],
+        *,
+        schema_name: str | None = None,
+        image_paths: list[Path] | None = None,
+        task_label: str = "",
+    ) -> tuple[_ModelT, LLMCallMetrics]:
+        """结构化提取并校验 Pydantic 模型：将 ValidationError 纳入重试闭环，自动回传纠错提示。"""
+        schema = model_cls.model_json_schema()
+        sname = schema_name or model_cls.__name__
+        last_error: Exception | None = None
+        prompt = user_prompt
+        total_prompt_tok = 0
+        total_comp_tok = 0
+        total_tok = 0
+        t0 = time.perf_counter()
+
+        for attempt in range(1, max(1, self.config.max_retries) + 1):
+            try:
+                resp = self.complete_json(
+                    system_prompt,
+                    prompt,
+                    json_schema=schema,
+                    schema_name=sname,
+                    image_paths=image_paths,
+                    task_label=task_label,
+                )
+                total_prompt_tok += resp.metrics.prompt_tokens
+                total_comp_tok += resp.metrics.completion_tokens
+                total_tok += resp.metrics.total_tokens
+                validated = model_cls.model_validate(resp.parsed_json)
+                merged = LLMCallMetrics(
+                    model_name=self.config.model,
+                    prompt_tokens=total_prompt_tok,
+                    completion_tokens=total_comp_tok,
+                    total_tokens=total_tok,
+                    elapsed_ms=int((time.perf_counter() - t0) * 1000),
+                    attempts=attempt,
+                    task_label=task_label,
+                )
+                return validated, merged
+            except ValidationError as exc:
+                last_error = exc
+                if attempt < self.config.max_retries:
+                    err_hint = str(exc)[:600]
+                    prompt = (
+                        f"{user_prompt}\n\n"
+                        f"[Previous output failed schema validation; fix all errors and return valid JSON]\n"
+                        f"{err_hint}"
+                    )
+                    delay = self.config.retry_base_delay_s * (2 ** (attempt - 1))
+                    if delay > 0:
+                        time.sleep(delay)
+
+        raise RuntimeError(
+            f"LLM 输出未能通过 {model_cls.__name__} Schema 校验"
+            f"（model={self.config.model}, attempts={self.config.max_retries}）: {last_error}"
+        ) from last_error
