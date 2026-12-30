@@ -165,6 +165,13 @@ python -m pinseal build-from-ir `
 - **双通道引脚搜索/筛选表**：支持按故障级别与关键词过滤，附 PDF 原文页码与 L2 人工裁决签字胶囊；
 - **IPC-7351B/7525 计算单 & 诚实三档规则清单**：参数透明可溯源。
 
+### 看板实拍对比（离线成功版 vs 在线提取 L1 熔断版）
+
+| 离线成功版（`offline` · `build-from-ir`） | 在线熔断版（`online` · `deepseek-v4.1-flash-1214-cheap` 真实提取） |
+| :---: | :---: |
+| ![ESP32-S3 离线建库成功看板](./docs/assets/audit_report_esp32s3_success_offline.png) | ![ESP32-S3 在线真实提取 L1 熔断看板](./docs/assets/audit_report_esp32s3_online_halt.png) |
+| **来源**：`offline` 离线 `build-from-ir`（未走 LLM 提取，通道 B 离线未执行）<br>**结果**：`EXIT 0 · PASSED`，57/57 脚零冲突，4.00×4.00 mm EPAD + 3×3 分块钢网（覆盖率 0.60），真机 `lceda-pro format validate` 0 ERR | **来源**：`online` 在线真实提取（模型 `deepseek-v4.1-flash-1214-cheap` 直读 ESP32-S3 原厂 PDF，同参数两次复现）<br>**结果**：`EXIT 2 · HALTED`，模型将 EPAD 误提为 `has_exposed_pad=false` 却给出 57 脚引脚表，被 L1 硬熔断（`V1_PIN_COUNT_MISMATCH` / `V2_PIN_MISSING_OR_DUPLICATE`）拦截且未生成 `.eprj3`，通道 B 覆盖率真实值 `1.00`、零假绿 |
+
 ---
 
 ## 九、演示视频与本地交互看板预览

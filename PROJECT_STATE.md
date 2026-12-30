@@ -11,8 +11,8 @@
 |---|---|---|
 | **current_phase** | `Phase 6` | 当前唯一允许执行的阶段（严禁跨阶段执行） |
 | **status** | `WAITING_STRONG_REVIEW` | 取值：`READY_FOR_WEAK_MODEL` / `WAITING_STRONG_REVIEW` / `FIX_REQUIRED` / `ALL_DONE` |
-| **last_updated_by** | `StrongModel` | 最后更新角色（`StrongModel` / `WeakModel`） |
-| **last_updated_at** | `2026-12-30 20:25` | 最后更新时间 |
+| **last_updated_by** | `WeakModel` | 最后更新角色（`StrongModel` / `WeakModel`） |
+| **last_updated_at** | `2026-12-30 20:40` | 最后更新时间（弱模型看板在线真实提取回报，见 Phase 6 末区块） |
 | **workspace_root** | `D:\Projects\HardwareAgent` | 唯一合法工作区（严禁在外部新建项目目录） |
 
 ---
@@ -1045,6 +1045,16 @@
      `python -m pinseal build --pdf tmp/datasheets/esp32-s3_datasheet_en.pdf --chip ESP32-S3 --package QFN-56 --truth cases/case02_esp32s3_qfn56/ground_truth_pins.json --out tmp/ui_rework/online_success --layers 2 --validate`（推荐 `PINSEAL_MODEL=deepseek-v4.1-flash-1214-cheap`，第 3 轮实测 ESP32-S3 `125s` 稳定；gpt-6.3-astra 在 ESP32 上两轮撞 CF 524），产出报告截图为 `docs/assets/audit_report_esp32s3_success_online.png`。
   5. **【门禁实测（全部本机实跑）】**：`python -m ruff check src tests scripts benchmarks` → **`All checks passed!`**；本机完整 `python -m pytest -q` → **`290 passed, 0 failed, 0 skipped`**（287 + 强模型并行新增 3 项）；三份离线报告截图均出自本轮修复后代码（白底衬渲染肉眼核验：型号/封装名在钢网与过孔上方清晰可读）。
   6. **【状态】**：顶部执行锁 `status = WAITING_STRONG_REVIEW`、`last_updated_by = WeakModel`；**未 `git commit` / `push`，未标 `ALL_DONE`/`APPROVED`**——截图路径与在线版凭据阻塞项已提交用户确认，待强模型审查。
+- **弱模型看板在线真实提取截图回报（2026-12-30 20:40，用户提供第三方中转 Key；状态保持 `WAITING_STRONG_REVIEW`）**：
+  1. **【密钥纪律】**：用户在会话中提供中转 API Key（中转域名已脱敏 `[REDACTED_RELAY_DOMAIN]`，槽位 `deepseek-v4.1-flash-1214-cheap` / `gpt-6.3-astra`）。弱模型**仅注入当前进程环境变量**（`PINSEAL_API_KEY` / `PINSEAL_BASE_URL` / `PINSEAL_MODEL`），跑完即失效；**零落盘（未写 `.env.bench` 或任何文件）、零回显**；对两轮运行落盘 JSON 与 `audit_report.html` 做真实 `sk-` 前缀泄露扫描 → **0 命中**。
+  2. **【两次真实提取 · 同一系统性缺陷被 L1 精准拦截（零假绿）】**：同参数同命令跑 `pinseal build --pdf tmp/datasheets/esp32-s3_datasheet_en.pdf --chip ESP32-S3 --package QFN-56 --truth cases/case02_esp32s3_qfn56/ground_truth_pins.json --layers 2 --validate` 两次（第 1 次产物留证后原样归档，第 2 次同参数复跑，不改提示词/源码/超时）：
+     - **第 1 次**：47,410 tokens（prompt 27,978 / completion 19,432）、耗时 119.0s、`llm_calls=3`、模型 `deepseek-v4.1-flash-1214-cheap`、通道 B `ground_truth` 覆盖率 **57/57 = 1.0**（真实达标）→ **HARD_HALTED Exit 2**：`V1_PIN_COUNT_MISMATCH`（引脚表实际 57/声明 57 vs 封装标称 56）+ `V2_PIN_MISSING_OR_DUPLICATE`（封装焊盘缺 '57'）。根因：模型把 QFN-56 的 EPAD 提成 `has_exposed_pad=false`（却输出了含脚 57 的 57 脚表）。证据 `tmp/ui_rework/online_attempt1_halt{,.json}`。
+     - **第 2 次**：43,139 tokens、98.0s、覆盖率 **1.0** → **同一缺陷复现**（同 V1/V2 错误码），排除抽样噪声，定性为系统性。证据 `tmp/ui_rework/online_success{,.json}`（即第 2 次产物）。
+     - 真实缺陷被零容错防线当场拦截（`false_pass = 0`），这正是产品核心承诺「建错，当场拦下」的真实在线实证；33~44 条 `V3_ALT_FUNCTION_ORDER_DIFF` WARNING（复用功能集合差异）不阻断、如实入附录。
+  3. **【在线版截图交付】**：`docs/assets/audit_report_esp32s3_online_halt.png` —— 真实在线提取的**熔断红牌**看板：标题「已拦截，未生成工程 · EXIT 2 · HALTED」、左栏「双通道一致 **1.00**」（真实覆盖率）、「提取模型 · **deepseek-v4.1-flash-1214-cheap**」（真实模型名，运行日志行）、引脚完整性 57/56 FAIL 浅红底、嘉立创工程「未生成」、退出码红 2、冲突明细含 V1 总脚数行与脚 57 行（p.79）；封装图按模型真实输出绘制（QFN-56 无 EPAD 形态，正是缺陷的可视化）。离线三张（success/dup/gap `_offline`）不变。
+  4. **【根因假设（留给强模型裁决，弱模型严守边界未改 ingest/提示词/Schema）】**：① 中转模型漂移——第 3 轮矩阵时同名模型曾正确提取 EPAD（v2 复算 ESP32 `PkgErr 1.0mm` 且 PASSED），本轮同名 alias 上游可能已变；② 第 2 轮优化 4 `compact_json_schema()` 剥除了 `PackageDimsIR` 字段 description，`has_exposed_pad` 语义可能被弱化；③ ESP32-S3 机械页 EPAD 4×4mm 数值主要在矢量图 P77，文字节选缺数值时与 system prompt 规则 7「NEVER guess missing EPAD dimensions」冲突，模型"诚实"回 false（规则 4/7 张力）。**任一修复均触碰冻结提示词/Schema（SHA-256 已锁），须用户 + 强模型共同拍板**。
+  5. **【待用户/强模型决策的三个选项】**：A. 接受在线熔断截图为在线交付样本（真实展示 L1 拦截价值，离线成功版已有）；B. 授权修复提取侧（改冻结提示词/Schema 或补 EPAD 逻辑，之后重跑在线成功版）；C. 换 `gpt-6.3-astra` 再试一次（该中转 ESP32 历史上两轮撞 CF 524，基础设施风险高）。
+  6. **【门禁】**：本轮代码零改动（仅截图与 PROJECT_STATE）；此前 `ruff 0 error`、`290 passed` 状态不变；**未 `git commit` / `push`，未标 `ALL_DONE`/`APPROVED`**。
 - **强模型看板 UI 改版终审放行（2026-12-30 20:25，`APPROVED`；Phase 6 仍保持 `WAITING_STRONG_REVIEW` 不标 `ALL_DONE`）**：
   1. **状态一致性 4/4 核实通过**：`format_validate` 失败（红牌 `EXIT 2 · HALTED` + `FAIL` / `CLI ERROR` + `FORMAT_VALIDATE_FAILED` 冲突行，无“建库完成/演练模式”误报）、`--dry-run`（`演练通过` + 左栏灰灯 `演练跳过` + `EXIT 0`）、L2 `REVIEW_REQUIRED`（左栏 `双通道一致` 亮橙 `review` + `EXIT 3`）、异名重脚（冲突明细聚合展示 `PA4 / ALT_DUP`）四类状态左栏/结论/日志/退出码全部自洽。
   2. **SVG 双列封装与冲突标注定位核实通过**：SOIC/HTSSOP/DFN 空顶底边无 `IndexError`；禁布区锚点经 `_esc()` 严格转义；右侧冲突红标钳位在 `viewBox` 内无溢出；`gap_highlight` 向内侧引出无遮挡；本体中央 `body-label-plate` 白底衬彻底解决 EPAD/钢网/过孔与文字重叠。
