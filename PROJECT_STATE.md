@@ -28,7 +28,7 @@
 | **Phase 3** | 嘉立创 EDA 4.1.140 原生格式发射器、规则注入与真机 CLI 校验 | `APPROVED` | `48a98c1` | 2026-12-29 10:00 |
 | **Phase 4** | PDF 定向定位 + 双通道 LLM 提取引擎 + 完整端到端 CLI | `APPROVED` | `1a5b61d` | 2026-12-29 12:25 |
 | **Phase 5** | 单文件交互式 SVG/HTML 审查看板 + 4 大公开测试案例 + `SKILL.md` | `APPROVED` | `c28d2ea` | 2026-12-29 16:08 |
-| **Phase 6** | 多厂商大模型横向实测矩阵、文档终稿与赛事打包交付 | `WAITING_STRONG_REVIEW`（四审全部整改 + 第 3 轮真实原厂 PDF 实测 + 全量 275 项真机门禁已提交推送；GLM/Gemini 待补槽位已按用户确认同步为 `glm-5.3-flash` / `gemini-neon`，仅余二者订阅验证与演示视频占位，暂不标 `ALL_DONE`） | `待本次推送回填` | — |
+| **Phase 6** | 多厂商大模型横向实测矩阵、文档终稿与赛事打包交付 | `WAITING_STRONG_REVIEW`（四审全部整改 + 第 3 轮真实原厂 PDF 实测 + 全量 275 项真机门禁已提交推送；GLM/Gemini 待补槽位已按用户确认同步为 `glm-5.3-flash` / `gemini-neon`，仅余二者订阅验证与演示视频占位，暂不标 `ALL_DONE`） | `9792093` | — |
 
 ---
 
