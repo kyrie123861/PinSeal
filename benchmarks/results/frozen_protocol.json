@@ -29,16 +29,24 @@
       "enabled": true
     }
   ],
-  "models_excluded": [
+  "models_subscription_evaluated": [
     {
       "name": "glm-5.3-flash",
-      "reason": "账号订阅单独验证，待补",
-      "enabled": false
+      "vendor": "智谱 AI（GLM）",
+      "access": "账号订阅",
+      "run_date": "2026-12-30",
+      "token_metering": "订阅端不可计量",
+      "raw_archive": "benchmarks/results/subscription_raw_outputs/glm-5.3-flash/",
+      "status": "EVALUATED_SUBSCRIPTION"
     },
     {
       "name": "gemini-neon",
-      "reason": "账号订阅单独验证，待补",
-      "enabled": false
+      "vendor": "Google（Gemini）",
+      "access": "账号订阅",
+      "run_date": "2026-12-30",
+      "token_metering": "订阅端不可计量",
+      "raw_archive": "benchmarks/results/subscription_raw_outputs/gemini-neon/",
+      "status": "EVALUATED_SUBSCRIPTION"
     }
   ],
   "pdf_cases": {

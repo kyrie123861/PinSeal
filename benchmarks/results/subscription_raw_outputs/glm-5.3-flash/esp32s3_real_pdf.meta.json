@@ -1,0 +1,32 @@
+{
+  "model_name": "glm-5.3-flash",
+  "vendor": "智谱 AI（GLM）",
+  "access": "账号订阅",
+  "client_surface": "Claude Code CLI（GLM 订阅接入；每 Stage 以全新空白子会话作答，无跨阶段/跨案例上下文复用）",
+  "case_id": "esp32s3_real_pdf",
+  "part_number": "ESP32-S3",
+  "package_hint": "QFN-56",
+  "run_date": "2026-12-30",
+  "started_at_local": "2026-12-30T12:16:23+08:00",
+  "finished_at_local": "2026-12-30T12:40:44+08:00",
+  "run_index": 1,
+  "stage1_elapsed_s": 919.2,
+  "stage2_elapsed_s": 309.8,
+  "stage3_elapsed_s": 94.6,
+  "total_elapsed_s": 1461.0,
+  "prompt_tokens": "订阅端不可计量",
+  "completion_tokens": "订阅端不可计量",
+  "total_tokens": "订阅端不可计量",
+  "validation_retries_used": {
+    "stage1_pins": 0,
+    "stage2_package": 0,
+    "stage3_rules": 0
+  },
+  "raw_output_files": {
+    "stage1_pins": "esp32s3_real_pdf.stage1_pins.raw.json",
+    "stage2_package": "esp32s3_real_pdf.stage2_package.raw.json",
+    "stage3_rules": "esp32s3_real_pdf.stage3_rules.raw.json"
+  },
+  "completion_status": "COMPLETED",
+  "error_or_notes": "计时口径：stage*_elapsed_s 为该 Stage 独立子会话实测时长（从发送提示词到收到完整回复）；total_elapsed_s 为案例起止墙钟（12:16:23→12:40:44），含阶段间编排间隙。三阶段首次输出即通过 jsonschema 对题包 Schema 的校验，未使用纠错重试。Stage 2 中 has_exposed_pad=true 而 epad_x/epad_y=null 为模型原始返回，经题包 Schema 校验合规，原样保留。Stage 3 为全空规则集，系模型原始返回，按协议原样保留未做任何人工补充。"
+}

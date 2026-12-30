@@ -1,0 +1,32 @@
+{
+  "model_name": "glm-5.3-flash",
+  "vendor": "智谱 AI（GLM）",
+  "access": "账号订阅",
+  "client_surface": "Claude Code CLI（GLM 订阅接入；每 Stage 以全新空白子会话作答，无跨阶段/跨案例上下文复用）",
+  "case_id": "bq25895_real_pdf",
+  "part_number": "BQ25895",
+  "package_hint": "WQFN-24",
+  "run_date": "2026-12-30",
+  "started_at_local": "2026-12-30T12:41:16+08:00",
+  "finished_at_local": "2026-12-30T12:58:50+08:00",
+  "run_index": 1,
+  "stage1_elapsed_s": 340.3,
+  "stage2_elapsed_s": 347.2,
+  "stage3_elapsed_s": 193.2,
+  "total_elapsed_s": 1054.0,
+  "prompt_tokens": "订阅端不可计量",
+  "completion_tokens": "订阅端不可计量",
+  "total_tokens": "订阅端不可计量",
+  "validation_retries_used": {
+    "stage1_pins": 0,
+    "stage2_package": 1,
+    "stage3_rules": 0
+  },
+  "raw_output_files": {
+    "stage1_pins": "bq25895_real_pdf.stage1_pins.raw.json",
+    "stage2_package": "bq25895_real_pdf.stage2_package.raw.json",
+    "stage3_rules": "bq25895_real_pdf.stage3_rules.raw.json"
+  },
+  "completion_status": "COMPLETED",
+  "error_or_notes": "计时口径：stage*_elapsed_s 为该 Stage 独立子会话实测时长（从发送提示词到收到完整回复）；total_elapsed_s 为案例起止墙钟（12:41:16→12:58:50），含阶段间编排间隙。Stage 2 首次输出 7 处 Schema 校验失败（body_x/body_y/span_x/span_y/lead_width/lead_length 需 object、pitch_mm 需 number），按冻结协议在同会话执行 1 次纠错重试后通过，重试耗时已并入 stage2_elapsed_s（94.9s 首次 + 252.3s 重试 = 347.2s）；首次不合法输出原样归档为 bq25895_real_pdf.stage2_package.attempt1_failed.raw.json。纠错回传使用 jsonschema 错误文本替代 Pydantic ValidationError（订阅端无主仓库校验器），格式与协议一致。Stage 3 提取 1 条 strapping 规则，经 Schema 校验合规。"
+}

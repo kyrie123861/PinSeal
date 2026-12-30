@@ -210,30 +210,26 @@ python benchmarks/run_matrix.py --offline-baseline --out benchmarks/results/
 ```
 最新实测基线报告见 [`benchmarks/results/matrix_summary.md`](./benchmarks/results/matrix_summary.md)（含 Case 1~4 全量真机 `format validate` 实测耗时、IPC-7525 钢网指标与 120 页合成手册 `pdf_locator` Token 预算实测）。
 
-### 2. 在线多厂商大模型横向评测（**已完成 `gpt-6.3-astra` / `deepseek-v4.1-flash-1214-cheap` 两家中转真实原厂 PDF 实测**；`glm-5.3-flash` / `gemini-neon` 订阅单独验证待补）
+### 2. 在线 / 订阅四厂商大模型横向评测（**已完成 4/4 厂商真实原厂 PDF 同口径实测归档**）
 1. 复制 [`benchmarks/models.example.yaml`](./benchmarks/models.example.yaml) 为 `benchmarks/models.yaml`（已被 `.gitignore` 屏蔽，绝不提交），并在 `benchmark.pdf_cases` 中配置真实原厂 Datasheet PDF（未配置时默认拒绝运行，杜绝合成 PDF 自洽闭环）；
-2. 通过本机环境变量注入对应厂商 API Key 与中转地址（严禁写入任何文件，仅经进程环境变量）：本轮冻结协议（[`benchmarks/results/frozen_protocol.json`](./benchmarks/results/frozen_protocol.json)，`2026-12-30T02:00:42Z` 重冻结）实跑 **`gpt-6.3-astra`**（`OPENAI_API_KEY` + `OPENAI_BASE_URL`）与 **`deepseek-v4.1-flash-1214-cheap`**（`DEEPSEEK_API_KEY` + `DEEPSEEK_BASE_URL`）；**`glm-5.3-flash`** 与 **`gemini-neon`** 标注“账号订阅单独验证，待补”；
-3. 开跑前先执行**模型标识探针**核对服务端返回模型与配置一致（不一致立即停跑，严禁中转偷换模型）：
+2. **中转 API 两家**（`gpt-6.3-astra`、`deepseek-v4.1-flash-1214-cheap`）通过进程环境变量注入 Key 与中转地址，先执行模型标识探针（`--probe-only`）核对一致后再执行正式矩阵；**账号订阅两家**（`glm-5.3-flash`、`gemini-neon`）采用完全同口径冻结输入盲测并复用同一套评分/熔断管线回填（Token 严格标注 **`订阅端不可计量`**，绝不估算）：
 ```powershell
 python benchmarks/run_matrix.py --config benchmarks/models.yaml --probe-only --out benchmarks/results/
-```
-4. 探针全部匹配后，一键执行真实原厂 PDF 横向对比并自动脱敏落盘（原始失败记录全量保留于 `benchmarks/results/raw_runs/`）：
-```powershell
 python benchmarks/run_matrix.py --config benchmarks/models.yaml --out benchmarks/results/
 ```
 
-> **实测结果摘要（第 3 轮 `2026-12-30T03:07:24Z`，详见 [`benchmarks/results/matrix_summary.md`](./benchmarks/results/matrix_summary.md) 与 `raw_runs/`）**：
-> - **探针核对**：两模型 `requested == returned` 全部匹配 ✅（防中转偷换模型）；
-> - **`deepseek-v4.1-flash-1214-cheap`（中转）**：修复 `llm_client.py` HTTP 400 `response_format` 三级降级后 **3/3 真实原厂 PDF 完整跑完**——综合引脚精确匹配 **`81.49%`**（STM32 `87.5%` / `104.29s`、ESP32-S3 `92.98%` / `125.07s`、BQ25895 `64.0%` / `151.63s`，差值均来自原厂同名脚未加 `_1/_2` 后缀与 `EP`/`25` 差异），封装最大误差 `0.2–1.0 mm`，**全部被 PinSeal L1 硬熔断 100% 拦截（`false_pass_count=0`，零假绿）**；
-> - **`gpt-6.3-astra`（中转）**：`BQ25895`（65 页）在 **`74.13 s`** 完整返回——引脚准确率 `60.0%`、封装尺寸最大误差 `0.3 mm`、规则召回 `0.0%`，**全部被 PinSeal L1/L2 零容错精准拦截（Exit 2，`false_pass_count=0`）**；`STM32G431`（198 页）/`ESP32-S3`（87 页）触发中转站 Cloudflare `524`（120s 上游网关超时，域名已自动脱敏为 `[REDACTED_RELAY_DOMAIN]`）；
-> - **诚实结论**：未达标项如实标 `PARTIAL`/`FAIL`（见 [`ACCEPTANCE.md`](./ACCEPTANCE.md) §二 O-1~O-3）；第 1/2 轮产物均完整备份留档（`attempt1_timeout120`、`attempt2_before_rf_fix`）；
-> - **`glm-5.3-flash` / `gemini-neon`**：账号订阅单独验证，待补。
+> **四厂商实测结果摘要（2026-12-30，详见 [`benchmarks/results/matrix_summary.md`](./benchmarks/results/matrix_summary.md) 与 `raw_runs/` / `subscription_raw_outputs/`）**：
+> - **`gemini-neon`（账号订阅，3/3 跑完）**：综合引脚精确匹配 **`81.49%`**（STM32 `87.5%` / ESP32-S3 `92.98%` / BQ25895 `64.0%`），尺寸最大误差 **`0.4 mm`**（ESP32 仅 `0.05 mm`），**唯一实现非零规则召回 `11.11%`**，通道 B 最低 `0.96`，**L1 拦截率 `100.0%`、`false_pass_count = 0`**，均值耗时 `389.53 s`，Token：`订阅端不可计量`；
+> - **`deepseek-v4.1-flash-1214-cheap`（中转，3/3 跑完）**：综合引脚精确匹配 **`81.49%`**（STM32 `87.5%` / ESP32-S3 `92.98%` / BQ25895 `64.0%`），尺寸最大误差 `1.0 mm`，规则召回 `0.0%`，通道 B 最低 `0.96`，**L1 拦截率 `100.0%`、`false_pass_count = 0`**，均值耗时 `127.00 s`，Tokens `92,092 / 50,846`；
+> - **`glm-5.3-flash`（账号订阅，1/3 通过 Schema、2/3 校验失败）**：STM32 引脚 **`87.5%`**、误差 `0.4 mm`、通道 B `1.0`、L1 `100.0%`、`0` 假绿；ESP32-S3 与 BQ25895 因 Stage 2 `has_exposed_pad=True` 而 `epad_x/epad_y=None` 在 `PackageDimsIR` 校验阶段如实计 `EXTRACTION_ERROR`（Exit `2`），墙钟均值 `1175.33 s`，Token：`订阅端不可计量`；
+> - **`gpt-6.3-astra`（中转，1/3 跑完、2/3 网关超时）**：BQ25895 `74.13 s` 返回（引脚 `60.0%`、误差 `0.3 mm`、通道 B `0.96`、L1 `100.0%`、`0` 假绿）；STM32 / ESP32-S3 触发中转站 Cloudflare `HTTP 524`（120s 上游超时，域名自动脱敏）；
+> - **诚实结论**：四家在真实 65–198 页原厂手册上暴露出的同名脚后缀截断、`EP`/`25` 差异、缺失 EPAD 尺寸及封装漂移，**全部被 PinSeal 确定性校验器 100% 拦截（四家均 `false_pass_count = 0`）**；未达标项已在 [`ACCEPTANCE.md`](./ACCEPTANCE.md) §二如实标 `PARTIAL`/`FAIL`。
 
 ---
 
 ## 十二、量化验收与仓库结构
 
-- 完整量化验收表见：**[`ACCEPTANCE.md`](./ACCEPTANCE.md)**（第一节确定性离线内核与真机容器验收为 100% 本机实测 `PASS`；第二节真实原厂 PDF 在线验收已实测 GPT/DeepSeek 中转两家并如实分级，GLM/Gemini 仍标 `PENDING`）；
+- 完整量化验收表见：**[`ACCEPTANCE.md`](./ACCEPTANCE.md)**（第一节确定性离线内核与真机容器验收为 100% 本机实测 `PASS`；第二节四厂商真实原厂 PDF 实测已全部归档并如实分级）；
 - 嘉立创 EDA 4.1.140 真机格式探针与踩坑记录见：[`docs/lceda_4.1.140_spike_findings.md`](./docs/lceda_4.1.140_spike_findings.md)；
 - 全流程开发与分阶段验收方案见：[`PinSeal-全流程开发与分阶段验收方案.md`](./PinSeal-全流程开发与分阶段验收方案.md)。
 
@@ -260,12 +256,12 @@ PinSeal/
 2. **Tier 3 规则边界**：去耦电容最大距离与 Strapping 上下拉约束在嘉立创 EDA 4.1.140 原生 DRC 中无直接对应规则项，当前以器件元属性 + `pinseal verify` 坐标/属性补充审计的方式诚实落地，并非编辑器实时交互 DRC。
 3. **纯扫描图片版 PDF 与通道 B 覆盖率门禁**：`pdf_locator` 的零 Token 文本定位与确定性表格解析依赖 PDF 内嵌文字层；对于无文字层的纯扫描图片版手册，需先经 OCR 或启用 `--use-vlm` 视觉通道辅助。当受门禁通道 B 覆盖率低于 `100%` 时，系统会触发 L2 软熔断（`V3_CHANNEL_B_DEGRADED`，Exit `3`）而非静默通过。
 4. **多层板规则模板实测边界**：2 层板 `RULE_TEMPLATE` 与 `TRuleContext` 1-mil 单位已在嘉立创 EDA 4.1.140 真机 DRC 完整实测闭环；4/6 层板模板名称按官方 schema 映射，后续将随多层板真机工程进一步扩充验证。
-5. **多厂商在线跑分（2026-12-30 已实跑 2/4 厂商）**：`benchmarks/results/matrix_summary.md` 现包含本机 100% 实测的离线确定性基线 + 真机 CLI 数据，以及 **`deepseek-v4.1-flash-1214-cheap`（3/3 跑完，`81.49%` 精确匹配、0 假绿）与 `gpt-6.3-astra`（BQ25895 跑完、大手册撞中转 Cloudflare 524）两家中转的真实原厂 PDF 实测**（全部原始记录与前两轮备份均完整留档于 `benchmarks/results/`）；`glm-5.3-flash` / `gemini-neon` 订阅单独验证待补；本仓库严禁编造任何未实跑的跑分。
+5. **多厂商在线 / 订阅跑分（2026-12-30 已完成 4/4 厂商归档）**：`benchmarks/results/matrix_summary.md` 现包含本机 100% 实测的离线确定性基线 + 真机 CLI 数据，以及 **4 家模型（`gpt-6.3-astra` / `deepseek-v4.1-flash-1214-cheap` 中转 + `glm-5.3-flash` / `gemini-neon` 账号订阅）在 3 份真实原厂 PDF 上的全量同口径实测**（全部原始输出原样留档于 `benchmarks/results/raw_runs/` 与 `subscription_raw_outputs/`，订阅端 Token 如实标注“订阅端不可计量”，绝不估算，四家均 `0` 假绿）。
 
 ### Roadmap
 - [ ] 扩展 `BGA` / `WLCSP` 确定性焊盘、逃逸扇出与盘中孔求解器；
 - [ ] 支持更多厂商官方真值直连适配器（ESP-IDF pinmux JSON、TI PinMux / SysConfig、KiCad `.kicad_sym` 对照）；
-- [ ] 补齐 **GLM / Gemini 订阅验证** 与官方直连（无中转 120s 524 限制）的真实原厂 PDF 全量榜单归档，并持续收窄真实 PDF 单芯片总 Token 与同名电源脚归一口径；
+- [ ] 优化真实原厂 PDF 同名电源脚命名归一口径、单芯片总 Token 预算与机械页精准召回，提升端到端一次通过率；
 - [ ] 录制主赛 5–8 分钟完整精讲视频（含正例真机打开、L1/L2 熔断对比与诚实局限性说明）。
 
 ---

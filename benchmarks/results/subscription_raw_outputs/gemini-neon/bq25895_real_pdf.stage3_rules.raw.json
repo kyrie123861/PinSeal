@@ -1,0 +1,80 @@
+{
+  "decoupling_rules": [
+    {
+      "target_pins": ["13", "14"],
+      "cap_value": "10uF",
+      "max_distance_mm": 3.0,
+      "evidence_page": 5,
+      "quote": "Connect a 10uF closely to the BAT pin."
+    },
+    {
+      "target_pins": ["15", "16"],
+      "cap_value": "20uF",
+      "max_distance_mm": 3.0,
+      "evidence_page": 5,
+      "quote": "Connect a 20uF closely to the SYS pin."
+    },
+    {
+      "target_pins": ["22"],
+      "cap_value": "4.7uF",
+      "max_distance_mm": 3.0,
+      "evidence_page": 5,
+      "quote": "Connect a 4.7µF (10 V rating) ceramic capacitor from REGN to analog GND. The capacitor should be placed close to the IC."
+    },
+    {
+      "target_pins": ["23"],
+      "cap_value": "8.2uF",
+      "max_distance_mm": 2.0,
+      "evidence_page": 5,
+      "quote": "If OTG is not used, the minimum capacitance required on PMID to PGND is 8.2 μF."
+    }
+  ],
+  "diff_pair_rules": [],
+  "power_track_rules": [
+    {
+      "net_pattern": "SW",
+      "min_width_mm": 1.5,
+      "default_width_mm": 2.5,
+      "max_current_a": 5.0,
+      "evidence_page": 55,
+      "quote": "make the trace wide enough to carry the charging current."
+    }
+  ],
+  "thermal_via_rule": {
+    "drill_mm": 0.3,
+    "pad_mm": 0.5,
+    "pitch_mm": 1.0,
+    "target_net": "GND",
+    "board_layers": 4,
+    "via_in_pad_mode": "web_placed_or_tented_2l4l",
+    "evidence_page": 55
+  },
+  "keepout_rules": [
+    {
+      "zone_name": "SW_NODE_KEEPOUT",
+      "prohibit_types": ["COPPER", "TRACK"],
+      "clearance_mm": 0.5,
+      "anchor_pins": ["19", "20"],
+      "evidence_page": 55,
+      "quote": "Do not use multiple layers in parallel for this connection. Minimize parasitic capacitance from this area to any other trace or plane."
+    },
+    {
+      "zone_name": "POWER_PINS_GND_POUR_KEEPOUT",
+      "prohibit_types": ["COPPER"],
+      "clearance_mm": 0.5,
+      "anchor_pins": ["1", "13", "14", "15", "16", "19", "20", "23"],
+      "evidence_page": 55,
+      "quote": "Use ground copper pour but avoid power pins to reduce inductive and capacitive noise coupling."
+    }
+  ],
+  "strapping_rules": [
+    {
+      "pin_number": "24",
+      "pin_name": "DSEL",
+      "default_state": "pull-up 10k to logic rail",
+      "pull_resistor_ohm": 10000,
+      "evidence_page": 5,
+      "quote": "Connect the DSEL to a logic rail via 10-KΩ resistor. The pin is normally float and pull-up by external resistor."
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "model_name": "glm-5.3-flash",
+  "vendor": "智谱 AI（GLM）",
+  "access": "账号订阅",
+  "run_date": "2026-12-30",
+  "runs_per_case": 1,
+  "prompt_tokens": "订阅端不可计量",
+  "completion_tokens": "订阅端不可计量",
+  "total_tokens": "订阅端不可计量",
+  "cases_completed": [
+    "stm32g431_real_pdf",
+    "esp32s3_real_pdf",
+    "bq25895_real_pdf"
+  ],
+  "operator_notes": "执行方式：每案例按 Stage 1→2→3 顺序，每 Stage 以全新空白独立会话作答（无跨阶段/跨案例上下文复用），提示词原文从盘上原样读取、零改写；开跑前 18 个冻结输入文件 SHA-256 与 protocol_frozen.json 逐一对齐（零篡改）。Stage 3 动态槽位按冻结口径以该模型自身 Stage 1 输出填充（\", \".join(number:name)[:3000]）。收集端校验为 jsonschema 对题包 Schema 的同口径近似（Pydantic 校验在主仓库回填侧执行）。全程每模型×每案例×每 Stage 严格 1 次运行；唯一纠错事件为 bq25895 Stage 2 的 1 次同会话 Schema 纠错重试（协议允许上限内），首次不合法输出已归档 .attempt1_failed。计时口径见各 case meta 的 error_or_notes。Token 按题包政策填『订阅端不可计量』，未做任何估算。"
+}

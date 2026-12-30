@@ -1,0 +1,35 @@
+{
+  "model_name": "glm-5.3-flash",
+  "vendor": "智谱 AI（GLM）",
+  "requested_model": "glm-5.3-flash",
+  "access": "subscription",
+  "client_surface": "Claude Code CLI（GLM 订阅接入；每 Stage 以全新空白子会话作答，无跨阶段/跨案例上下文复用）",
+  "run_date": "2026-12-30",
+  "case_id": "esp32s3_real_pdf",
+  "status": "EXTRACTION_ERROR",
+  "exit_code": 2,
+  "channel_b_mode": "",
+  "channel_b_coverage": null,
+  "extracted_chip_ir": null,
+  "verification_issues": [],
+  "ingest_summary": {
+    "validation_retries_used": {
+      "stage1_pins": 0,
+      "stage2_package": 0,
+      "stage3_rules": 0
+    },
+    "source_raw_archive": "benchmarks/results/subscription_raw_outputs/glm-5.3-flash/"
+  },
+  "metrics": {
+    "prompt_tokens": "订阅端不可计量",
+    "completion_tokens": "订阅端不可计量",
+    "total_tokens": "订阅端不可计量",
+    "stage1_elapsed_s": 919.2,
+    "stage2_elapsed_s": 309.8,
+    "stage3_elapsed_s": 94.6,
+    "stage_sum_elapsed_s": 1323.6,
+    "elapsed_s": 1461.0
+  },
+  "error": "ValidationError: 1 validation error for PackageDimsIR\n  Value error, has_exposed_pad=True 时 epad_x / epad_y 必须提供（mm） [type=value_error, input_value={'package_name': 'QFN-56_...B', 'evidence_page': 77}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.12/v/value_error",
+  "recorded_at_utc": "2026-12-30T05:04:50Z"
+}

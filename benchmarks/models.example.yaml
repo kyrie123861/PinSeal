@@ -44,22 +44,24 @@ models:
     temperature: 0.0
     enabled: true
 
-  # 本轮矩阵不跑：账号订阅由用户单独验证，报告如实标注"订阅单独验证，待补"，
-  # 绝不留空装作已测，也绝不用其他模型冒充。
+  # 账号订阅独立同口径盲测模型（已于 2026-12-30 完成独立验证并按同一评分口径归档至
+  # benchmarks/results/subscription_raw_outputs/ 与 matrix_results.json；Token 标注"订阅端不可计量"）。
   - name: "glm-5.3-flash"
     vendor: "智谱 AI（GLM）"
     model: "glm-5.3-flash"
     base_url: "https://open.bigmodel.cn/api/paas/v4"
     api_key_env: "ZHIPU_API_KEY"
+    access: "subscription"
     temperature: 0.0
     enabled: false
-    note: "账号订阅单独验证，待补"
+    note: "账号订阅独立验证已归档"
 
   - name: "gemini-neon"
     vendor: "Google（Gemini）"
     model: "gemini-neon"
     base_url: "https://generativelanguage.googleapis.com/v1beta/openai/"
     api_key_env: "GEMINI_API_KEY"
+    access: "subscription"
     temperature: 0.0
     enabled: false
-    note: "账号订阅单独验证，待补"
+    note: "账号订阅独立验证已归档"

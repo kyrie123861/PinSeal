@@ -1,0 +1,8 @@
+{
+  "decoupling_rules": [],
+  "diff_pair_rules": [],
+  "power_track_rules": [],
+  "thermal_via_rule": null,
+  "keepout_rules": [],
+  "strapping_rules": []
+}

@@ -1,0 +1,17 @@
+{
+    "decoupling_rules": [],
+    "diff_pair_rules": [],
+    "power_track_rules": [],
+    "thermal_via_rule": null,
+    "keepout_rules": [],
+    "strapping_rules": [
+      {
+        "pin_number": "24",
+        "pin_name": "DSEL",
+        "default_state": "normally float and pull-up by external resistor",
+        "pull_resistor_ohm": 10000,
+        "evidence_page": 5,
+        "quote": "Connect the DSEL to a logic rail via 10-KΩ resistor. The pin is normally float and pull-up by external resistor."
+      }
+    ]
+  }

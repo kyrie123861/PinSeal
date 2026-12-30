@@ -1315,7 +1315,7 @@ def render_matrix_markdown(payload: dict[str, Any]) -> str:
         "",
     ])
 
-    evaluated = [m for m in models if m["status"] == "EVALUATED"]
+    evaluated = [m for m in models if m["status"] in ("EVALUATED", "EVALUATED_SUBSCRIPTION")]
     if not models:
         lines.extend([
             "> **诚实声明**：当前报告由 `--offline-baseline` 离线模式生成，未连接外部大模型 API，**严禁编造任何模型跑分**。",
@@ -1328,9 +1328,9 @@ def render_matrix_markdown(payload: dict[str, Any]) -> str:
             "",
             "| 厂商 | 模型（待测槽位） | 环境变量 | 接入方式 | 状态 |",
             "|---|---|---|---|---|",
-            "| 智谱 AI（GLM） | `glm-5.3-flash` | `ZHIPU_API_KEY` | 账号订阅 | 订阅单独验证，待补 |",
+            "| 智谱 AI（GLM） | `glm-5.3-flash` | `ZHIPU_API_KEY` | 账号订阅 | 账号订阅独立验证 |",
             "| DeepSeek（深度求索） | `deepseek-v4.1-flash-1214-cheap` | `DEEPSEEK_API_KEY` + `DEEPSEEK_BASE_URL` | 官方直连或中转 | 待配置 Key + 真实 PDF 后实跑 |",
-            "| Google（Gemini） | `gemini-neon` | `GEMINI_API_KEY` | 账号订阅 | 订阅单独验证，待补 |",
+            "| Google（Gemini） | `gemini-neon` | `GEMINI_API_KEY` | 账号订阅 | 账号订阅独立验证 |",
             "| OpenAI（GPT） | `gpt-4o` | `OPENAI_API_KEY` + `OPENAI_BASE_URL` | 官方直连或中转 | 待配置 Key + 真实 PDF 后实跑 |",
         ])
     else:
@@ -1339,14 +1339,24 @@ def render_matrix_markdown(payload: dict[str, Any]) -> str:
             "|---|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
         ])
         for m in models:
-            tok_str = (
-                f"{m['total_prompt_tokens']} / {m['total_completion_tokens']}"
-                if m["status"] == "EVALUATED"
-                else "—"
-            )
-            fp_count = m.get("false_pass_count", 0) if m["status"] == "EVALUATED" else "—"
-            access_str = {"relay": "中转", "official": "官方直连"}.get(
-                str(m.get("access", "official")), str(m.get("access", "official")))
+            is_eval = m["status"] in ("EVALUATED", "EVALUATED_SUBSCRIPTION")
+            if not is_eval:
+                tok_str = "—"
+            elif (
+                m.get("token_metering") == "订阅端不可计量"
+                or m.get("access") == "subscription"
+                or isinstance(m.get("total_prompt_tokens"), str)
+                or m.get("total_prompt_tokens") is None
+            ):
+                tok_str = "订阅端不可计量"
+            else:
+                tok_str = f"{m['total_prompt_tokens']} / {m['total_completion_tokens']}"
+            fp_count = m.get("false_pass_count", 0) if is_eval else "—"
+            access_str = {
+                "relay": "中转",
+                "official": "官方直连",
+                "subscription": "账号订阅",
+            }.get(str(m.get("access", "official")), str(m.get("access", "official")))
             status_str = str(m["status"])
             note = str(m.get("note", "") or "")
             if status_str == "PENDING_SUBSCRIPTION":

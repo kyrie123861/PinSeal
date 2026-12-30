@@ -1,0 +1,41 @@
+{
+  "decoupling_rules": [],
+  "diff_pair_rules": [],
+  "power_track_rules": [],
+  "thermal_via_rule": null,
+  "keepout_rules": [],
+  "strapping_rules": [
+    {
+      "pin_number": "5",
+      "pin_name": "GPIO0",
+      "default_state": "Weak pull-up (bit value 1)",
+      "pull_resistor_ohm": 10000,
+      "evidence_page": 32,
+      "quote": "GPIO0 | Weak pull-up | 1"
+    },
+    {
+      "pin_number": "8",
+      "pin_name": "GPIO3",
+      "default_state": "Floating",
+      "pull_resistor_ohm": 10000,
+      "evidence_page": 32,
+      "quote": "GPIO3 | Floating | –"
+    },
+    {
+      "pin_number": "51",
+      "pin_name": "GPIO45",
+      "default_state": "Weak pull-down (bit value 0)",
+      "pull_resistor_ohm": 10000,
+      "evidence_page": 32,
+      "quote": "GPIO45 | Weak pull-down | 0"
+    },
+    {
+      "pin_number": "52",
+      "pin_name": "GPIO46",
+      "default_state": "Weak pull-down (bit value 0)",
+      "pull_resistor_ohm": 10000,
+      "evidence_page": 32,
+      "quote": "GPIO46 | Weak pull-down | 0"
+    }
+  ]
+}

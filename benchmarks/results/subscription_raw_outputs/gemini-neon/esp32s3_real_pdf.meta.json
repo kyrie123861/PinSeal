@@ -1,0 +1,32 @@
+{
+  "model_name": "gemini-neon",
+  "vendor": "Google（Gemini）",
+  "access": "账号订阅",
+  "client_surface": "Antigravity CLI (gemini-neon / Gemini Neon Medium, isolated per-stage subagent sessions)",
+  "case_id": "esp32s3_real_pdf",
+  "part_number": "ESP32-S3",
+  "package_hint": "QFN-56",
+  "run_date": "2026-12-30",
+  "started_at_local": "2026-12-30T11:28:28+08:00",
+  "finished_at_local": "2026-12-30T11:35:28+08:00",
+  "run_index": 1,
+  "stage1_elapsed_s": 333.2,
+  "stage2_elapsed_s": 45.2,
+  "stage3_elapsed_s": 32.8,
+  "total_elapsed_s": 411.2,
+  "prompt_tokens": "订阅端不可计量",
+  "completion_tokens": "订阅端不可计量",
+  "total_tokens": "订阅端不可计量",
+  "validation_retries_used": {
+    "stage1_pins": 0,
+    "stage2_package": 0,
+    "stage3_rules": 0
+  },
+  "raw_output_files": {
+    "stage1_pins": "esp32s3_real_pdf.stage1_pins.raw.json",
+    "stage2_package": "esp32s3_real_pdf.stage2_package.raw.json",
+    "stage3_rules": "esp32s3_real_pdf.stage3_rules.raw.json"
+  },
+  "completion_status": "COMPLETED",
+  "error_or_notes": ""
+}

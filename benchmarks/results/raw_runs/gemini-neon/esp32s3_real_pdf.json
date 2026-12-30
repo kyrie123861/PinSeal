@@ -1,0 +1,1469 @@
+{
+  "model_name": "gemini-neon",
+  "vendor": "Google（Gemini）",
+  "requested_model": "gemini-neon",
+  "access": "subscription",
+  "client_surface": "Antigravity CLI (gemini-neon / Gemini Neon Medium, isolated per-stage subagent sessions)",
+  "run_date": "2026-12-30",
+  "case_id": "esp32s3_real_pdf",
+  "status": "L1_HARD_HALT",
+  "exit_code": 2,
+  "channel_b_mode": "ground_truth",
+  "channel_b_coverage": 1.0,
+  "extracted_chip_ir": {
+    "part_number": "ESP32-S3",
+    "functional_title": null,
+    "package": {
+      "package_name": "QFN-56_7x7mm_P0.4mm",
+      "family": "QFN",
+      "pin_count": 56,
+      "has_exposed_pad": true,
+      "epad_pin_number": "57",
+      "pitch_mm": 0.4,
+      "body_x": {
+        "min_mm": 6.9,
+        "nom_mm": 7.0,
+        "max_mm": 7.1
+      },
+      "body_y": {
+        "min_mm": 6.9,
+        "nom_mm": 7.0,
+        "max_mm": 7.1
+      },
+      "span_x": {
+        "min_mm": 6.9,
+        "nom_mm": 7.0,
+        "max_mm": 7.1
+      },
+      "span_y": {
+        "min_mm": 6.9,
+        "nom_mm": 7.0,
+        "max_mm": 7.1
+      },
+      "lead_width": {
+        "min_mm": 0.15,
+        "nom_mm": 0.2,
+        "max_mm": 0.25
+      },
+      "lead_length": {
+        "min_mm": 0.35,
+        "nom_mm": 0.4,
+        "max_mm": 0.45
+      },
+      "epad_x": {
+        "min_mm": 3.95,
+        "nom_mm": 4.05,
+        "max_mm": 4.15
+      },
+      "epad_y": {
+        "min_mm": 3.95,
+        "nom_mm": 4.05,
+        "max_mm": 4.15
+      },
+      "pins_per_side": [
+        14,
+        14,
+        14,
+        14
+      ],
+      "density_level": "B",
+      "evidence_page": 77
+    },
+    "pin_table": {
+      "pin_count_total": 57,
+      "pins": [
+        {
+          "number": "1",
+          "name": "LNA_IN",
+          "alt_functions": [],
+          "electrical_type": "ANALOG",
+          "bank": "RF",
+          "voltage_domain": null,
+          "five_volt_tolerant": null,
+          "strapping_note": null,
+          "evidence_page": 79,
+          "evidence_quote": "1 | LNA_IN | Analog",
+          "confidence": 1.0
+        },
+        {
+          "number": "2",
+          "name": "VDD3P3",
+          "alt_functions": [],
+          "electrical_type": "POWER_IN",
+          "bank": "POWER",
+          "voltage_domain": "VDD3P3",
+          "five_volt_tolerant": null,
+          "strapping_note": null,
+          "evidence_page": 29,
+          "evidence_quote": "2 | VDD3P3 | Input | Analog power domain",
+          "confidence": 1.0
+        },
+        {
+          "number": "3",
+          "name": "VDD3P3",
+          "alt_functions": [],
+          "electrical_type": "POWER_IN",
+          "bank": "POWER",
+          "voltage_domain": "VDD3P3",
+          "five_volt_tolerant": null,
+          "strapping_note": null,
+          "evidence_page": 29,
+          "evidence_quote": "3 | VDD3P3 | Input | Analog power domain",
+          "confidence": 1.0
+        },
+        {
+          "number": "4",
+          "name": "CHIP_PU",
+          "alt_functions": [],
+          "electrical_type": "INPUT",
+          "bank": "SYSTEM",
+          "voltage_domain": "VDD3P3_RTC",
+          "five_volt_tolerant": null,
+          "strapping_note": null,
+          "evidence_page": 79,
+          "evidence_quote": "4 | CHIP_PU | Analog | VDD3P3_RTC",
+          "confidence": 1.0
+        },
+        {
+          "number": "5",
+          "name": "GPIO0",
+          "alt_functions": [
+            "RTC_GPIO0",
+            "sar_i2c_scl_0"
+          ],
+          "electrical_type": "BIDIR",
+          "bank": "RTC_GPIO",
+          "voltage_domain": "VDD3P3_RTC",
+          "five_volt_tolerant": null,
+          "strapping_note": "At Reset: WPU, IE",
+          "evidence_page": 79,
+          "evidence_quote": "5 | GPIO0 | IO | VDD3P3_RTC | WPU, IE | WPU, IE | RTC_GPIO0 | sar_i2c_scl_0 | GPIO0 | I/O/T",
+          "confidence": 1.0
+        },
+        {
+          "number": "6",
+          "name": "GPIO1",
+          "alt_functions": [
+            "RTC_GPIO1",
+            "sar_i2c_sda_0",
+            "TOUCH1",
+            "ADC1_CH0"
+          ],
+          "electrical_type": "BIDIR",
+          "bank": "RTC_GPIO",
+          "voltage_domain": "VDD3P3_RTC",
+          "five_volt_tolerant": null,
+          "strapping_note": null,
+          "evidence_page": 79,
+          "evidence_quote": "6 | GPIO1 | IO | VDD3P3_RTC | IE | IE | RTC_GPIO1 | sar_i2c_sda_0 | TOUCH1 | ADC1_CH0 | GPIO1 | I/O/T",
+          "confidence": 1.0
+        },
+        {
+          "number": "7",
+          "name": "GPIO2",
+          "alt_functions": [
+            "RTC_GPIO2",
+            "sar_i2c_scl_1",
+            "TOUCH2",
+            "ADC1_CH1"
+          ],
+          "electrical_type": "BIDIR",
+          "bank": "RTC_GPIO",
+          "voltage_domain": "VDD3P3_RTC",
+          "five_volt_tolerant": null,
+          "strapping_note": null,
+          "evidence_page": 79,
+          "evidence_quote": "7 | GPIO2 | IO | VDD3P3_RTC | IE | IE | RTC_GPIO2 | sar_i2c_scl_1 | TOUCH2 | ADC1_CH1 | GPIO2 | I/O/T",
+          "confidence": 1.0
+        },
+        {
+          "number": "8",
+          "name": "GPIO3",
+          "alt_functions": [
+            "RTC_GPIO3",
+            "sar_i2c_sda_1",
+            "TOUCH3",
+            "ADC1_CH2"
+          ],
+          "electrical_type": "BIDIR",
+          "bank": "RTC_GPIO",
+          "voltage_domain": "VDD3P3_RTC",
+          "five_volt_tolerant": null,
+          "strapping_note": "At Reset: IE",
+          "evidence_page": 79,
+          "evidence_quote": "8 | GPIO3 | IO | VDD3P3_RTC | IE | IE | RTC_GPIO3 | sar_i2c_sda_1 | TOUCH3 | ADC1_CH2 | GPIO3 | I/O/T",
+          "confidence": 1.0
+        },
+        {
+          "number": "9",
+          "name": "GPIO4",
+          "alt_functions": [
+            "RTC_GPIO4",
+            "TOUCH4",
+            "ADC1_CH3"
+          ],
+          "electrical_type": "BIDIR",
+          "bank": "RTC_GPIO",
+          "voltage_domain": "VDD3P3_RTC",
+          "five_volt_tolerant": null,
+          "strapping_note": null,
+          "evidence_page": 79,
+          "evidence_quote": "9 | GPIO4 | IO | VDD3P3_RTC | RTC_GPIO4 | TOUCH4 | ADC1_CH3 | GPIO4 | I/O/T",
+          "confidence": 1.0
+        },
+        {
+          "number": "10",
+          "name": "GPIO5",
+          "alt_functions": [
+            "RTC_GPIO5",
+            "TOUCH5",
+            "ADC1_CH4"
+          ],
+          "electrical_type": "BIDIR",
+          "bank": "RTC_GPIO",
+          "voltage_domain": "VDD3P3_RTC",
+          "five_volt_tolerant": null,
+          "strapping_note": null,
+          "evidence_page": 79,
+          "evidence_quote": "10 | GPIO5 | IO | VDD3P3_RTC | RTC_GPIO5 | TOUCH5 | ADC1_CH4 | GPIO5 | I/O/T",
+          "confidence": 1.0
+        },
+        {
+          "number": "11",
+          "name": "GPIO6",
+          "alt_functions": [
+            "RTC_GPIO6",
+            "TOUCH6",
+            "ADC1_CH5"
+          ],
+          "electrical_type": "BIDIR",
+          "bank": "RTC_GPIO",
+          "voltage_domain": "VDD3P3_RTC",
+          "five_volt_tolerant": null,
+          "strapping_note": null,
+          "evidence_page": 79,
+          "evidence_quote": "11 | GPIO6 | IO | VDD3P3_RTC | RTC_GPIO6 | TOUCH6 | ADC1_CH5 | GPIO6 | I/O/T",
+          "confidence": 1.0
+        },
+        {
+          "number": "12",
+          "name": "GPIO7",
+          "alt_functions": [
+            "RTC_GPIO7",
+            "TOUCH7",
+            "ADC1_CH6"
+          ],
+          "electrical_type": "BIDIR",
+          "bank": "RTC_GPIO",
+          "voltage_domain": "VDD3P3_RTC",
+          "five_volt_tolerant": null,
+          "strapping_note": null,
+          "evidence_page": 79,
+          "evidence_quote": "12 | GPIO7 | IO | VDD3P3_RTC | RTC_GPIO7 | TOUCH7 | ADC1_CH6 | GPIO7 | I/O/T",
+          "confidence": 1.0
+        },
+        {
+          "number": "13",
+          "name": "GPIO8",
+          "alt_functions": [
+            "RTC_GPIO8",
+            "TOUCH8",
+            "ADC1_CH7",
+            "SUBSPICS1"
+          ],
+          "electrical_type": "BIDIR",
+          "bank": "RTC_GPIO",
+          "voltage_domain": "VDD3P3_RTC",
+          "five_volt_tolerant": null,
+          "strapping_note": null,
+          "evidence_page": 79,
+          "evidence_quote": "13 | GPIO8 | IO | VDD3P3_RTC | RTC_GPIO8 | TOUCH8 | ADC1_CH7 | GPIO8 | I/O/T | SUBSPICS1 | O/T",
+          "confidence": 1.0
+        },
+        {
+          "number": "14",
+          "name": "GPIO9",
+          "alt_functions": [
+            "RTC_GPIO9",
+            "TOUCH9",
+            "ADC1_CH8",
+            "SUBSPIHD",
+            "FSPIHD"
+          ],
+          "electrical_type": "BIDIR",
+          "bank": "RTC_GPIO",
+          "voltage_domain": "VDD3P3_RTC",
+          "five_volt_tolerant": null,
+          "strapping_note": null,
+          "evidence_page": 79,
+          "evidence_quote": "14 | GPIO9 | IO | VDD3P3_RTC | IE | RTC_GPIO9 | TOUCH9 | ADC1_CH8 | GPIO9 | I/O/T | SUBSPIHD | FSPIHD",
+          "confidence": 1.0
+        },
+        {
+          "number": "15",
+          "name": "GPIO10",
+          "alt_functions": [
+            "RTC_GPIO10",
+            "TOUCH10",
+            "ADC1_CH9",
+            "FSPIIO4",
+            "SUBSPICS0",
+            "FSPICS0"
+          ],
+          "electrical_type": "BIDIR",
+          "bank": "RTC_GPIO",
+          "voltage_domain": "VDD3P3_RTC",
+          "five_volt_tolerant": null,
+          "strapping_note": null,
+          "evidence_page": 79,
+          "evidence_quote": "15 | GPIO10 | IO | VDD3P3_RTC | IE | RTC_GPIO10 | TOUCH10 | ADC1_CH9 | GPIO10 | FSPIIO4 | SUBSPICS0 | FSPICS0",
+          "confidence": 1.0
+        },
+        {
+          "number": "16",
+          "name": "GPIO11",
+          "alt_functions": [
+            "RTC_GPIO11",
+            "TOUCH11",
+            "ADC2_CH0",
+            "FSPIIO5",
+            "SUBSPID",
+            "FSPID"
+          ],
+          "electrical_type": "BIDIR",
+          "bank": "RTC_GPIO",
+          "voltage_domain": "VDD3P3_RTC",
+          "five_volt_tolerant": null,
+          "strapping_note": null,
+          "evidence_page": 79,
+          "evidence_quote": "16 | GPIO11 | IO | VDD3P3_RTC | IE | RTC_GPIO11 | TOUCH11 | ADC2_CH0 | GPIO11 | FSPIIO5 | SUBSPID | FSPID",
+          "confidence": 1.0
+        },
+        {
+          "number": "17",
+          "name": "GPIO12",
+          "alt_functions": [
+            "RTC_GPIO12",
+            "TOUCH12",
+            "ADC2_CH1",
+            "FSPIIO6",
+            "SUBSPICLK",
+            "FSPICLK"
+          ],
+          "electrical_type": "BIDIR",
+          "bank": "RTC_GPIO",
+          "voltage_domain": "VDD3P3_RTC",
+          "five_volt_tolerant": null,
+          "strapping_note": null,
+          "evidence_page": 79,
+          "evidence_quote": "17 | GPIO12 | IO | VDD3P3_RTC | IE | RTC_GPIO12 | TOUCH12 | ADC2_CH1 | GPIO12 | FSPIIO6 | SUBSPICLK | FSPICLK",
+          "confidence": 1.0
+        },
+        {
+          "number": "18",
+          "name": "GPIO13",
+          "alt_functions": [
+            "RTC_GPIO13",
+            "TOUCH13",
+            "ADC2_CH2",
+            "FSPIIO7",
+            "SUBSPIQ",
+            "FSPIQ"
+          ],
+          "electrical_type": "BIDIR",
+          "bank": "RTC_GPIO",
+          "voltage_domain": "VDD3P3_RTC",
+          "five_volt_tolerant": null,
+          "strapping_note": null,
+          "evidence_page": 79,
+          "evidence_quote": "18 | GPIO13 | IO | VDD3P3_RTC | IE | RTC_GPIO13 | TOUCH13 | ADC2_CH2 | GPIO13 | FSPIIO7 | SUBSPIQ | FSPIQ",
+          "confidence": 1.0
+        },
+        {
+          "number": "19",
+          "name": "GPIO14",
+          "alt_functions": [
+            "RTC_GPIO14",
+            "TOUCH14",
+            "ADC2_CH3",
+            "FSPIDQS",
+            "SUBSPIWP",
+            "FSPIWP"
+          ],
+          "electrical_type": "BIDIR",
+          "bank": "RTC_GPIO",
+          "voltage_domain": "VDD3P3_RTC",
+          "five_volt_tolerant": null,
+          "strapping_note": null,
+          "evidence_page": 79,
+          "evidence_quote": "19 | GPIO14 | IO | VDD3P3_RTC | IE | RTC_GPIO14 | TOUCH14 | ADC2_CH3 | GPIO14 | FSPIDQS | SUBSPIWP | FSPIWP",
+          "confidence": 1.0
+        },
+        {
+          "number": "20",
+          "name": "VDD3P3_RTC",
+          "alt_functions": [],
+          "electrical_type": "POWER_IN",
+          "bank": "POWER",
+          "voltage_domain": "VDD3P3_RTC",
+          "five_volt_tolerant": null,
+          "strapping_note": null,
+          "evidence_page": 29,
+          "evidence_quote": "20 | VDD3P3_RTC | Input | RTC and part of Digital power domains | RTC IO",
+          "confidence": 1.0
+        },
+        {
+          "number": "21",
+          "name": "XTAL_32K_P",
+          "alt_functions": [
+            "RTC_GPIO15",
+            "ADC2_CH4",
+            "GPIO15",
+            "U0RTS"
+          ],
+          "electrical_type": "BIDIR",
+          "bank": "RTC_GPIO",
+          "voltage_domain": "VDD3P3_RTC",
+          "five_volt_tolerant": null,
+          "strapping_note": null,
+          "evidence_page": 79,
+          "evidence_quote": "21 | XTAL_32K_P | IO | VDD3P3_RTC | RTC_GPIO15 | XTAL_32K_P | ADC2_CH4 | GPIO15 | U0RTS",
+          "confidence": 1.0
+        },
+        {
+          "number": "22",
+          "name": "XTAL_32K_N",
+          "alt_functions": [
+            "RTC_GPIO16",
+            "ADC2_CH5",
+            "GPIO16",
+            "U0CTS"
+          ],
+          "electrical_type": "BIDIR",
+          "bank": "RTC_GPIO",
+          "voltage_domain": "VDD3P3_RTC",
+          "five_volt_tolerant": null,
+          "strapping_note": null,
+          "evidence_page": 79,
+          "evidence_quote": "22 | XTAL_32K_N | IO | VDD3P3_RTC | RTC_GPIO16 | XTAL_32K_N | ADC2_CH5 | GPIO16 | U0CTS",
+          "confidence": 1.0
+        },
+        {
+          "number": "23",
+          "name": "GPIO17",
+          "alt_functions": [
+            "RTC_GPIO17",
+            "ADC2_CH6",
+            "U1TXD"
+          ],
+          "electrical_type": "BIDIR",
+          "bank": "RTC_GPIO",
+          "voltage_domain": "VDD3P3_RTC",
+          "five_volt_tolerant": null,
+          "strapping_note": null,
+          "evidence_page": 79,
+          "evidence_quote": "23 | GPIO17 | IO | VDD3P3_RTC | IE | RTC_GPIO17 | ADC2_CH6 | GPIO17 | U1TXD",
+          "confidence": 1.0
+        },
+        {
+          "number": "24",
+          "name": "GPIO18",
+          "alt_functions": [
+            "RTC_GPIO18",
+            "ADC2_CH7",
+            "U1RXD",
+            "CLK_OUT3"
+          ],
+          "electrical_type": "BIDIR",
+          "bank": "RTC_GPIO",
+          "voltage_domain": "VDD3P3_RTC",
+          "five_volt_tolerant": null,
+          "strapping_note": null,
+          "evidence_page": 79,
+          "evidence_quote": "24 | GPIO18 | IO | VDD3P3_RTC | IE | RTC_GPIO18 | ADC2_CH7 | GPIO18 | U1RXD | CLK_OUT3",
+          "confidence": 1.0
+        },
+        {
+          "number": "25",
+          "name": "GPIO19",
+          "alt_functions": [
+            "RTC_GPIO19",
+            "USB_D-",
+            "ADC2_CH8",
+            "U1RTS",
+            "CLK_OUT2"
+          ],
+          "electrical_type": "BIDIR",
+          "bank": "USB",
+          "voltage_domain": "VDD3P3_RTC",
+          "five_volt_tolerant": null,
+          "strapping_note": null,
+          "evidence_page": 79,
+          "evidence_quote": "25 | GPIO19 | IO | VDD3P3_RTC | RTC_GPIO19 | USB_D- | ADC2_CH8 | GPIO19 | U1RTS | CLK_OUT2",
+          "confidence": 1.0
+        },
+        {
+          "number": "26",
+          "name": "GPIO20",
+          "alt_functions": [
+            "RTC_GPIO20",
+            "USB_D+",
+            "ADC2_CH9",
+            "U1CTS",
+            "CLK_OUT1"
+          ],
+          "electrical_type": "BIDIR",
+          "bank": "USB",
+          "voltage_domain": "VDD3P3_RTC",
+          "five_volt_tolerant": null,
+          "strapping_note": null,
+          "evidence_page": 79,
+          "evidence_quote": "26 | GPIO20 | IO | VDD3P3_RTC | USB_PU | USB_PU | RTC_GPIO20 | USB_D+ | ADC2_CH9 | GPIO20 | U1CTS | CLK_OUT1",
+          "confidence": 1.0
+        },
+        {
+          "number": "27",
+          "name": "GPIO21",
+          "alt_functions": [
+            "RTC_GPIO21"
+          ],
+          "electrical_type": "BIDIR",
+          "bank": "RTC_GPIO",
+          "voltage_domain": "VDD3P3_RTC",
+          "five_volt_tolerant": null,
+          "strapping_note": null,
+          "evidence_page": 79,
+          "evidence_quote": "27 | GPIO21 | IO | VDD3P3_RTC | RTC_GPIO21 | GPIO21 | I/O/T",
+          "confidence": 1.0
+        },
+        {
+          "number": "28",
+          "name": "SPICS1",
+          "alt_functions": [
+            "GPIO26"
+          ],
+          "electrical_type": "BIDIR",
+          "bank": "SPI",
+          "voltage_domain": "VDD_SPI",
+          "five_volt_tolerant": null,
+          "strapping_note": null,
+          "evidence_page": 79,
+          "evidence_quote": "28 | SPICS1 | IO | VDD_SPI | WPU, IE | WPU, IE | SPICS1 | O/T | GPIO26 | I/O/T",
+          "confidence": 1.0
+        },
+        {
+          "number": "29",
+          "name": "VDD_SPI",
+          "alt_functions": [],
+          "electrical_type": "POWER_OUT",
+          "bank": "POWER",
+          "voltage_domain": "VDD_SPI",
+          "five_volt_tolerant": null,
+          "strapping_note": null,
+          "evidence_page": 29,
+          "evidence_quote": "29 | VDD_SPI | Input: In-package memory (backup power line); Output: In-package and off-package flash/PSRAM | SPI IO",
+          "confidence": 1.0
+        },
+        {
+          "number": "30",
+          "name": "SPIHD",
+          "alt_functions": [
+            "GPIO27"
+          ],
+          "electrical_type": "BIDIR",
+          "bank": "SPI",
+          "voltage_domain": "VDD_SPI",
+          "five_volt_tolerant": null,
+          "strapping_note": null,
+          "evidence_page": 79,
+          "evidence_quote": "30 | SPIHD | IO | VDD_SPI | WPU, IE | WPU, IE | SPIHD | I1/O/T | GPIO27 | I/O/T",
+          "confidence": 1.0
+        },
+        {
+          "number": "31",
+          "name": "SPIWP",
+          "alt_functions": [
+            "GPIO28"
+          ],
+          "electrical_type": "BIDIR",
+          "bank": "SPI",
+          "voltage_domain": "VDD_SPI",
+          "five_volt_tolerant": null,
+          "strapping_note": null,
+          "evidence_page": 79,
+          "evidence_quote": "31 | SPIWP | IO | VDD_SPI | WPU, IE | WPU, IE | SPIWP | I1/O/T | GPIO28 | I/O/T",
+          "confidence": 1.0
+        },
+        {
+          "number": "32",
+          "name": "SPICS0",
+          "alt_functions": [
+            "GPIO29"
+          ],
+          "electrical_type": "BIDIR",
+          "bank": "SPI",
+          "voltage_domain": "VDD_SPI",
+          "five_volt_tolerant": null,
+          "strapping_note": null,
+          "evidence_page": 79,
+          "evidence_quote": "32 | SPICS0 | IO | VDD_SPI | WPU, IE | WPU, IE | SPICS0 | O/T | GPIO29 | I/O/T",
+          "confidence": 1.0
+        },
+        {
+          "number": "33",
+          "name": "SPICLK",
+          "alt_functions": [
+            "GPIO30"
+          ],
+          "electrical_type": "BIDIR",
+          "bank": "SPI",
+          "voltage_domain": "VDD_SPI",
+          "five_volt_tolerant": null,
+          "strapping_note": null,
+          "evidence_page": 79,
+          "evidence_quote": "33 | SPICLK | IO | VDD_SPI | WPU, IE | WPU, IE | SPICLK | O/T | GPIO30 | I/O/T",
+          "confidence": 1.0
+        },
+        {
+          "number": "34",
+          "name": "SPIQ",
+          "alt_functions": [
+            "GPIO31"
+          ],
+          "electrical_type": "BIDIR",
+          "bank": "SPI",
+          "voltage_domain": "VDD_SPI",
+          "five_volt_tolerant": null,
+          "strapping_note": null,
+          "evidence_page": 79,
+          "evidence_quote": "34 | SPIQ | IO | VDD_SPI | WPU, IE | WPU, IE | SPIQ | I1/O/T | GPIO31 | I/O/T",
+          "confidence": 1.0
+        },
+        {
+          "number": "35",
+          "name": "SPID",
+          "alt_functions": [
+            "GPIO32"
+          ],
+          "electrical_type": "BIDIR",
+          "bank": "SPI",
+          "voltage_domain": "VDD_SPI",
+          "five_volt_tolerant": null,
+          "strapping_note": null,
+          "evidence_page": 79,
+          "evidence_quote": "35 | SPID | IO | VDD_SPI | WPU, IE | WPU, IE | SPID | I1/O/T | GPIO32 | I/O/T",
+          "confidence": 1.0
+        },
+        {
+          "number": "36",
+          "name": "SPICLK_N",
+          "alt_functions": [
+            "SPICLK_N_DIFF",
+            "GPIO48",
+            "SUBSPICLK_N_DIFF"
+          ],
+          "electrical_type": "BIDIR",
+          "bank": "SPI",
+          "voltage_domain": "VDD_SPI/VDD3P3_CPU",
+          "five_volt_tolerant": null,
+          "strapping_note": null,
+          "evidence_page": 22,
+          "evidence_quote": "36 | GPIO48 | SPICLK_N_DIFF | O/T | GPIO48 | I/O/T | SUBSPICLK_N_DIFF | O/T",
+          "confidence": 1.0
+        },
+        {
+          "number": "37",
+          "name": "SPICLK_P",
+          "alt_functions": [
+            "SPICLK_P_DIFF",
+            "GPIO47",
+            "SUBSPICLK_P_DIFF"
+          ],
+          "electrical_type": "BIDIR",
+          "bank": "SPI",
+          "voltage_domain": "VDD_SPI/VDD3P3_CPU",
+          "five_volt_tolerant": null,
+          "strapping_note": null,
+          "evidence_page": 22,
+          "evidence_quote": "37 | GPIO47 | SPICLK_P_DIFF | O/T | GPIO47 | I/O/T | SUBSPICLK_P_DIFF | O/T",
+          "confidence": 1.0
+        },
+        {
+          "number": "38",
+          "name": "GPIO33",
+          "alt_functions": [
+            "FSPIHD",
+            "SUBSPIHD",
+            "SPIIO4"
+          ],
+          "electrical_type": "BIDIR",
+          "bank": "GPIO",
+          "voltage_domain": "VDD_SPI/VDD3P3_CPU",
+          "five_volt_tolerant": null,
+          "strapping_note": null,
+          "evidence_page": 79,
+          "evidence_quote": "38 | GPIO33 | IO | VDD_SPI/VDD3P3_CPU | IE | GPIO33 | FSPIHD | SUBSPIHD | SPIIO4",
+          "confidence": 1.0
+        },
+        {
+          "number": "39",
+          "name": "GPIO34",
+          "alt_functions": [
+            "FSPICS0",
+            "SUBSPICS0",
+            "SPIIO5"
+          ],
+          "electrical_type": "BIDIR",
+          "bank": "GPIO",
+          "voltage_domain": "VDD_SPI/VDD3P3_CPU",
+          "five_volt_tolerant": null,
+          "strapping_note": null,
+          "evidence_page": 79,
+          "evidence_quote": "39 | GPIO34 | IO | VDD_SPI/VDD3P3_CPU | IE | GPIO34 | FSPICS0 | SUBSPICS0 | SPIIO5",
+          "confidence": 1.0
+        },
+        {
+          "number": "40",
+          "name": "GPIO35",
+          "alt_functions": [
+            "FSPID",
+            "SUBSPID",
+            "SPIIO6"
+          ],
+          "electrical_type": "BIDIR",
+          "bank": "GPIO",
+          "voltage_domain": "VDD_SPI/VDD3P3_CPU",
+          "five_volt_tolerant": null,
+          "strapping_note": null,
+          "evidence_page": 79,
+          "evidence_quote": "40 | GPIO35 | IO | VDD_SPI/VDD3P3_CPU | IE | GPIO35 | FSPID | SUBSPID | SPIIO6",
+          "confidence": 1.0
+        },
+        {
+          "number": "41",
+          "name": "GPIO36",
+          "alt_functions": [
+            "FSPICLK",
+            "SUBSPICLK",
+            "SPIIO7"
+          ],
+          "electrical_type": "BIDIR",
+          "bank": "GPIO",
+          "voltage_domain": "VDD_SPI/VDD3P3_CPU",
+          "five_volt_tolerant": null,
+          "strapping_note": null,
+          "evidence_page": 79,
+          "evidence_quote": "41 | GPIO36 | IO | VDD_SPI/VDD3P3_CPU | IE | GPIO36 | FSPICLK | SUBSPICLK | SPIIO7",
+          "confidence": 1.0
+        },
+        {
+          "number": "42",
+          "name": "GPIO37",
+          "alt_functions": [
+            "FSPIQ",
+            "SUBSPIQ",
+            "SPIDQS"
+          ],
+          "electrical_type": "BIDIR",
+          "bank": "GPIO",
+          "voltage_domain": "VDD_SPI/VDD3P3_CPU",
+          "five_volt_tolerant": null,
+          "strapping_note": null,
+          "evidence_page": 79,
+          "evidence_quote": "42 | GPIO37 | IO | VDD_SPI/VDD3P3_CPU | IE | GPIO37 | FSPIQ | SUBSPIQ | SPIDQS",
+          "confidence": 1.0
+        },
+        {
+          "number": "43",
+          "name": "GPIO38",
+          "alt_functions": [
+            "FSPIWP",
+            "SUBSPIWP"
+          ],
+          "electrical_type": "BIDIR",
+          "bank": "GPIO",
+          "voltage_domain": "VDD3P3_CPU",
+          "five_volt_tolerant": null,
+          "strapping_note": null,
+          "evidence_page": 79,
+          "evidence_quote": "43 | GPIO38 | IO | VDD3P3_CPU | IE | GPIO38 | FSPIWP | SUBSPIWP",
+          "confidence": 1.0
+        },
+        {
+          "number": "44",
+          "name": "MTCK",
+          "alt_functions": [
+            "GPIO39",
+            "CLK_OUT3",
+            "SUBSPICS1"
+          ],
+          "electrical_type": "BIDIR",
+          "bank": "JTAG",
+          "voltage_domain": "VDD3P3_CPU",
+          "five_volt_tolerant": null,
+          "strapping_note": null,
+          "evidence_page": 79,
+          "evidence_quote": "44 | MTCK | IO | VDD3P3_CPU | IE | MTCK | I1 | GPIO39 | I/O/T | CLK_OUT3 | SUBSPICS1",
+          "confidence": 1.0
+        },
+        {
+          "number": "45",
+          "name": "MTDO",
+          "alt_functions": [
+            "GPIO40",
+            "CLK_OUT2"
+          ],
+          "electrical_type": "BIDIR",
+          "bank": "JTAG",
+          "voltage_domain": "VDD3P3_CPU",
+          "five_volt_tolerant": null,
+          "strapping_note": null,
+          "evidence_page": 79,
+          "evidence_quote": "45 | MTDO | IO | VDD3P3_CPU | IE | MTDO | O/T | GPIO40 | I/O/T | CLK_OUT2",
+          "confidence": 1.0
+        },
+        {
+          "number": "46",
+          "name": "VDD3P3_CPU",
+          "alt_functions": [],
+          "electrical_type": "POWER_IN",
+          "bank": "POWER",
+          "voltage_domain": "VDD3P3_CPU",
+          "five_volt_tolerant": null,
+          "strapping_note": null,
+          "evidence_page": 29,
+          "evidence_quote": "46 | VDD3P3_CPU | Input | Digital power domain | Digital IO",
+          "confidence": 1.0
+        },
+        {
+          "number": "47",
+          "name": "MTDI",
+          "alt_functions": [
+            "GPIO41",
+            "CLK_OUT1"
+          ],
+          "electrical_type": "BIDIR",
+          "bank": "JTAG",
+          "voltage_domain": "VDD3P3_CPU",
+          "five_volt_tolerant": null,
+          "strapping_note": null,
+          "evidence_page": 79,
+          "evidence_quote": "47 | MTDI | IO | VDD3P3_CPU | IE | MTDI | I1 | GPIO41 | I/O/T | CLK_OUT1",
+          "confidence": 1.0
+        },
+        {
+          "number": "48",
+          "name": "MTMS",
+          "alt_functions": [
+            "GPIO42"
+          ],
+          "electrical_type": "BIDIR",
+          "bank": "JTAG",
+          "voltage_domain": "VDD3P3_CPU",
+          "five_volt_tolerant": null,
+          "strapping_note": null,
+          "evidence_page": 79,
+          "evidence_quote": "48 | MTMS | IO | VDD3P3_CPU | IE | MTMS | I1 | GPIO42 | I/O/T",
+          "confidence": 1.0
+        },
+        {
+          "number": "49",
+          "name": "U0TXD",
+          "alt_functions": [
+            "GPIO43",
+            "CLK_OUT1"
+          ],
+          "electrical_type": "BIDIR",
+          "bank": "UART",
+          "voltage_domain": "VDD3P3_CPU",
+          "five_volt_tolerant": null,
+          "strapping_note": null,
+          "evidence_page": 79,
+          "evidence_quote": "49 | U0TXD | IO | VDD3P3_CPU | WPU, IE | WPU, IE | U0TXD | O | GPIO43 | I/O/T | CLK_OUT1",
+          "confidence": 1.0
+        },
+        {
+          "number": "50",
+          "name": "U0RXD",
+          "alt_functions": [
+            "GPIO44",
+            "CLK_OUT2"
+          ],
+          "electrical_type": "BIDIR",
+          "bank": "UART",
+          "voltage_domain": "VDD3P3_CPU",
+          "five_volt_tolerant": null,
+          "strapping_note": null,
+          "evidence_page": 79,
+          "evidence_quote": "50 | U0RXD | IO | VDD3P3_CPU | WPU, IE | WPU, IE | U0RXD | I1 | GPIO44 | I/O/T | CLK_OUT2",
+          "confidence": 1.0
+        },
+        {
+          "number": "51",
+          "name": "GPIO45",
+          "alt_functions": [],
+          "electrical_type": "BIDIR",
+          "bank": "GPIO",
+          "voltage_domain": "VDD3P3_CPU",
+          "five_volt_tolerant": null,
+          "strapping_note": "At Reset: WPD, IE",
+          "evidence_page": 79,
+          "evidence_quote": "51 | GPIO45 | IO | VDD3P3_CPU | WPD, IE | WPD, IE | GPIO45 | I/O/T",
+          "confidence": 1.0
+        },
+        {
+          "number": "52",
+          "name": "GPIO46",
+          "alt_functions": [],
+          "electrical_type": "BIDIR",
+          "bank": "GPIO",
+          "voltage_domain": "VDD3P3_CPU",
+          "five_volt_tolerant": null,
+          "strapping_note": "At Reset: WPD, IE",
+          "evidence_page": 79,
+          "evidence_quote": "52 | GPIO46 | IO | VDD3P3_CPU | WPD, IE | WPD, IE | GPIO46 | I/O/T",
+          "confidence": 1.0
+        },
+        {
+          "number": "53",
+          "name": "XTAL_N",
+          "alt_functions": [],
+          "electrical_type": "CLOCK",
+          "bank": "CLOCK",
+          "voltage_domain": null,
+          "five_volt_tolerant": null,
+          "strapping_note": null,
+          "evidence_page": 79,
+          "evidence_quote": "53 | XTAL_N | Analog",
+          "confidence": 1.0
+        },
+        {
+          "number": "54",
+          "name": "XTAL_P",
+          "alt_functions": [],
+          "electrical_type": "CLOCK",
+          "bank": "CLOCK",
+          "voltage_domain": null,
+          "five_volt_tolerant": null,
+          "strapping_note": null,
+          "evidence_page": 79,
+          "evidence_quote": "54 | XTAL_P | Analog",
+          "confidence": 1.0
+        },
+        {
+          "number": "55",
+          "name": "VDDA",
+          "alt_functions": [],
+          "electrical_type": "POWER_IN",
+          "bank": "POWER",
+          "voltage_domain": "VDDA",
+          "five_volt_tolerant": null,
+          "strapping_note": null,
+          "evidence_page": 29,
+          "evidence_quote": "55 | VDDA | Input | Analog power domain",
+          "confidence": 1.0
+        },
+        {
+          "number": "56",
+          "name": "VDDA",
+          "alt_functions": [],
+          "electrical_type": "POWER_IN",
+          "bank": "POWER",
+          "voltage_domain": "VDDA",
+          "five_volt_tolerant": null,
+          "strapping_note": null,
+          "evidence_page": 29,
+          "evidence_quote": "56 | VDDA | Input | Analog power domain",
+          "confidence": 1.0
+        },
+        {
+          "number": "57",
+          "name": "GND",
+          "alt_functions": [],
+          "electrical_type": "GND",
+          "bank": "POWER",
+          "voltage_domain": "GND",
+          "five_volt_tolerant": null,
+          "strapping_note": null,
+          "evidence_page": 29,
+          "evidence_quote": "57 | GND | External ground connection (EPAD)",
+          "confidence": 1.0
+        }
+      ]
+    },
+    "rules": {
+      "decoupling_rules": [],
+      "diff_pair_rules": [],
+      "power_track_rules": [],
+      "thermal_via_rule": null,
+      "keepout_rules": [],
+      "strapping_rules": [
+        {
+          "pin_number": "5",
+          "pin_name": "GPIO0",
+          "default_state": "Weak pull-up (bit value 1)",
+          "pull_resistor_ohm": 10000.0,
+          "evidence_page": 32,
+          "quote": "GPIO0 | Weak pull-up | 1"
+        },
+        {
+          "pin_number": "8",
+          "pin_name": "GPIO3",
+          "default_state": "Floating",
+          "pull_resistor_ohm": 10000.0,
+          "evidence_page": 32,
+          "quote": "GPIO3 | Floating | –"
+        },
+        {
+          "pin_number": "51",
+          "pin_name": "GPIO45",
+          "default_state": "Weak pull-down (bit value 0)",
+          "pull_resistor_ohm": 10000.0,
+          "evidence_page": 32,
+          "quote": "GPIO45 | Weak pull-down | 0"
+        },
+        {
+          "pin_number": "52",
+          "pin_name": "GPIO46",
+          "default_state": "Weak pull-down (bit value 0)",
+          "pull_resistor_ohm": 10000.0,
+          "evidence_page": 32,
+          "quote": "GPIO46 | Weak pull-down | 0"
+        }
+      ]
+    }
+  },
+  "verification_issues": [
+    {
+      "severity": "WARNING",
+      "code": "V3_ALT_FUNCTION_ORDER_DIFF",
+      "message": "脚 1 复用功能集合与真值存在差异（不阻断）",
+      "category": "pin_table",
+      "subject": "1",
+      "detail": "提取 [] vs 真值 ['RF_ANT']",
+      "suggestion": null,
+      "candidates": [],
+      "evidence_page": null
+    },
+    {
+      "severity": "ERROR",
+      "code": "V3_POWER_OR_TRUTH_CONFLICT",
+      "message": "电源/地或原厂真值冲突：脚 2 提取名 \"VDD3P3\" vs 真值 \"VDD3P3_1\"",
+      "category": "pin_table",
+      "subject": "2",
+      "detail": "electrical_type=POWER_IN",
+      "suggestion": "采用原厂真值名 \"VDD3P3_1\"",
+      "candidates": [],
+      "evidence_page": 29
+    },
+    {
+      "severity": "ERROR",
+      "code": "V3_POWER_OR_TRUTH_CONFLICT",
+      "message": "电源/地或原厂真值冲突：脚 3 提取名 \"VDD3P3\" vs 真值 \"VDD3P3_2\"",
+      "category": "pin_table",
+      "subject": "3",
+      "detail": "electrical_type=POWER_IN",
+      "suggestion": "采用原厂真值名 \"VDD3P3_2\"",
+      "candidates": [],
+      "evidence_page": 29
+    },
+    {
+      "severity": "WARNING",
+      "code": "V3_ALT_FUNCTION_ORDER_DIFF",
+      "message": "脚 4 复用功能集合与真值存在差异（不阻断）",
+      "category": "pin_table",
+      "subject": "4",
+      "detail": "提取 [] vs 真值 ['EN']",
+      "suggestion": null,
+      "candidates": [],
+      "evidence_page": null
+    },
+    {
+      "severity": "WARNING",
+      "code": "V3_ALT_FUNCTION_ORDER_DIFF",
+      "message": "脚 5 复用功能集合与真值存在差异（不阻断）",
+      "category": "pin_table",
+      "subject": "5",
+      "detail": "提取 ['RTC_GPIO0', 'sar_i2c_scl_0'] vs 真值 ['BOOT_MODE', 'RTC_GPIO0']",
+      "suggestion": null,
+      "candidates": [],
+      "evidence_page": null
+    },
+    {
+      "severity": "WARNING",
+      "code": "V3_ALT_FUNCTION_ORDER_DIFF",
+      "message": "脚 6 复用功能集合与真值存在差异（不阻断）",
+      "category": "pin_table",
+      "subject": "6",
+      "detail": "提取 ['ADC1_CH0', 'RTC_GPIO1', 'TOUCH1', 'sar_i2c_sda_0'] vs 真值 ['ADC1_CH0', 'RTC_GPIO1', 'TOUCH1']",
+      "suggestion": null,
+      "candidates": [],
+      "evidence_page": null
+    },
+    {
+      "severity": "WARNING",
+      "code": "V3_ALT_FUNCTION_ORDER_DIFF",
+      "message": "脚 7 复用功能集合与真值存在差异（不阻断）",
+      "category": "pin_table",
+      "subject": "7",
+      "detail": "提取 ['ADC1_CH1', 'RTC_GPIO2', 'TOUCH2', 'sar_i2c_scl_1'] vs 真值 ['ADC1_CH1', 'RTC_GPIO2', 'TOUCH2']",
+      "suggestion": null,
+      "candidates": [],
+      "evidence_page": null
+    },
+    {
+      "severity": "WARNING",
+      "code": "V3_ALT_FUNCTION_ORDER_DIFF",
+      "message": "脚 8 复用功能集合与真值存在差异（不阻断）",
+      "category": "pin_table",
+      "subject": "8",
+      "detail": "提取 ['ADC1_CH2', 'RTC_GPIO3', 'TOUCH3', 'sar_i2c_sda_1'] vs 真值 ['ADC1_CH2', 'RTC_GPIO3', 'TOUCH3']",
+      "suggestion": null,
+      "candidates": [],
+      "evidence_page": null
+    },
+    {
+      "severity": "WARNING",
+      "code": "V3_ALT_FUNCTION_ORDER_DIFF",
+      "message": "脚 13 复用功能集合与真值存在差异（不阻断）",
+      "category": "pin_table",
+      "subject": "13",
+      "detail": "提取 ['ADC1_CH7', 'RTC_GPIO8', 'SUBSPICS1', 'TOUCH8'] vs 真值 ['ADC1_CH7', 'RTC_GPIO8', 'TOUCH8']",
+      "suggestion": null,
+      "candidates": [],
+      "evidence_page": null
+    },
+    {
+      "severity": "WARNING",
+      "code": "V3_ALT_FUNCTION_ORDER_DIFF",
+      "message": "脚 14 复用功能集合与真值存在差异（不阻断）",
+      "category": "pin_table",
+      "subject": "14",
+      "detail": "提取 ['ADC1_CH8', 'FSPIHD', 'RTC_GPIO9', 'SUBSPIHD', 'TOUCH9'] vs 真值 ['ADC1_CH8', 'FSPIHD', 'RTC_GPIO9', 'TOUCH9']",
+      "suggestion": null,
+      "candidates": [],
+      "evidence_page": null
+    },
+    {
+      "severity": "WARNING",
+      "code": "V3_ALT_FUNCTION_ORDER_DIFF",
+      "message": "脚 15 复用功能集合与真值存在差异（不阻断）",
+      "category": "pin_table",
+      "subject": "15",
+      "detail": "提取 ['ADC1_CH9', 'FSPICS0', 'FSPIIO4', 'RTC_GPIO10', 'SUBSPICS0', 'TOUCH10'] vs 真值 ['ADC1_CH9', 'FSPICS0', 'RTC_GPIO10', 'TOUCH10']",
+      "suggestion": null,
+      "candidates": [],
+      "evidence_page": null
+    },
+    {
+      "severity": "WARNING",
+      "code": "V3_ALT_FUNCTION_ORDER_DIFF",
+      "message": "脚 16 复用功能集合与真值存在差异（不阻断）",
+      "category": "pin_table",
+      "subject": "16",
+      "detail": "提取 ['ADC2_CH0', 'FSPID', 'FSPIIO5', 'RTC_GPIO11', 'SUBSPID', 'TOUCH11'] vs 真值 ['ADC2_CH0', 'FSPID', 'RTC_GPIO11', 'TOUCH11']",
+      "suggestion": null,
+      "candidates": [],
+      "evidence_page": null
+    },
+    {
+      "severity": "WARNING",
+      "code": "V3_ALT_FUNCTION_ORDER_DIFF",
+      "message": "脚 17 复用功能集合与真值存在差异（不阻断）",
+      "category": "pin_table",
+      "subject": "17",
+      "detail": "提取 ['ADC2_CH1', 'FSPICLK', 'FSPIIO6', 'RTC_GPIO12', 'SUBSPICLK', 'TOUCH12'] vs 真值 ['ADC2_CH1', 'FSPICLK', 'RTC_GPIO12', 'TOUCH12']",
+      "suggestion": null,
+      "candidates": [],
+      "evidence_page": null
+    },
+    {
+      "severity": "WARNING",
+      "code": "V3_ALT_FUNCTION_ORDER_DIFF",
+      "message": "脚 18 复用功能集合与真值存在差异（不阻断）",
+      "category": "pin_table",
+      "subject": "18",
+      "detail": "提取 ['ADC2_CH2', 'FSPIIO7', 'FSPIQ', 'RTC_GPIO13', 'SUBSPIQ', 'TOUCH13'] vs 真值 ['ADC2_CH2', 'FSPIQ', 'RTC_GPIO13', 'TOUCH13']",
+      "suggestion": null,
+      "candidates": [],
+      "evidence_page": null
+    },
+    {
+      "severity": "WARNING",
+      "code": "V3_ALT_FUNCTION_ORDER_DIFF",
+      "message": "脚 19 复用功能集合与真值存在差异（不阻断）",
+      "category": "pin_table",
+      "subject": "19",
+      "detail": "提取 ['ADC2_CH3', 'FSPIDQS', 'FSPIWP', 'RTC_GPIO14', 'SUBSPIWP', 'TOUCH14'] vs 真值 ['ADC2_CH3', 'FSPIWP', 'RTC_GPIO14', 'TOUCH14']",
+      "suggestion": null,
+      "candidates": [],
+      "evidence_page": null
+    },
+    {
+      "severity": "WARNING",
+      "code": "V3_ALT_FUNCTION_ORDER_DIFF",
+      "message": "脚 21 复用功能集合与真值存在差异（不阻断）",
+      "category": "pin_table",
+      "subject": "21",
+      "detail": "提取 ['ADC2_CH4', 'GPIO15', 'RTC_GPIO15', 'U0RTS'] vs 真值 ['ADC2_CH4', 'GPIO15', 'RTC_GPIO15']",
+      "suggestion": null,
+      "candidates": [],
+      "evidence_page": null
+    },
+    {
+      "severity": "WARNING",
+      "code": "V3_ALT_FUNCTION_ORDER_DIFF",
+      "message": "脚 22 复用功能集合与真值存在差异（不阻断）",
+      "category": "pin_table",
+      "subject": "22",
+      "detail": "提取 ['ADC2_CH5', 'GPIO16', 'RTC_GPIO16', 'U0CTS'] vs 真值 ['ADC2_CH5', 'GPIO16', 'RTC_GPIO16']",
+      "suggestion": null,
+      "candidates": [],
+      "evidence_page": null
+    },
+    {
+      "severity": "WARNING",
+      "code": "V3_ALT_FUNCTION_ORDER_DIFF",
+      "message": "脚 24 复用功能集合与真值存在差异（不阻断）",
+      "category": "pin_table",
+      "subject": "24",
+      "detail": "提取 ['ADC2_CH7', 'CLK_OUT3', 'RTC_GPIO18', 'U1RXD'] vs 真值 ['ADC2_CH7', 'RTC_GPIO18', 'U1RXD']",
+      "suggestion": null,
+      "candidates": [],
+      "evidence_page": null
+    },
+    {
+      "severity": "WARNING",
+      "code": "V3_ALT_FUNCTION_ORDER_DIFF",
+      "message": "脚 25 复用功能集合与真值存在差异（不阻断）",
+      "category": "pin_table",
+      "subject": "25",
+      "detail": "提取 ['ADC2_CH8', 'CLK_OUT2', 'RTC_GPIO19', 'U1RTS', 'USB_D-'] vs 真值 ['ADC2_CH8', 'RTC_GPIO19', 'USB_D-']",
+      "suggestion": null,
+      "candidates": [],
+      "evidence_page": null
+    },
+    {
+      "severity": "WARNING",
+      "code": "V3_ALT_FUNCTION_ORDER_DIFF",
+      "message": "脚 26 复用功能集合与真值存在差异（不阻断）",
+      "category": "pin_table",
+      "subject": "26",
+      "detail": "提取 ['ADC2_CH9', 'CLK_OUT1', 'RTC_GPIO20', 'U1CTS', 'USB_D+'] vs 真值 ['ADC2_CH9', 'RTC_GPIO20', 'USB_D+']",
+      "suggestion": null,
+      "candidates": [],
+      "evidence_page": null
+    },
+    {
+      "severity": "WARNING",
+      "code": "V3_ALT_FUNCTION_ORDER_DIFF",
+      "message": "脚 29 复用功能集合与真值存在差异（不阻断）",
+      "category": "pin_table",
+      "subject": "29",
+      "detail": "提取 [] vs 真值 ['SPI_PWR']",
+      "suggestion": null,
+      "candidates": [],
+      "evidence_page": null
+    },
+    {
+      "severity": "WARNING",
+      "code": "V3_ALT_FUNCTION_ORDER_DIFF",
+      "message": "脚 36 复用功能集合与真值存在差异（不阻断）",
+      "category": "pin_table",
+      "subject": "36",
+      "detail": "提取 ['GPIO48', 'SPICLK_N_DIFF', 'SUBSPICLK_N_DIFF'] vs 真值 ['GPIO48', 'SUBSPICLK_N_DIFF']",
+      "suggestion": null,
+      "candidates": [],
+      "evidence_page": null
+    },
+    {
+      "severity": "WARNING",
+      "code": "V3_ALT_FUNCTION_ORDER_DIFF",
+      "message": "脚 37 复用功能集合与真值存在差异（不阻断）",
+      "category": "pin_table",
+      "subject": "37",
+      "detail": "提取 ['GPIO47', 'SPICLK_P_DIFF', 'SUBSPICLK_P_DIFF'] vs 真值 ['GPIO47', 'SUBSPICLK_P_DIFF']",
+      "suggestion": null,
+      "candidates": [],
+      "evidence_page": null
+    },
+    {
+      "severity": "WARNING",
+      "code": "V3_ALT_FUNCTION_ORDER_DIFF",
+      "message": "脚 38 复用功能集合与真值存在差异（不阻断）",
+      "category": "pin_table",
+      "subject": "38",
+      "detail": "提取 ['FSPIHD', 'SPIIO4', 'SUBSPIHD'] vs 真值 ['FSPIHD', 'SPIIO4']",
+      "suggestion": null,
+      "candidates": [],
+      "evidence_page": null
+    },
+    {
+      "severity": "WARNING",
+      "code": "V3_ALT_FUNCTION_ORDER_DIFF",
+      "message": "脚 39 复用功能集合与真值存在差异（不阻断）",
+      "category": "pin_table",
+      "subject": "39",
+      "detail": "提取 ['FSPICS0', 'SPIIO5', 'SUBSPICS0'] vs 真值 ['FSPICS0', 'SPIIO5']",
+      "suggestion": null,
+      "candidates": [],
+      "evidence_page": null
+    },
+    {
+      "severity": "WARNING",
+      "code": "V3_ALT_FUNCTION_ORDER_DIFF",
+      "message": "脚 40 复用功能集合与真值存在差异（不阻断）",
+      "category": "pin_table",
+      "subject": "40",
+      "detail": "提取 ['FSPID', 'SPIIO6', 'SUBSPID'] vs 真值 ['FSPID', 'SPIIO6']",
+      "suggestion": null,
+      "candidates": [],
+      "evidence_page": null
+    },
+    {
+      "severity": "WARNING",
+      "code": "V3_ALT_FUNCTION_ORDER_DIFF",
+      "message": "脚 41 复用功能集合与真值存在差异（不阻断）",
+      "category": "pin_table",
+      "subject": "41",
+      "detail": "提取 ['FSPICLK', 'SPIIO7', 'SUBSPICLK'] vs 真值 ['FSPICLK', 'SPIIO7']",
+      "suggestion": null,
+      "candidates": [],
+      "evidence_page": null
+    },
+    {
+      "severity": "WARNING",
+      "code": "V3_ALT_FUNCTION_ORDER_DIFF",
+      "message": "脚 42 复用功能集合与真值存在差异（不阻断）",
+      "category": "pin_table",
+      "subject": "42",
+      "detail": "提取 ['FSPIQ', 'SPIDQS', 'SUBSPIQ'] vs 真值 ['FSPIQ', 'SPIDQS']",
+      "suggestion": null,
+      "candidates": [],
+      "evidence_page": null
+    },
+    {
+      "severity": "WARNING",
+      "code": "V3_ALT_FUNCTION_ORDER_DIFF",
+      "message": "脚 43 复用功能集合与真值存在差异（不阻断）",
+      "category": "pin_table",
+      "subject": "43",
+      "detail": "提取 ['FSPIWP', 'SUBSPIWP'] vs 真值 ['FSPIWP']",
+      "suggestion": null,
+      "candidates": [],
+      "evidence_page": null
+    },
+    {
+      "severity": "WARNING",
+      "code": "V3_ALT_FUNCTION_ORDER_DIFF",
+      "message": "脚 44 复用功能集合与真值存在差异（不阻断）",
+      "category": "pin_table",
+      "subject": "44",
+      "detail": "提取 ['CLK_OUT3', 'GPIO39', 'SUBSPICS1'] vs 真值 ['CLK_OUT3', 'GPIO39']",
+      "suggestion": null,
+      "candidates": [],
+      "evidence_page": null
+    },
+    {
+      "severity": "WARNING",
+      "code": "V3_ALT_FUNCTION_ORDER_DIFF",
+      "message": "脚 51 复用功能集合与真值存在差异（不阻断）",
+      "category": "pin_table",
+      "subject": "51",
+      "detail": "提取 [] vs 真值 ['VDD_SPI_SEL']",
+      "suggestion": null,
+      "candidates": [],
+      "evidence_page": null
+    },
+    {
+      "severity": "WARNING",
+      "code": "V3_ALT_FUNCTION_ORDER_DIFF",
+      "message": "脚 52 复用功能集合与真值存在差异（不阻断）",
+      "category": "pin_table",
+      "subject": "52",
+      "detail": "提取 [] vs 真值 ['ROM_LOG_CTRL']",
+      "suggestion": null,
+      "candidates": [],
+      "evidence_page": null
+    },
+    {
+      "severity": "WARNING",
+      "code": "V3_ALT_FUNCTION_ORDER_DIFF",
+      "message": "脚 53 复用功能集合与真值存在差异（不阻断）",
+      "category": "pin_table",
+      "subject": "53",
+      "detail": "提取 [] vs 真值 ['XTAL_40M_N']",
+      "suggestion": null,
+      "candidates": [],
+      "evidence_page": null
+    },
+    {
+      "severity": "WARNING",
+      "code": "V3_ALT_FUNCTION_ORDER_DIFF",
+      "message": "脚 54 复用功能集合与真值存在差异（不阻断）",
+      "category": "pin_table",
+      "subject": "54",
+      "detail": "提取 [] vs 真值 ['XTAL_40M_P']",
+      "suggestion": null,
+      "candidates": [],
+      "evidence_page": null
+    },
+    {
+      "severity": "ERROR",
+      "code": "V3_POWER_OR_TRUTH_CONFLICT",
+      "message": "电源/地或原厂真值冲突：脚 55 提取名 \"VDDA\" vs 真值 \"VDDA_1\"",
+      "category": "pin_table",
+      "subject": "55",
+      "detail": "electrical_type=POWER_IN",
+      "suggestion": "采用原厂真值名 \"VDDA_1\"",
+      "candidates": [],
+      "evidence_page": 29
+    },
+    {
+      "severity": "ERROR",
+      "code": "V3_POWER_OR_TRUTH_CONFLICT",
+      "message": "电源/地或原厂真值冲突：脚 56 提取名 \"VDDA\" vs 真值 \"VDDA_2\"",
+      "category": "pin_table",
+      "subject": "56",
+      "detail": "electrical_type=POWER_IN",
+      "suggestion": "采用原厂真值名 \"VDDA_2\"",
+      "candidates": [],
+      "evidence_page": 29
+    },
+    {
+      "severity": "WARNING",
+      "code": "V3_ALT_FUNCTION_ORDER_DIFF",
+      "message": "脚 57 复用功能集合与真值存在差异（不阻断）",
+      "category": "pin_table",
+      "subject": "57",
+      "detail": "提取 [] vs 真值 ['EPAD_GND']",
+      "suggestion": null,
+      "candidates": [],
+      "evidence_page": null
+    }
+  ],
+  "ingest_summary": {
+    "channel_b_mode": "ground_truth",
+    "channel_b_verified_pins": 57,
+    "channel_b_total_pins": 57,
+    "channel_b_coverage": 1.0,
+    "validation_retries_used": {
+      "stage1_pins": 0,
+      "stage2_package": 0,
+      "stage3_rules": 0
+    },
+    "source_raw_archive": "benchmarks/results/subscription_raw_outputs/gemini-neon/"
+  },
+  "metrics": {
+    "prompt_tokens": "订阅端不可计量",
+    "completion_tokens": "订阅端不可计量",
+    "total_tokens": "订阅端不可计量",
+    "stage1_elapsed_s": 333.2,
+    "stage2_elapsed_s": 45.2,
+    "stage3_elapsed_s": 32.8,
+    "stage_sum_elapsed_s": 411.2,
+    "elapsed_s": 411.2
+  },
+  "error": "",
+  "recorded_at_utc": "2026-12-30T05:04:51Z"
+}

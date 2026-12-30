@@ -12,7 +12,7 @@
 | **current_phase** | `Phase 6` | 当前唯一允许执行的阶段（严禁跨阶段执行） |
 | **status** | `WAITING_STRONG_REVIEW` | 取值：`READY_FOR_WEAK_MODEL` / `WAITING_STRONG_REVIEW` / `FIX_REQUIRED` / `ALL_DONE` |
 | **last_updated_by** | `StrongModel` | 最后更新角色（`StrongModel` / `WeakModel`） |
-| **last_updated_at** | `2026-12-30 11:15` | 最后更新时间 |
+| **last_updated_at** | `2026-12-30 13:08` | 最后更新时间 |
 | **workspace_root** | `D:\Projects\HardwareAgent` | 唯一合法工作区（严禁在外部新建项目目录） |
 
 ---
@@ -28,7 +28,7 @@
 | **Phase 3** | 嘉立创 EDA 4.1.140 原生格式发射器、规则注入与真机 CLI 校验 | `APPROVED` | `48a98c1` | 2026-12-29 10:00 |
 | **Phase 4** | PDF 定向定位 + 双通道 LLM 提取引擎 + 完整端到端 CLI | `APPROVED` | `1a5b61d` | 2026-12-29 12:25 |
 | **Phase 5** | 单文件交互式 SVG/HTML 审查看板 + 4 大公开测试案例 + `SKILL.md` | `APPROVED` | `c28d2ea` | 2026-12-29 16:08 |
-| **Phase 6** | 多厂商大模型横向实测矩阵、文档终稿与赛事打包交付 | `WAITING_STRONG_REVIEW`（四审全部整改 + 第 3 轮真实原厂 PDF 实测 + 全量 275 项真机门禁已提交推送；GLM/Gemini 待补槽位已按用户确认同步为 `glm-5.3-flash` / `gemini-neon`，仅余二者订阅验证与演示视频占位，暂不标 `ALL_DONE`） | `9792093` | — |
+| **Phase 6** | 多厂商大模型横向实测矩阵、文档终稿与赛事打包交付 | `WAITING_STRONG_REVIEW`（四审全部整改 + 4/4 厂商真实原厂 PDF 同口径实测归档 [GPT/DeepSeek 中转 + GLM/Gemini 账号订阅] + 全量 275 项门禁完成；仅余演示视频链接占位，保持 `WAITING_STRONG_REVIEW`，不自标 `ALL_DONE`） | `9792093`（订阅回填待审后提交） | — |
 
 ---
 
@@ -915,3 +915,14 @@
      - `ruff check`：`All checks passed!`；本机完整 `pytest -q`：**`275 passed, 0 failed, 0 skipped`（`76.10s`）**；无客户端仿真：**`266 passed, 9 skipped, 0 failed`**；`case04/run.ps1`：PASS；`lceda-pro session list`：`non_closed = 0`；
      - `ACCEPTANCE.md`（§一/§二/§三/§四）与 `README.md`（§十一/§十二/§十三）已同步为第 3 轮真实实测结果，未达标项如实标 `PARTIAL`/`FAIL`；
      - 已按用户 2026-12-30 确认，将 GLM / Gemini 待补订阅槽位模型名同步为 **`glm-5.3-flash`** / **`gemini-neon`**（覆盖 `models.example.yaml`、`models.yaml`、`run_matrix.py`、`frozen_protocol.json`、`matrix_results.json`、`matrix_summary.md`、`ACCEPTANCE.md`、`README.md`），并经用户明确授权执行本批整改与实测归档的 `git commit` + `push`（仍未标 `ALL_DONE`，待补齐 `glm-5.3-flash` / `gemini-neon` 订阅验证与演示视频链接）。
+- **四厂商完整矩阵收口：GLM / Gemini 账号订阅原始输出同口径回填（2026-12-30 13:08，状态保持 `WAITING_STRONG_REVIEW`，不自标 `ALL_DONE`）**：
+  1. **【输入冻结校验 & 原始输出原样归档】**：
+     - 校验 `D:\Projects\HardwareAgent-text\protocol_frozen.json` 全部 18 个冻结输入文件（3 份真实 PDF + 3 个系统提示词 + 3 个 JSON Schema + 9 个用户提示词）SHA-256 100% 匹配（`PACK_INTEGRITY_OK`）；
+     - 零修改、零挑拣原样拷贝两家原始输出至 `benchmarks/results/subscription_raw_outputs/glm-5.3-flash/`（14 文件，含 `bq25895` Stage 2 `attempt1_failed` 留档）与 `benchmarks/results/subscription_raw_outputs/gemini-neon/`（13 文件），并写出逐案例评分记录至 `benchmarks/results/raw_runs/{glm-5.3-flash,gemini-neon}/`。
+  2. **【与 GPT/DeepSeek 100% 同口径实测结果（Token 严格标“订阅端不可计量”）】**：
+     - **`gemini-neon`**（Google Gemini · **账号订阅**）：**3/3 通过 Pydantic 严格校验跑完**——STM32 `87.5%` / `0.4 mm` / 规则 `0.0%` / 通道 B `1.0` / `387.3s`；ESP32-S3 `92.98%` / `0.05 mm` / 规则 `16.67%` / 通道 B `1.0` / `411.2s`；BQ25895 `64.0%` / `0.3 mm` / 规则 `16.67%` / 通道 B `0.96` / `370.1s`；综合引脚 **`81.49%`**、尺寸最大误差 **`0.4 mm`**、**规则召回 `11.11%`（四家唯一非零）**、L1 拦截率 **`100.0%`**、`false_pass_count = 0`、均值耗时 **`389.53 s`**；
+     - **`glm-5.3-flash`**（智谱 AI · **账号订阅**）：STM32 **`87.5%`** / `0.4 mm` / 规则 `0.0%` / 通道 B `1.0` / L1 `100.0%` / `0` 假绿 / `1011.0s`；ESP32-S3（`1461.0s`）与 BQ25895（`1054.0s`）因 Stage 2 返回 `has_exposed_pad=True` 而 `epad_x/epad_y=None` 未通过 `PackageDimsIR.model_validate()`，按同口径如实计 `EXTRACTION_ERROR`（Exit `2`）；墙钟均值 **`1175.33 s`**（三阶段纯推理均值 `1009.93 s`）。
+  3. **【全文档同步与状态锁】**：
+     - `benchmarks/run_matrix.py` 扩展 `render_matrix_markdown()` 支持 `EVALUATED_SUBSCRIPTION` / `账号订阅` / `订阅端不可计量`；
+     - `matrix_results.json`、`matrix_summary.md`、`frozen_protocol.json`、`models.example.yaml`、`ACCEPTANCE.md`、`README.md`、`PROJECT_STATE.md` 均已同步为 4/4 厂商完整实测，删除全部“待补”表述；
+     - **保持 `status = WAITING_STRONG_REVIEW`，严禁自标 `ALL_DONE`**（演示视频链接仍占位；暂未 commit/push）。
