@@ -3,11 +3,18 @@
 from __future__ import annotations
 
 import json
+import logging
 
-from pinseal.ingest.llm_client import LLMCallMetrics, OpenAICompatibleClient
+from pinseal.ingest.llm_client import (
+    LLMCallMetrics,
+    OpenAICompatibleClient,
+    compact_json_schema,
+)
 from pinseal.ingest.pdf_locator import LocatedPage, format_pages_for_prompt
 from pinseal.models import PackageDimsIR
 from pinseal.models.ir import DensityLevel
+
+_LOG = logging.getLogger(__name__)
 
 _PACKAGE_SYSTEM_PROMPT = (
     "You are an IPC-7351B packaging engineer extracting package mechanical dimensions in millimeters (mm).\n"
@@ -17,7 +24,8 @@ _PACKAGE_SYSTEM_PROMPT = (
     "3. For QFN/DFN (no-lead packages), span_x equals body_x and span_y equals body_y.\n"
     "4. If the package has an exposed thermal pad (EPAD), set has_exposed_pad=true and provide epad_x & epad_y.\n"
     "5. Provide pins_per_side as [left, bottom, right, top] summing to pin_count (SOIC/HTSSOP: [N/2, 0, N/2, 0]).\n"
-    "6. Always record the exact `evidence_page` (>= 1) from the datasheet."
+    "6. Always record the exact `evidence_page` (>= 1) from the datasheet.\n"
+    "7. NEVER guess missing EPAD dimensions if the provided text has no numeric mechanical drawing."
 )
 
 
@@ -33,14 +41,20 @@ def extract_package_dims(
     """从定位出的机械尺寸页提取 PackageDimsIR（严格 Pydantic v2 校验）。"""
     if not pages:
         raise ValueError("未定位到任何封装机械尺寸页（package_pages 为空），无法提取 PackageDimsIR")
-    schema = PackageDimsIR.model_json_schema()
+    vec_pages = [p.page_number for p in pages if p.is_vector_or_image_only]
+    if vec_pages and not use_images:
+        _LOG.warning(
+            "检测到无文字层矢量机械图页 %s，但未启用 VLM（use_images=False）；建议启用 --use-vlm 视觉读图，严禁猜填 EPAD 尺寸。",
+            vec_pages,
+        )
+    schema = compact_json_schema(PackageDimsIR.model_json_schema())
     user_prompt = (
         f"Target chip: {chip_name}\n"
         f"Target package: {package_name}\n"
         f"Preferred IPC density_level: {density_level}\n"
-        f"JSON Schema:\n{json.dumps(schema, ensure_ascii=False)}\n\n"
+        f"JSON Schema:\n{json.dumps(schema, ensure_ascii=False, separators=(',', ':'))}\n\n"
         "<datasheet_excerpt>\n"
-        f"{format_pages_for_prompt(pages, max_chars=25_000)}\n"
+        f"{format_pages_for_prompt(pages, max_chars=18_000)}\n"
         "</datasheet_excerpt>"
     )
     images = (

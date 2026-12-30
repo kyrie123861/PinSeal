@@ -18,7 +18,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
-from pinseal.ingest.llm_client import LLMCallMetrics, OpenAICompatibleClient
+from pinseal.ingest.llm_client import (
+    LLMCallMetrics,
+    OpenAICompatibleClient,
+    compact_json_schema,
+)
 from pinseal.ingest.pdf_locator import LocatedPage, format_pages_for_prompt
 from pinseal.models import PinTableIR
 from pinseal.verifier.truth_adapters import (
@@ -284,13 +288,13 @@ def extract_pins_channel_a(
     """通道 A：LLM 基于定位出的引脚定义页提取规范化 PinTableIR（含 ValidationError 重试闭环）。"""
     if not pages:
         raise ValueError("未定位到任何引脚定义页（pinout_pages 为空），无法执行通道 A 提取")
-    schema = PinTableIR.model_json_schema()
+    schema = compact_json_schema(PinTableIR.model_json_schema())
     user_prompt = (
         f"Target chip: {chip_name}\n"
         f"Target package: {package_name}\n"
-        f"JSON Schema:\n{json.dumps(schema, ensure_ascii=False)}\n\n"
+        f"JSON Schema:\n{json.dumps(schema, ensure_ascii=False, separators=(',', ':'))}\n\n"
         "<datasheet_excerpt>\n"
-        f"{format_pages_for_prompt(pages, max_chars=50_000)}\n"
+        f"{format_pages_for_prompt(pages, max_chars=36_000)}\n"
         "</datasheet_excerpt>"
     )
     return client.complete_model(

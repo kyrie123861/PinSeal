@@ -62,7 +62,12 @@ from pinseal.solvers.stencil_thermal import (
     solve_thermal_vias,
 )
 from pinseal.solvers.symbol_partition import build_symbol_layout
-from pinseal.verifier.cross_check import cross_check
+from pinseal.verifier.cross_check import (
+    EPAD_NUM_ALIASES,
+    cross_check,
+    is_indexed_rail_alias,
+    normalize_pin_name,
+)
 
 # ---------------------------------------------------------------- 密钥与隐私路径脱敏
 # 三审 H3a：全仓统一使用 ``pinseal.security`` 公共脱敏模块（覆盖环境变量密钥、
@@ -379,10 +384,10 @@ def generate_synthetic_benchmark_pdf(
         "Package information — LQFP-48 Mechanical data (Dimensions in mm)\n"
         "Recommended land pattern and seating plane for LQFP-48_7x7mm_P0.5mm.\n"
         "Symbol   MIN    NOM    MAX\n"
-        "D        8.40   8.60   8.80\n"
-        "E        8.40   8.60   8.80\n"
-        "D1       6.90   7.00   7.10\n"
-        "E1       6.90   7.00   7.10\n"
+        "D        8.80   9.00   9.20\n"
+        "E        8.80   9.00   9.20\n"
+        "D1       6.80   7.00   7.20\n"
+        "E1       6.80   7.00   7.20\n"
         "e        --     0.50   --\n"
         "b        0.17   0.22   0.27\n"
         "L        0.45   0.60   0.75\n",
@@ -789,15 +794,38 @@ def probe_model_identity(
 
 
 def _compute_pin_accuracy(extracted: ChipSpecIR, expected: ChipSpecIR) -> float:
-    """计算引脚提取准确率：对重复脚号不计分，且分母取 max(期望脚数, 实提脚数) 防冗余幻觉脚得 100%。"""
-    exp_map = {p.number.strip(): p.name.strip().upper() for p in expected.pin_table.pins}
-    ext_counts = Counter(p.number.strip() for p in extracted.pin_table.pins)
+    """计算引脚提取准确率（与 cross_check 共享同一安全归一函数）：
+
+    - 对重复脚号不计分，分母取 max(期望脚数, 实提脚数) 防冗余幻觉脚得 100%；
+    - 统一使用 ``normalize_pin_name``（破折号归一）与 ``is_indexed_rail_alias``（纯数字后缀安全归一）；
+    - 若预期有 EPAD 且实提仅含唯一 EPAD 别名（未同时出现预期编号），单向对齐计分。
+    """
+    exp_map = {p.number.strip(): p.name.strip() for p in expected.pin_table.pins}
+    ext_nums = [p.number.strip() for p in extracted.pin_table.pins]
+    ext_counts = Counter(ext_nums)
+
+    epad_alias: str | None = None
+    epad_num = ""
+    if expected.package.has_exposed_pad:
+        epad_num = (expected.package.epad_pin_number or str(expected.package.pin_count + 1)).strip()
+        if epad_num not in ext_counts:
+            hits = [n for n in ext_counts if n.upper() in EPAD_NUM_ALIASES]
+            if len(hits) == 1:
+                epad_alias = hits[0]
+
     matched = 0
     for p in extracted.pin_table.pins:
         num = p.number.strip()
         if ext_counts[num] != 1:
             continue
-        if exp_map.get(num) == p.name.strip().upper():
+        lookup_num = epad_num if (epad_alias is not None and num == epad_alias) else num
+        exp_name = exp_map.get(lookup_num)
+        if exp_name is None:
+            continue
+        if (
+            normalize_pin_name(p.name).upper() == normalize_pin_name(exp_name).upper()
+            or is_indexed_rail_alias(p.name, exp_name)
+        ):
             matched += 1
     denom = max(1, len(exp_map), len(extracted.pin_table.pins))
     return round(100.0 * matched / denom, 2)

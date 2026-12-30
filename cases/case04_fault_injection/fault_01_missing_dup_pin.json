@@ -9,24 +9,24 @@
     "epad_pin_number": null,
     "pitch_mm": 0.5,
     "body_x": {
-      "min_mm": 6.9,
+      "min_mm": 6.8,
       "nom_mm": 7.0,
-      "max_mm": 7.1
+      "max_mm": 7.2
     },
     "body_y": {
-      "min_mm": 6.9,
+      "min_mm": 6.8,
       "nom_mm": 7.0,
-      "max_mm": 7.1
+      "max_mm": 7.2
     },
     "span_x": {
-      "min_mm": 8.4,
-      "nom_mm": 8.6,
-      "max_mm": 8.8
+      "min_mm": 8.8,
+      "nom_mm": 9.0,
+      "max_mm": 9.2
     },
     "span_y": {
-      "min_mm": 8.4,
-      "nom_mm": 8.6,
-      "max_mm": 8.8
+      "min_mm": 8.8,
+      "nom_mm": 9.0,
+      "max_mm": 9.2
     },
     "lead_width": {
       "min_mm": 0.17,
@@ -47,7 +47,7 @@
       12
     ],
     "density_level": "B",
-    "evidence_page": 176
+    "evidence_page": 171
   },
   "pin_table": {
     "pin_count_total": 48,

@@ -70,6 +70,11 @@ _PIN_ROW_LINE_RE = re.compile(
     re.MULTILINE,
 )
 _CONTINUED_RE = re.compile(r"\(\s*continued\s*\)|\btable\s+\d+.*continued\b|\bcont\.\s*\)", re.IGNORECASE)
+_VECTOR_ANCHOR_RE = re.compile(
+    r"\b(?:generic\s+package\s+view|package\s+outline|mechanical\s+data"
+    r"|packaging\s+information)\b|^\s*7\s+packaging\b",
+    re.IGNORECASE | re.MULTILINE,
+)
 _ANY_PKG_TOKEN_RE = re.compile(
     r"(?<![A-Za-z0-9])(U?F?QFPN?|L?QFP|W?QFN|DFN|SOIC|HTSSOP|TSSOP|WLCSP|TFBGA|UFBGA|BGA)[\s\-_]*(\d+)(?![A-Za-z0-9])",
     re.IGNORECASE,
@@ -88,6 +93,7 @@ class LocatedPage:
     text: str = ""
     tables: list[list[list[str]]] = field(default_factory=list)
     image_path: Path | None = None
+    is_vector_or_image_only: bool = False
 
 
 @dataclass
@@ -107,12 +113,18 @@ class LocatedDatasheet:
         """粗略输入 Token 估算（/4 基线，供单芯片 ≤ 30k tokens 预算审计）。"""
         return max(1, self.total_chars // 4) if self.total_chars > 0 else 0
 
+    @property
+    def vector_only_package_pages(self) -> list[int]:
+        """无文字层的高矢量/纯图像机械图页码清单（供 CLI/HTML 报告提示启用 --use-vlm）。"""
+        return [p.page_number for p in self.package_pages if p.is_vector_or_image_only]
+
     def summary(self) -> dict:
         return {
             "pdf_path": str(self.pdf_path).replace("\\", "/"),
             "total_pages": self.total_pages,
             "pinout_pages": [p.page_number for p in self.pinout_pages],
             "package_pages": [p.page_number for p in self.package_pages],
+            "vector_only_package_pages": self.vector_only_package_pages,
             "rule_pages": [p.page_number for p in self.rule_pages],
             "rendered_images": {str(k): str(v).replace("\\", "/")
                                 for k, v in self.rendered_images.items()},
@@ -319,7 +331,7 @@ def locate_datasheet_pages(
     pdf_path: Path,
     *,
     package_hint: str = "",
-    max_pinout_pages: int = 16,
+    max_pinout_pages: int = 12,
     max_package_pages: int = 4,
     max_rule_pages: int = 6,
     min_score: float = 4.0,
@@ -337,14 +349,29 @@ def locate_datasheet_pages(
     package_scores: list[tuple[int, float, list[str]]] = []
     rule_scores: list[tuple[int, float, list[str]]] = []
     pkg_score_by_page: dict[int, float] = {}
+    vector_only_nums: set[int] = set()
 
     with fitz.open(pdf_path) as doc:
         total_pages = len(doc)
         page_texts: dict[int, str] = {}
+        page_drawings: dict[int, int] = {}
+        page_images: dict[int, int] = {}
         for idx in range(total_pages):
             page_num = idx + 1
-            text = doc[idx].get_text("text") or ""
+            page = doc[idx]
+            text = page.get_text("text") or ""
             page_texts[page_num] = text
+            stripped_len = len(text.strip())
+            # 仅对短文本候选页统计矢量图元与图片数量（避免对 200 页正文全扫开销）
+            if stripped_len < 120:
+                try:
+                    page_drawings[page_num] = len(page.get_drawings())
+                except (RuntimeError, ValueError, TypeError):
+                    page_drawings[page_num] = 0
+                try:
+                    page_images[page_num] = len(page.get_images())
+                except (RuntimeError, ValueError, TypeError):
+                    page_images[page_num] = 0
 
             ps, pm = _score_page(text, _PINOUT_PATTERNS, package_hint=package_hint, category="pinout")
             ks, km = _score_page(text, _PACKAGE_PATTERNS, package_hint=package_hint, category="package")
@@ -353,6 +380,22 @@ def locate_datasheet_pages(
             package_scores.append((page_num, ks, km))
             rule_scores.append((page_num, rs, rm))
             pkg_score_by_page[page_num] = ks
+
+        # 识别机械图锚点页后紧随的连续无文字层高矢量/纯图像页（最多向后看 4 页）
+        for page_num in range(1, total_pages + 1):
+            txt = page_texts[page_num]
+            if _is_toc_page(txt) or not _VECTOR_ANCHOR_RE.search(txt):
+                continue
+            for offset in range(1, 5):
+                nxt = page_num + offset
+                if nxt > total_pages:
+                    break
+                if len(page_texts[nxt].strip()) >= 120:
+                    break
+                if page_drawings.get(nxt, 0) >= 20 or page_images.get(nxt, 0) >= 1:
+                    vector_only_nums.add(nxt)
+                else:
+                    break
 
         pinout_sel = _select_top_k(pinout_scores, top_k=max_pinout_pages, min_score=min_score)
         pinout_sel = _recall_pinout_continuations(
@@ -365,22 +408,42 @@ def locate_datasheet_pages(
             package_sel = [
                 item for item in package_sel if "other_package_discounted" not in item[2]
             ]
+        # 召回无文字层矢量/图像机械图页，确保不被普通正文页挤出 max_package_pages
+        if vector_only_nums:
+            existing_pkg = {p for p, _, _ in package_sel}
+            vec_items = [
+                (p, 8.0, ["vector_only_recall"])
+                for p in sorted(vector_only_nums)
+                if p not in existing_pkg
+            ]
+            # 保留已命中的最高分目标封装页 + 全部矢量机械图页（上限至少容纳 vector_only_nums）
+            merged_pkg = list(package_sel) + vec_items
+            merged_pkg.sort(key=lambda x: (-x[1], x[0]))
+            keep_cap = max(max_package_pages, len(vector_only_nums) + 1)
+            package_sel = sorted(merged_pkg[:keep_cap], key=lambda x: x[0])
+
         rule_sel = _select_top_k(rule_scores, top_k=max_rule_pages, min_score=min_score)
 
         # 去重提取表格，避免同一页在两类命中时重复解析
         needed_nums = {p for p, _, _ in (*pinout_sel, *package_sel, *rule_sel)}
         tables_cache: dict[int, list[list[list[str]]]] = {}
         for page_num in sorted(needed_nums):
-            tables_cache[page_num] = _extract_tables_safe(doc[page_num - 1])
+            tables_cache[page_num] = (
+                [] if page_num in vector_only_nums else _extract_tables_safe(doc[page_num - 1])
+            )
 
-        # 可选渲染高分辨率 PNG（优先取分数最高的机械图与引脚图页）
+        # 可选渲染高分辨率 PNG（机械页优先渲染 vector_only_nums，再按分数补齐）
         rendered: dict[int, Path] = {}
         if image_dir is not None:
             image_dir = Path(image_dir)
             image_dir.mkdir(parents=True, exist_ok=True)
-            top_pkg_nums = [
-                p for p, _, _ in sorted(package_sel, key=lambda x: -x[1])[:max_render_pages_per_kind]
+            vec_pkg_ordered = [p for p, _, _ in package_sel if p in vector_only_nums]
+            norm_pkg_ordered = [
+                p for p, _, _ in sorted(package_sel, key=lambda x: -x[1])
+                if p not in vector_only_nums
             ]
+            pkg_render_cap = max(max_render_pages_per_kind, len(vec_pkg_ordered))
+            top_pkg_nums = (vec_pkg_ordered + norm_pkg_ordered)[:pkg_render_cap]
             top_pin_nums = [
                 p for p, _, _ in sorted(pinout_sel, key=lambda x: -x[1])[:max_render_pages_per_kind]
             ]
@@ -397,6 +460,7 @@ def locate_datasheet_pages(
             text=page_texts[page_num],
             tables=tables_cache[page_num],
             image_path=rendered.get(page_num),
+            is_vector_or_image_only=(page_num in vector_only_nums),
         )
         for page_num in sorted(needed_nums)
     }
@@ -413,6 +477,7 @@ def locate_datasheet_pages(
                 text=base.text,
                 tables=base.tables,
                 image_path=base.image_path,
+                is_vector_or_image_only=base.is_vector_or_image_only,
             ))
         return items
 

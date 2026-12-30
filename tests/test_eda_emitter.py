@@ -464,7 +464,7 @@ class TestRuleInjector:
         assert track_sel["ruleKeyValue"] == {"TRACK": "VBUS_TRACK"}
         diff_sel = sels['["RULE_SELECTOR",["DIFF_PAIR","USB_DIFF"]]']
         assert diff_sel["ruleKeyValue"] == {"DIFFER_ENTAIL": "USB_DIFF"}
-        assert diff_sel["parent"] == "USB_DIFF"
+        assert "parent" not in diff_sel  # 4.1.148+ SCHEMA_TYPE 兼容：省略非必需 parent 键
 
     def test_net_rows_differential_flags(self):
         chip = make_chip(make_qfn56())

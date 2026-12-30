@@ -36,6 +36,34 @@ from pinseal.models.ir import DensityLevel
 from pinseal.verifier.truth_adapters import TruthTable
 
 
+def normalize_chip_pin_conventions(chip: ChipSpecIR) -> ChipSpecIR:
+    """将唯一无冲突的 EPAD 脚号别名（如 ``EP``/``EPAD``/``PAD``/``TH``/``THERMAL_PAD``）安全归一为期望编号。
+
+    若 ``epad_num`` 已被占用，或存在多个 EPAD 别名（疑似重脚），严禁合并，原样保留交 ``cross_check`` 触发 L1。
+    """
+    pkg = chip.package
+    if not pkg.has_exposed_pad:
+        return chip
+    from pinseal.verifier.cross_check import EPAD_NUM_ALIASES
+
+    epad_num = (pkg.epad_pin_number or str(pkg.pin_count + 1)).strip()
+    existing = {p.number.strip() for p in chip.pin_table.pins}
+    if epad_num in existing:
+        return chip
+    alias_hits = [p.number.strip() for p in chip.pin_table.pins
+                  if p.number.strip().upper() in EPAD_NUM_ALIASES]
+    if len(alias_hits) != 1:
+        return chip
+    alias = alias_hits[0]
+    new_pins = [
+        p.model_copy(update={"number": epad_num}) if p.number.strip() == alias else p
+        for p in chip.pin_table.pins
+    ]
+    return chip.model_copy(update={
+        "pin_table": chip.pin_table.model_copy(update={"pins": new_pins}),
+    })
+
+
 def normalize_rule_pin_refs(chip: ChipSpecIR) -> ChipSpecIR:
     """将 DesignRulesIR 中误填为引脚名（且唯一匹配 PinSpec.name）的引用归一化为 PinSpec.number。
 
@@ -170,12 +198,12 @@ def extract_chip_spec_from_pdf(
     if rules_metrics is not None:
         all_metrics.append(rules_metrics)
 
-    chip = normalize_rule_pin_refs(ChipSpecIR(
+    chip = normalize_rule_pin_refs(normalize_chip_pin_conventions(ChipSpecIR(
         part_number=chip_name,
         package=package_ir,
         pin_table=pin_res.pin_table,
         rules=rules_ir,
-    ))
+    )))
     return IngestResult(
         chip=chip,
         truth_table=pin_res.truth_table,
@@ -212,5 +240,6 @@ __all__ = [
     "format_pages_for_prompt",
     "load_ground_truth",
     "locate_datasheet_pages",
+    "normalize_chip_pin_conventions",
     "normalize_rule_pin_refs",
 ]

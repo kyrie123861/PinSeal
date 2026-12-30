@@ -383,8 +383,7 @@ def build_pcb_doc(w: ContainerWriter, update_time: int) -> None:
     for name in ("ALL", "COMPONENT", "PROPERTY", "TRACK", "FPC_STIFFENER", "TESTPOINT",
                  "PAD", "VIA", "SUTUREHOLE", "TEXT", "IMAGE", "PICTURE", "DIMENSION",
                  "BOARDOUTLINE"):
-        w.row("PRIMITIVE", {"display": True, "pick": True, "transparency": None,
-                            "viewMode": None},
+        w.row("PRIMITIVE", {"display": True, "pick": True},
               row_id=json.dumps(["PRIMITIVE", name], separators=(",", ":")))
 
     canvas_pcb(w)
@@ -432,7 +431,6 @@ def build_pcb_doc(w: ContainerWriter, update_time: int) -> None:
         "ruleKeyValue": {"DIFFER_ENTAIL": DIFF_RULE_NAME},
         "copperValue": {},
         "innerPlaneValue": {},
-        "parent": DIFF_PAIR_NAME,
     }, row_id=json.dumps(["RULE_SELECTOR", ["DIFF_PAIR", DIFF_PAIR_NAME]],
                          separators=(",", ":")))
 
@@ -764,7 +762,9 @@ def verify_cli(paths: dict, exe: Path) -> int:
     print("=" * 30, "STEP 2: headless open + DRC + 规则真机核验")
     # 实测坑：open 必须用绝对路径（正斜杠），相对路径下文档树无法就绪
     eprj3_abs = str(paths["eprj3"].resolve()).replace("\\", "/")
-    open_res = run_cli(exe, ["open", "--path", eprj3_abs], timeout=300)
+    open_res = run_cli(exe, ["open", "--path", eprj3_abs, "--mode", "offline"], timeout=300)
+    if not (isinstance(open_res["json"].get("value"), dict) and open_res["json"]["value"].get("sessionId")):
+        open_res = run_cli(exe, ["open", "--path", eprj3_abs], timeout=300)
     print("open:", json.dumps(open_res["json"], ensure_ascii=False)[:800])
     session_id = None
     value = open_res["json"].get("value")

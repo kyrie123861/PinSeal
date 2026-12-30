@@ -2,9 +2,11 @@
 
 > **对应方案**：[`PinSeal-全流程开发与分阶段验收方案.md`](./PinSeal-全流程开发与分阶段验收方案.md) §6.1 硬性量化验收门槛表  
 > **官方立项名称**：`PinSeal 芯印：芯片手册零容错建库与规则Agent`  
-> **验证环境**：Windows 11 · Python `3.14.3` · 嘉立创 EDA 专业版 `JLCEDA Pro 4.1.140.8cc86230`（`D:/Develop/Lceda-pro/lceda-pro.exe`）  
+> **验证环境**：Windows 11 · Python `3.14.3` · 嘉立创 EDA 专业版 `JLCEDA Pro 4.1.140 / 4.1.148.7025a4ca`（`D:/Develop/Lceda-pro/lceda-pro.exe`，已双向兼容）  
 > **实测时间**：`2026-12-30`（第一节全部数值均为本机真实命令跑出，绝无编造或估算充数）  
 > **诚实口径（四审 #4）**：本表拆分为「一、确定性离线内核与真机容器验收（已实测 PASS）」与「二、真实原厂 PDF + 四厂商 LLM 在线/订阅验收（4/4 厂商已全部实测归档，未达标项如实标 `PARTIAL`/`FAIL`，严禁虚标 `PASS`）」。
+>
+> **真值勘误说明（第二轮优化，v1 原始结果保留不动）**：`benchmarks/results/` 下首轮四厂商历史档案保持只读原样未改动。第二轮核校发现：`cases/case01_stm32g431_lqfp48/spec_ir.json` 原先 `span_x/y=8.4/8.6/8.8 mm`、`body_x/y=6.9/7.0/7.1 mm`、`evidence_page=176` 与 ST 官方 `DS12589 Rev 6` P171 `Table 92 (LQFP48 - Mechanical data)` 存在偏差，已勘误为 `span_x/y=8.8/9.0/9.2 mm`、`body_x/y=6.8/7.0/7.2 mm`、`evidence_page=171`；Case 2 机械图 `evidence_page` 由 `65` 勘误为 `78`（`Figure 7-2`）；Case 3 机械图 `evidence_page` 由 `54` 勘误为 `62`（TI 纯矢量机械图起始页，紧随 P61 `GENERIC PACKAGE VIEW`）。第二节表内数字仍为 v1 原始归档口径，只读离线复算对比见 `PROJECT_STATE.md`。
 
 ---
 
@@ -45,8 +47,8 @@
 | 门禁命令 | 实测结果 | 说明 |
 |---|---|---|
 | `python -m ruff check src tests scripts benchmarks` | **`All checks passed!`**（`0 error`，`2026-12-30` 实测） | 覆盖全部源码、测试、探针与评测脚本 |
-| `LCEDA_PRO_EXE=<不存在路径> python -m pytest -q -rs`（无客户端仿真） | **`266 passed, 9 skipped, 0 failed`**（Exit Code `0`，`2026-12-30` 实测） | 总计 **275** 项测试：**离线单测 266 项** + `@requires_lceda` 真机用例 **9 项**（含 `llm_client` 400 三级降级与 `security` 中转域名脱敏新增 2 项回归） |
-| `python -m pytest -q`（本机完整环境，含 `lceda-pro.exe`） | **`275 passed, 0 failed, 0 skipped`**（`2026-12-30` 实测，`76.10s`；弱模型侧亦连续两次通过 `179.31s`/`190.07s`） | 包含全部 9 项 `@requires_lceda` 真机 CLI/无头 DRC 用例（当日早前出现 2 次 `test_headless_drc_case2_rules_readback` 启动时序抖动，后续隔离与连续三次全量均 100% 通过） |
+| `LCEDA_PRO_EXE=<不存在路径> python -m pytest -q -rs`（无客户端仿真） | **`276 passed, 9 skipped, 0 failed`**（Exit Code `0`，`2026-12-30` 实测） | 总计 **285** 项测试：**离线单测 276 项** + `@requires_lceda` 真机用例 **9 项**（含第二轮优化 1–4 新增 10 项回归） |
+| `python -m pytest -q`（本机完整环境，含 `lceda-pro.exe` `4.1.148`） | **`285 passed, 0 failed, 0 skipped`**（`2026-12-30 15:02` 实测，`69.76s`） | 包含全部 9 项 `@requires_lceda` 真机 CLI/无头 DRC 用例（已兼容 `4.1.148` `SCHEMA_TYPE` 与 `--mode offline`） |
 | `benchmarks/results/matrix_results.json` & `matrix_summary.md` | **离线基线 `7/7 passed` + 4/4 厂商真 PDF 全量归档**（`lceda_available=true`，`2026-12-30` 实测） | 含中转 API 两家与账号订阅两家（`subscription_raw_outputs/` 与 `raw_runs/` 完整原样留档，零泄露扫描 `0` 命中） |
 | `.\cases\case04_fault_injection\run.ps1` | **`All Case 04 assertions PASSED!`**（`2026-12-30` 实测） | 完整覆盖 Fault 1~3 Exit `2`（含清历史脏文件）、L2 Exit `3`、`--resolve` Exit `0` |
 | `lceda-pro session list --json` | **`non_closed=0`**（`2026-12-30` 实测，100% `closed`） | 门禁收尾终态复核，零僵尸会话 |

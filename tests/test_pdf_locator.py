@@ -265,6 +265,48 @@ class TestPdfLocator:
         assert "=== PAGE 20 " in prompt and "=== PAGE 29 " in prompt
         assert loc.estimated_tokens <= 25_000
 
+    def test_recalls_vector_only_package_pages_after_anchor(self, tmp_path):
+        """回归（优化 3）：GENERIC PACKAGE VIEW 锚点后紧随的纯矢量机械图页（0 文字、>=20 图元）须召回并标标记。"""
+        pdf = tmp_path / "vector_pkg.pdf"
+        doc = fitz.open()
+        # 第 1 页：普通说明
+        p1 = doc.new_page()
+        p1.insert_text((40, 50), "Overview of charger PMIC.", fontsize=10)
+        # 第 2 页：锚点页
+        p2 = doc.new_page()
+        p2.insert_text((40, 50), "GENERIC PACKAGE VIEW\nWQFN - 0.8 mm max height\n", fontsize=11)
+        # 第 3、4 页：纯矢量绘制机械图（0 字符，每页 25 个独立矢量图元）
+        for _ in range(2):
+            pv = doc.new_page()
+            for k in range(25):
+                shape = pv.new_shape()
+                shape.draw_rect(fitz.Rect(30 + k * 8, 50 + k * 5, 36 + k * 8, 56 + k * 5))
+                shape.finish(color=(0, 0, 0), width=0.5)
+                shape.commit()
+        doc.save(pdf)
+        doc.close()
+
+        img_dir = tmp_path / "vec_imgs"
+        loc = locate_datasheet_pages(pdf, package_hint="WQFN-24", image_dir=img_dir)
+        pkg_nums = [p.page_number for p in loc.package_pages]
+        assert 3 in pkg_nums and 4 in pkg_nums, f"矢量机械页漏召回: {pkg_nums}"
+        vec_pages = [p for p in loc.package_pages if p.is_vector_or_image_only]
+        assert {p.page_number for p in vec_pages} == {3, 4}
+        assert loc.summary()["vector_only_package_pages"] == [3, 4]
+        assert 3 in loc.rendered_images and 4 in loc.rendered_images
+
+    @pytest.mark.skipif(
+        not Path("tmp/datasheets/bq25895.pdf").is_file(),
+        reason="需要本机真实 TI bq25895.pdf",
+    )
+    def test_real_bq25895_recalls_vector_only_pages_62_to_64(self):
+        """真实 TI bq25895.pdf：P62-P64 无文字层矢量机械图页须全部召回并标标记。"""
+        loc = locate_datasheet_pages(Path("tmp/datasheets/bq25895.pdf"), package_hint="WQFN-24")
+        vec_nums = loc.summary()["vector_only_package_pages"]
+        assert {62, 63, 64}.issubset(set(vec_nums)), f"bq25895 矢量机械页漏召回: {vec_nums}"
+        pkg_nums = [p.page_number for p in loc.package_pages]
+        assert {62, 63, 64}.issubset(set(pkg_nums))
+
 
 # ---------------------------------------------------------------- 确定性表格解析测试
 

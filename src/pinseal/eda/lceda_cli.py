@@ -174,9 +174,18 @@ def open_session(eprj3_path: Path, *, exe: Path | str | None = None,
     if exe is None:
         exe = detect_lceda_executable()
     abs_path = str(Path(eprj3_path).resolve()).replace("\\", "/")
-    result = run_cli(exe, ["open", "--path", abs_path], timeout=timeout)
+    # JLCEDA Pro 4.1.148+ 新增 --mode（默认跟随全局 ONLINE/HALF_OFFLINE/OFFLINE；
+    # 若全局切到了 ONLINE，无 --mode 会打开在线导入页导致本地 .eprj3 文档树永不就绪）。
+    # 显式指定 --mode offline；若旧版 CLI（如 4.1.140）不支持 --mode，自动回退无 --mode 调用。
+    result = run_cli(exe, ["open", "--path", abs_path, "--mode", "offline"], timeout=timeout)
     value = result["json"].get("value")
     session_id = value.get("sessionId") if isinstance(value, dict) else None
+    if not session_id:
+        err_text = f"{result['json']} {result['stderr']}".lower()
+        if "mode" in err_text or "unknown" in err_text or "invalid" in err_text:
+            result = run_cli(exe, ["open", "--path", abs_path], timeout=timeout)
+            value = result["json"].get("value")
+            session_id = value.get("sessionId") if isinstance(value, dict) else None
     if not session_id:
         raise RuntimeError(
             f"lceda-pro open 未返回 sessionId: "
@@ -213,7 +222,7 @@ def close_session(session_id: str, *, exe: Path | str | None = None,
 _OPEN_DOC_CODE_TEMPLATE = (
     "const pcb = {pcb_uuid}; "
     "let opened = null, ready = null, pcbs = null; "
-    "for (let attempt = 0; attempt < 15; attempt++) { "
+    "for (let attempt = 0; attempt < 20; attempt++) { "
     "try { opened = await eda.dmt_EditorControl.openDocument(pcb); } catch(e) { opened = String(e); } "
     "try { ready = await eda.dmt_EditorControl.waitForDocumentReady(pcb); } catch(e) { ready = String(e); } "
     "if (ready === true) { "
@@ -319,7 +328,7 @@ def run_headless_drc(
     pcb_uuid: str,
     expected_rules: list[dict] | None = None,
     exe: Path | str | None = None,
-    open_doc_wait_seconds: float = 1.0,
+    open_doc_wait_seconds: float = 1.5,
 ) -> HeadlessDrcResult:
     """headless 会话复核：open → openDocument 就绪轮询 → DRC/规则读回 → finally 关会话。
 

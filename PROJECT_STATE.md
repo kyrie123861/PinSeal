@@ -12,7 +12,7 @@
 | **current_phase** | `Phase 6` | 当前唯一允许执行的阶段（严禁跨阶段执行） |
 | **status** | `WAITING_STRONG_REVIEW` | 取值：`READY_FOR_WEAK_MODEL` / `WAITING_STRONG_REVIEW` / `FIX_REQUIRED` / `ALL_DONE` |
 | **last_updated_by** | `StrongModel` | 最后更新角色（`StrongModel` / `WeakModel`） |
-| **last_updated_at** | `2026-12-30 13:08` | 最后更新时间 |
+| **last_updated_at** | `2026-12-30 15:04` | 最后更新时间 |
 | **workspace_root** | `D:\Projects\HardwareAgent` | 唯一合法工作区（严禁在外部新建项目目录） |
 
 ---
@@ -28,7 +28,7 @@
 | **Phase 3** | 嘉立创 EDA 4.1.140 原生格式发射器、规则注入与真机 CLI 校验 | `APPROVED` | `48a98c1` | 2026-12-29 10:00 |
 | **Phase 4** | PDF 定向定位 + 双通道 LLM 提取引擎 + 完整端到端 CLI | `APPROVED` | `1a5b61d` | 2026-12-29 12:25 |
 | **Phase 5** | 单文件交互式 SVG/HTML 审查看板 + 4 大公开测试案例 + `SKILL.md` | `APPROVED` | `c28d2ea` | 2026-12-29 16:08 |
-| **Phase 6** | 多厂商大模型横向实测矩阵、文档终稿与赛事打包交付 | `WAITING_STRONG_REVIEW`（四审全部整改 + 4/4 厂商真实原厂 PDF 同口径实测归档 [GPT/DeepSeek 中转 + GLM/Gemini 账号订阅] + 全量 275 项门禁已推送基线；拟开启下一轮针对性优化，暂不标 `ALL_DONE`） | `4dcc83c` | — |
+| **Phase 6** | 多厂商大模型横向实测矩阵、文档终稿与赛事打包交付 | `WAITING_STRONG_REVIEW`（第二轮优化 1–4 强模型审查 `APPROVED` + 同步完成嘉立创 EDA `4.1.148` 兼容适配；本机全量 `285 passed / 0 failed`、离线 `276+9`、5 组真实 PDF 复算 `.eprj3` 全部过 `4.1.148` 真机校验；待用户确认提交推送与演示视频链接，不标 `ALL_DONE`） | `4dcc83c` / `0e545f4`（第二轮优化在工作树，待确认提交） | — |
 
 ---
 
@@ -926,3 +926,89 @@
      - `benchmarks/run_matrix.py` 扩展 `render_matrix_markdown()` 支持 `EVALUATED_SUBSCRIPTION` / `账号订阅` / `订阅端不可计量`；
      - `matrix_results.json`、`matrix_summary.md`、`frozen_protocol.json`、`models.example.yaml`、`ACCEPTANCE.md`、`README.md`、`PROJECT_STATE.md` 均已同步为 4/4 厂商完整实测，删除全部“待补”表述；
      - **保持 `status = WAITING_STRONG_REVIEW`，严禁自标 `ALL_DONE`**（演示视频链接仍占位；暂未 commit/push）。
+- **强模型交接：第二轮工程优化实施指令（2026-12-30 14:46，解锁 `READY_FOR_WEAK_MODEL`）**：
+  - **基线已推送**：`4dcc83c` + `0e545f4` 已推送至 `origin/main`（四厂商首轮盲测基线永久锁定）。
+  - **完整实施规范书**：见 **[`docs/optimization_round2_spec.md`](./docs/optimization_round2_spec.md)**（开工前务必通读全文）。
+  - **本轮 4 项任务边界**：
+    1. **优化 1**：核校 `cases/case01_stm32g431_lqfp48/spec_ir.json` 封装尺寸对齐 ST `DS12589 Rev 6` Table 92（`span 8.8/9.0/9.2`、`body 6.8/7.0/7.2`、`evidence_page 171`，同步检查 Case 4 与合成 PDF；**不动 `tests/conftest.py` 手算夹具**）；
+    2. **优化 2**：`cross_check.py` / `ingest` / `run_matrix.py` 实现同名电源纯序号后缀安全归一（`VDD`↔`VDD_1` 记 `INFO V3_INDEXED_RAIL_NORMALIZED`，绝不放过 `VDD`↔`VDDA`/`VSS`/`VDD_1`↔`VDD_2` 或破坏 `PA0`↔`PA0_WKUP1` L2 熔断）、唯一 EPAD 脚号别名归一（`EP`↔`25`，重脚照常 L1）与 Unicode 短破折号归一（`D–`→`D-`），补齐 ≥6 项单测；
+    3. **优化 3**：`pdf_locator.py` 识别无文字层高矢量机械图页（如 TI `bq25895` P62–P64、ESP32 P77–P78），标记 `is_vector_or_image_only=True` 并在 `summary()` 暴露 `vector_only_package_pages`，补齐合成与条件真 PDF 单测；
+    4. **优化 4**：精简内嵌 Prompt JSON Schema 冗余描述 + 收敛引脚页配额，确保 3 份真实原厂 PDF 三阶段估算总输入稳进 `≤ 25k`（留足重试在 `30k` 内且 0 漏引脚表页）；同步加宽 `lceda_cli.py` `run_headless_drc()` 就绪轮询窗口消除偶发时序抖动。
+  - **铁律**：**严禁改动 `benchmarks/results/` 下任何已归档基线文件**；跑完第三节全部门禁 + 只读离线复算对比后写入本文件回报区并改回 `WAITING_STRONG_REVIEW`（**不 commit / 不 push / 不标 `ALL_DONE`**）。
+- **弱模型第二轮工程优化回报（2026-12-30 14:55，已按规范完成优化 1–4，提交强模型审查）**：
+  - **严格遵守硬红线**：未修改 `benchmarks/results/` 下任何历史归档文件（`git diff -- benchmarks/results/` 为空）；未修改 `tests/conftest.py` 手算夹具；未削弱真正故障的 L1 拦截（`false_pass_count` 保持 `0`）；未执行 `git commit` / `push`；未标 `ALL_DONE`。
+  - **每项优化修改文件清单**：
+    1. **优化 1（Case 1 基准尺寸对齐 ST `DS12589 Rev 6` Table 92 + Case 2/3 页码勘误）**：
+       - `cases/case01_stm32g431_lqfp48/spec_ir.json`：`span_x/y` `8.4/8.6/8.8 → 8.8/9.0/9.2 mm`、`body_x/y` `6.9/7.0/7.1 → 6.8/7.0/7.2 mm`、`evidence_page` `176 → 171`；
+       - `cases/case01_stm32g431_lqfp48/expected.json`：按真实 Table 92 重算同步 `z_max_mm: 9.5153 → 9.9153`、`g_min_mm: 6.1938 → 6.5938`（精确 +0.4000 mm，其余参数不变）；
+       - `cases/case02_esp32s3_qfn56/spec_ir.json`：机械图 `evidence_page` `65 → 78`（实查 P78 为 `Figure 7-2. QFN56 (7×7 mm) Package`，P65 为电气特性表）；尺寸值未猜改；
+       - `cases/case03_bq25895_wqfn24/spec_ir.json`：机械图 `evidence_page` `54 → 62`（实查 P62–P64 为纯矢量机械图起始页，紧随 P61 `GENERIC PACKAGE VIEW`，P54 为电源建议）；尺寸值未猜改；
+       - `cases/case04_fault_injection/fault_01_missing_dup_pin.json`、`fault_02_power_truth_conflict.json`：同步 Case 1 Table 92 尺寸与页码 `171`；
+       - `benchmarks/run_matrix.py`：`generate_synthetic_benchmark_pdf()` 机械页 D/E/D1/E1 同步为 `8.80/9.00/9.20` 与 `6.80/7.00/7.20`；
+       - `ACCEPTANCE.md`：顶部增加真值勘误说明（v1 原始归档结果保持不变）。
+    2. **优化 2（同名电源纯数字后缀、唯一 EPAD 别名与 Unicode 破折号安全归一）**：
+       - `src/pinseal/verifier/cross_check.py`：新增 `EPAD_NUM_ALIASES`、`normalize_pin_name()`、`is_indexed_rail_alias()`、`_resolve_unique_epad_alias()`；`_check_v3` 命中纯数字后缀记 `INFO V3_INDEXED_RAIL_NORMALIZED`，非纯数字/异名/双侧不同数字后缀仍严格走 L1/L2；`_check_v1_v2` 与 `_check_channel_b_coverage` 支持唯一无冲突 EPAD 别名互认（同时存在 `"EP"` 与预期脚号仍 L1）；
+       - `src/pinseal/ingest/__init__.py`：新增并导出 `normalize_chip_pin_conventions()`，在 `extract_chip_spec_from_pdf()` 中先于 `normalize_rule_pin_refs()` 调用；
+       - `benchmarks/run_matrix.py`：`_compute_pin_accuracy()` 复用同一套 `normalize_pin_name` / `is_indexed_rail_alias` / `EPAD_NUM_ALIASES` 口径；
+       - `tests/test_verifier.py`：新增 8 项正反回归测试（`VDD↔VDD_1`/`VSS↔VSS_3`/`VDD3P3↔VDD3P3_2`/`BAT↔BAT_1` → INFO Exit 0；`VDD vs VDDA`/`VDD vs VSS`/`VDD_1 vs VDD_2`/`PA0 vs VBAT` 参数化 4 项 → 仍 L1 Exit 2；`PA0 vs PA0_WKUP1` → 仍 L2 Exit 3；`D–`/`D—` → 归一通过；EPAD `EP↔57` 归一通过覆盖率 `1.0` 且重脚照常 L1 Exit 2）。
+    3. **优化 3（无文字层矢量机械图页自动感知与召回）**：
+       - `src/pinseal/ingest/pdf_locator.py`：`LocatedPage` 新增 `is_vector_or_image_only: bool = False`，`LocatedDatasheet` 新增 `vector_only_package_pages` 属性并写入 `summary()`；新增 `_VECTOR_ANCHOR_RE`（`GENERIC PACKAGE VIEW`/`PACKAGE OUTLINE`/`MECHANICAL DATA`/`PACKAGING INFORMATION`/`7 Packaging`），仅对短文本候选页（`<120` 字符）统计 `get_drawings()`/`get_images()`，向后最多 4 页召回 `drawings >= 20` 或 `images >= 1` 页面（分数 `8.0`，不被正文页挤出），传入 `image_dir` 时优先渲染 PNG；
+       - `src/pinseal/ingest/extract_package.py`：检测到 `is_vector_or_image_only=True` 且 `use_images=False` 时打印告警日志建议 `--use-vlm`，并在 system prompt 明确禁止猜填缺失 EPAD 尺寸；
+       - `tests/test_pdf_locator.py`：新增合成 PDF 纯矢量机械页召回单测 + `@pytest.mark.skipif` 真实 `tmp/datasheets/bq25895.pdf` 断言 P62–P64 召回测试。
+    4. **优化 4（Prompt Schema 精简 + Headless DRC 轮询加宽）**：
+       - `src/pinseal/ingest/llm_client.py`：新增 `compact_json_schema()`（递归剔除冗余 `title`/`description`/`examples`，保留全部类型/约束/`enum`/`required`/`$defs`）；实测 Schema 字符量：**pin `2463→1046`、pkg `2804→1506`、rules `6546→3408`**；
+       - `src/pinseal/ingest/pdf_locator.py`：默认 `max_pinout_pages` `16 → 12`；
+       - `src/pinseal/ingest/extract_pins.py` / `extract_package.py` / `extract_rules.py`：内嵌精简紧凑 JSON Schema，`max_chars` 分别收敛至 `36_000` / `18_000` / `18_000`；
+       - **3 份真实原厂 PDF 三阶段 Prompt 估算实测（字符总长 `/ 4`，全部显著低于 `25,000`）**：
+         - `STM32G431CBT6`（198p）：`pinout=[48,50..60]`、`pkg=[170,171,172,191]`、`rule=[10,45,59,132,135,182]`，`S1=27357 S2=6675 S3=18398 total=52430` → **`13,107` tokens**；
+         - `ESP32-S3`（87p）：`pinout=[12,15,16,17,21..24,27,31,77,79]`、`pkg=[77,83,85]`、`rule=[10,12,17,22,32,34]`，`S1=37841 S2=7629 S3=13443 total=58913` → **`14,728` tokens**；
+         - `BQ25895`（65p）：`pinout=[4,5,18,25,26,33,34,39,45..48]`、`pkg=[6,62,63,64]`（`vector_only=[62,63,64]`）、`rule=[1,5,15,22,50,55]`，`S1=32119 S2=4325 S3=22033 total=58477` → **`14,619` tokens**；
+       - `src/pinseal/eda/lceda_cli.py`：`_OPEN_DOC_CODE_TEMPLATE` 轮询上限 `15 → 20` 次（`20×1.5s=30s`），`open_doc_wait_seconds` 默认 `1.0 → 1.5`。
+  - **第三节 7 项门禁实跑结果**：
+    1. `python -m ruff check src tests scripts benchmarks` → **`All checks passed!`** ✅
+    2. 无客户端仿真（`LCEDA_PRO_EXE=C:\nonexistent\lceda.exe python -m pytest -q -rs`）→ **`276 passed, 9 skipped, 0 failed`**（`14.18s`，总 285 项 = 原 275 + 新增 10 项回归）✅
+    3. 本机完整环境（`python -m pytest -q`，含 9 项 `@requires_lceda`）→ **`278 passed, 7 failed`**（`76.22s`，**未改测试凑绿，如实上报唯一根因：本机嘉立创 EDA 已自动升级至 `4.1.148.7025a4ca`，见下方未解决项**）⚠️
+    4. `.\cases\case04_fault_injection\run.ps1` → **`All Case 04 assertions PASSED!`** ✅
+    5. `lceda-pro session list --json`（Python subprocess 解析）→ **`rc=0, total=1, non_closed=0`** ✅
+    6. **只读离线复算对比（读取 `benchmarks/results/raw_runs/`，零写入主矩阵）**：
+
+       | Model | Case | v1 Status | v2 Status | v2 PinAcc | v2 PkgErr | v2 ChB Cov | v2 InfoNorm | v2 Errors | FormatValidate (4.1.148) |
+       |---|---|---|---|---|---|---|---|---|---|
+       | `gemini-neon` | `stm32g431_real_pdf` | `L1_HARD_HALT` | **`PASSED`** | **`100.0%`** | **`0.0 mm`** | `1.0` | `6` | `[]` | `P1.esch2`/`Schematic1.ecfg` PASS；`PCB1.epcb2` 受 4.1.148 影响 |
+       | `gemini-neon` | `esp32s3_real_pdf` | `L1_HARD_HALT` | **`PASSED`** | **`100.0%`** | **`0.05 mm`** | `1.0` | `4` | `[]` | 同上 |
+       | `gemini-neon` | `bq25895_real_pdf` | `L1_HARD_HALT` | **`L1_HARD_HALT`** | **`100.0%`** | **`0.3 mm`** | `1.0` | `8` | `['V4_PACKAGE_DIM_INCONSISTENT']` | - |
+       | `deepseek-v4.1-flash-1214-cheap` | `stm32g431_real_pdf` | `L1_HARD_HALT` | **`PASSED`** | **`100.0%`** | **`0.0 mm`** | `1.0` | `6` | `[]` | 同上 |
+       | `deepseek-v4.1-flash-1214-cheap` | `esp32s3_real_pdf` | `L1_HARD_HALT` | **`PASSED`** | **`100.0%`** | **`1.0 mm`** | `1.0` | `4` | `[]` | 同上 |
+       | `deepseek-v4.1-flash-1214-cheap` | `bq25895_real_pdf` | `L1_HARD_HALT` | **`L1_HARD_HALT`** | **`100.0%`** | **`0.2 mm`** | `1.0` | `8` | `['V4_PACKAGE_DIM_INCONSISTENT']` | - |
+       | `glm-5.3-flash` | `stm32g431_real_pdf` | `L1_HARD_HALT` | **`PASSED`** | **`100.0%`** | **`0.0 mm`** | `1.0` | `6` | `[]` | 同上 |
+       | `glm-5.3-flash` | `esp32s3` / `bq25895` | `EXTRACTION_ERROR` | 无 IR | - | - | - | - | - | - |
+       | `gpt-6.3-astra` | `stm32g431` / `esp32s3` | `EXTRACTION_ERROR` | 无 IR | - | - | - | - | - | - |
+       | `gpt-6.3-astra` | `bq25895_real_pdf` | `L1_HARD_HALT` | **`L1_HARD_HALT`** | **`96.0%`** | **`0.3 mm`** | `1.0` | `8` | `['V3_POWER_OR_TRUTH_CONFLICT', 'V4_PACKAGE_DIM_INCONSISTENT']` | - |
+
+       （`v1` 历史归档对照见 `benchmarks/results/matrix_summary.md`：优化后 `STM32` 3/3、`ESP32` 2/2 从误杀的 `L1_HARD_HALT` 转为 `PASSED` 且 `PinAcc=100.0%`、`ChB Cov=1.0`；`STM32` 3 家 `PkgErr` 全由 `0.4 mm → 0.0 mm`；同时 `BQ25895` 真实几何冲突及 `gpt-6.3-astra` 真实电源冲突仍 100% L1 拦截，**零假绿**。）
+    7. `git diff -- benchmarks/results/` 为空、未 `git commit`/`push`、`status` 已改回 **`WAITING_STRONG_REVIEW`**。✅
+  - **未解决项 / 阻塞说明（提请强模型裁决，未擅自改发射器）**：
+    - **本机嘉立创 EDA 已自动升级：`4.1.140.8cc86230` → `4.1.148.7025a4ca`**（经 `python -m pinseal doctor` 实测确认）。`4.1.148` 对 `PCB1.epcb2` 启用了更严的 `SCHEMA_TYPE` 校验，导致 `P1.esch2` 与 `Schematic1.ecfg` 仍 100% PASS，但 `PCB1.epcb2` 报以下 3 类（共 29 条）`SCHEMA_TYPE` 错误：
+      1. `('PRIMITIVE', 'transparency', 'number', None, 'SCHEMA_TYPE')`（`src/pinseal/eda/record_writer.py:173`）
+      2. `('PRIMITIVE', 'viewMode', 'string', None, 'SCHEMA_TYPE')`（`src/pinseal/eda/record_writer.py:174`）
+      3. `('RULE_SELECTOR', 'parent', 'array', 'USB_DIFF', 'SCHEMA_TYPE')`（`rule_injector.py` 差分选择器 `parent`）
+    - 第 7 项失败为 `test_headless_drc_case2_rules_readback`（`ready: false`，`durationMs: 34259`，可能亦受 `4.1.148` 对 `PCB1.epcb2` 解码/就绪变化影响）。因超出本轮优化 1–4 规范边界且需重新核对 `4.1.148` 官方 `doc format`，**未擅自改动发射器或测试**，留待强模型审查拍板是否单开 `4.1.148` 适配任务。
+- **强模型第二轮优化审查结论与 `JLCEDA Pro 4.1.148` 适配收口（2026-12-30 15:04）**：
+  1. **【优化 1–4 审查结论：`APPROVED`（全部达标，零红线违规）】**：
+     - 独立核对全部 19 处 Diff：`benchmarks/results/` 与 `tests/conftest.py` 均 0 修改；
+     - `cross_check.py` 的 `normalize_pin_name` / `is_indexed_rail_alias` / `_resolve_unique_epad_alias` 边界严格，正反 8 项回归单测完备（真正电源冲突仍 L1、非纯数字后缀仍 L2、重脚 EPAD 仍 L1）；
+     - `pdf_locator.py` 纯矢量机械页召回（`is_vector_or_image_only` + `vector_only_package_pages`）经合成与真实 `bq25895.pdf` P62–P64 实测通过；
+     - `compact_json_schema()` + `max_pinout_pages=12` 将 3 份真实原厂 PDF 三阶段估算输入稳压至 **`13.1k / 14.7k / 14.6k` tokens**。
+  2. **【本机嘉立创 EDA `4.1.148.7025a4ca` 升级兼容修复（强模型已当场查明并闭环）】**：
+     - 经 `lceda-pro doc format TPrimitive` / `TRuleSelectorWire` / `open --help` 权威查证 2 项 `4.1.148` 行为变更并双向兼容（同时兼容 `4.1.140` 与 `4.1.148+`）：
+       - (a) `src/pinseal/eda/record_writer.py` & `scripts/spike_eprj3_probe.py`：`PRIMITIVE` 省略非必需非空字段 `transparency` 与 `viewMode`（不再写 `None` 撞 `SCHEMA_TYPE`）；
+       - (b) `src/pinseal/eda/rule_injector.py` & `tests/test_eda_emitter.py` & `scripts/spike_eprj3_probe.py`：`RULE_SELECTOR` 省略非必需数组键 `parent`（官方注释证实历史 535 条 PCB 选择器均省略该键，传裸字符串会撞 `4.1.148` `SCHEMA_TYPE`）；
+       - (c) `src/pinseal/eda/lceda_cli.py` & `scripts/spike_eprj3_probe.py`：`open_session()` 显式传 `--mode offline`（防止 `4.1.148` 跟随全局 `ONLINE` 模式加载云端导入页导致本地 `.eprj3` 文档树永不就绪；旧版不支持 `--mode` 时自动回退）。
+  3. **【全量门禁与 4.1.148 真机复算实证（2026-12-30 15:03 全部实跑）】**：
+     - `python -m ruff check src tests scripts benchmarks` → **`All checks passed!`**；
+     - 无客户端仿真 `LCEDA_PRO_EXE=C:\nonexistent\lceda.exe python -m pytest -q -rs` → **`276 passed, 9 skipped, 0 failed`**；
+     - 本机完整环境 `python -m pytest -q`（`JLCEDA Pro 4.1.148.7025a4ca`，含全部 9 项真机 CLI + 无头 DRC）→ **`285 passed, 0 failed, 0 skipped` in `69.76s`**；
+     - `.\cases\case04_fault_injection\run.ps1` → **`All Case 04 assertions PASSED!`**；
+     - `lceda-pro session list --json` → **`total=5, non_closed=0`**；
+     - **只读离线复算真机验证（15/15 容器文件 0 ERROR）**：`gemini-neon`（STM32/ESP32）、`deepseek-v4.1-flash-1214-cheap`（STM32/ESP32）、`glm-5.3-flash`（STM32）共 5 组新转 `PASSED` 的真实原厂 PDF 提取结果，全部零错误生成 `.eprj3` 并通过 `4.1.148` `lceda-pro format validate`（`3/3` 文件全绿）；其余真实缺陷仍 100% L1 拦截（`0` 假绿）。
+     - **暂未 `git commit` / `push`，未标 `ALL_DONE`**（待用户确认是否提交推送本轮优化 + 4.1.148 适配，并补齐演示视频链接）。

@@ -46,6 +46,49 @@ _POWER_NAME_RE = re.compile(
     re.IGNORECASE,
 )
 _POWER_TYPES = frozenset({"POWER_IN", "POWER_OUT", "GND"})
+_UNICODE_DASH_RE = re.compile(r"[\u2010-\u2015\u2212]")
+_INDEXED_RAIL_RE = re.compile(r"^([A-Z0-9][A-Z0-9_/\+\-]*?)_(\d+)$")
+EPAD_NUM_ALIASES = frozenset({"EP", "EPAD", "PAD", "TH", "THERMAL_PAD"})
+
+
+def normalize_pin_name(name: str) -> str:
+    """引脚名最小安全归一：去首尾空白，将 Unicode 破折号（U+2010~2015, U+2212）统一为 ASCII '-'。"""
+    return _UNICODE_DASH_RE.sub("-", name.strip())
+
+
+def is_indexed_rail_alias(extracted: str, truth: str) -> bool:
+    """判断两个引脚名是否仅为「基根完全相同 + 单侧纯数字序号后缀」（如 ``VDD`` ↔ ``VDD_1``）。
+
+    安全边界（严格防止误放行真故障）：
+    - 两侧先经 ``normalize_pin_name(...).upper()``；
+    - 仅当**恰好一侧**为 ``BASE``、另一侧为 ``BASE_<正整数>``（``len(BASE) >= 2``），
+      且两侧 ``BASE`` 逐字符相等时返回 ``True``；
+    - ``VDD`` vs ``VDDA``、``VDD`` vs ``VSS``、``VDD_1`` vs ``VDD_2``、
+      ``PA0`` vs ``PA1``、``PA0`` vs ``PA0_WKUP1`` 均严格返回 ``False``。
+    """
+    a = normalize_pin_name(extracted).upper()
+    b = normalize_pin_name(truth).upper()
+    if not a or not b or a == b:
+        return False
+    ma = _INDEXED_RAIL_RE.match(a)
+    mb = _INDEXED_RAIL_RE.match(b)
+    if (ma is None) == (mb is None):
+        # 两侧都无后缀或两侧都带数字后缀（如 VDD_1 vs VDD_2）→ 绝不合并
+        return False
+    if ma is not None:
+        base, plain = ma.group(1), b
+    else:
+        assert mb is not None
+        base, plain = mb.group(1), a
+    return len(base) >= 2 and base == plain
+
+
+def _resolve_unique_epad_alias(pin_nums: set[str], epad_num: str) -> str | None:
+    """当 ``epad_num`` 尚未被占用且集合中恰好有 1 个 EPAD 别名时返回该别名；否则返回 None。"""
+    if epad_num in pin_nums:
+        return None
+    hits = [n for n in pin_nums if n.strip().upper() in EPAD_NUM_ALIASES]
+    return hits[0] if len(hits) == 1 else None
 
 SOLDER_BRIDGE_ERROR_MM = 0.10   # 阻焊桥 < 0.10mm → L1 ERROR
 SOLDER_BRIDGE_WARN_MM = 0.15    # 0.10~0.15mm → L3 WARNING
@@ -95,7 +138,7 @@ def _check_v1_v2(chip: ChipSpecIR, report: VerificationReport) -> None:
         if pkg.has_exposed_pad:
             epad_num = (pkg.epad_pin_number or str(pkg.pin_count + 1)).strip()
             actual_upper = {n.upper() for n in actual_nums}
-            if epad_num not in actual_nums and not (actual_upper & {"EP", "EPAD"}):
+            if epad_num not in actual_nums and not (actual_upper & EPAD_NUM_ALIASES):
                 missing.append(epad_num)
         if missing:
             preview = missing[:10]
@@ -112,10 +155,29 @@ def _check_v3(chip: ChipSpecIR, report: VerificationReport,
               truth: TruthTable | None) -> None:
     if truth is None:
         return
-    # 原厂真值存在而引脚表缺失的脚号（含 BGA 等非连续编号封装）→ V2 L1
+    pkg = chip.package
+    epad_num = (pkg.epad_pin_number or str(pkg.pin_count + 1)).strip() if pkg.has_exposed_pad else ""
     chip_nums = {p.number.strip() for p in chip.pin_table.pins}
+    truth_nums = {k.strip() for k in truth}
+
+    # 仅在 has_exposed_pad 且无重复占用时建立单向 EPAD 别名映射（EP <-> 25）
+    chip_epad_alias = _resolve_unique_epad_alias(chip_nums, epad_num) if epad_num else None
+    truth_epad_alias = _resolve_unique_epad_alias(truth_nums, epad_num) if epad_num else None
+
+    def _canon_num(num: str) -> str:
+        s = num.strip()
+        if epad_num and s in (chip_epad_alias, truth_epad_alias):
+            return epad_num
+        return s
+
+    chip_canon_nums = {_canon_num(n) for n in chip_nums}
+    truth_by_canon: dict[str, TruthPin] = {}
+    for k, tp in truth.items():
+        truth_by_canon.setdefault(_canon_num(k), tp)
+
+    # 原厂真值存在而引脚表缺失的脚号（含 BGA 等非连续编号封装）→ V2 L1
     missing_vs_truth = sorted(
-        (k for k in truth if k.strip() not in chip_nums),
+        (k for k in truth if _canon_num(k) not in chip_canon_nums),
         key=lambda s: (len(s), s))
     if missing_vs_truth:
         preview = missing_vs_truth[:10]
@@ -126,11 +188,20 @@ def _check_v3(chip: ChipSpecIR, report: VerificationReport,
              subject=",".join(preview),
              suggestion="核对原厂引脚表补齐缺失脚号")
     for pin in chip.pin_table.pins:
-        truth_pin = truth.get(pin.number.strip())
+        truth_pin = truth.get(pin.number.strip()) or truth_by_canon.get(_canon_num(pin.number))
         if truth_pin is None:
             continue
-        if truth_pin.name.strip() != pin.name.strip():
-            if _is_power_pin(pin) or _is_power_truth(truth_pin):
+        ext_name = normalize_pin_name(pin.name)
+        tru_name = normalize_pin_name(truth_pin.name)
+        if ext_name != tru_name:
+            if is_indexed_rail_alias(ext_name, tru_name):
+                _add(report, severity="INFO", code="V3_INDEXED_RAIL_NORMALIZED",
+                     category="pin_table",
+                     message=f"同名电源/信号纯序号后缀安全归一：脚 {pin.number} "
+                             f"提取名 \"{pin.name}\" ↔ 真值 \"{truth_pin.name}\"",
+                     subject=pin.number, evidence_page=pin.evidence_page,
+                     detail="基根逐字符一致且仅单侧带纯数字后缀，已安全归一放行")
+            elif _is_power_pin(pin) or _is_power_truth(truth_pin):
                 _add(report, severity="ERROR", code="V3_POWER_OR_TRUTH_CONFLICT",
                      category="pin_table",
                      message=f"电源/地或原厂真值冲突：脚 {pin.number} 提取名 "
@@ -187,8 +258,18 @@ def _check_channel_b_coverage(chip: ChipSpecIR, report: VerificationReport,
         # 即追加 V3_CHANNEL_B_DEGRADED REVIEW_REQUIRED（L2 Exit 3），绝不静默 Exit 0 冒充
         # 双通道通过；candidates 固定为 [ACK_CHANNEL_B_DEGRADED]。
         pin_nums = {p.number.strip() for p in chip.pin_table.pins}
+        truth_nums = {k.strip() for k in truth} if truth else set()
+        if chip.package.has_exposed_pad:
+            epad_num = (chip.package.epad_pin_number or str(chip.package.pin_count + 1)).strip()
+            chip_alias = _resolve_unique_epad_alias(pin_nums, epad_num)
+            truth_alias = _resolve_unique_epad_alias(truth_nums, epad_num)
+            canon_pins = {epad_num if n == chip_alias else n for n in pin_nums}
+            canon_truth = {epad_num if n == truth_alias else n for n in truth_nums}
+        else:
+            canon_pins = pin_nums
+            canon_truth = truth_nums
         total = len(pin_nums)
-        verified = len(pin_nums & {k.strip() for k in truth}) if truth else 0
+        verified = len(canon_pins & canon_truth) if truth else 0
         coverage = (verified / total) if total > 0 else 0.0
         report.channel_b_verified_pins = verified
         report.channel_b_total_pins = total

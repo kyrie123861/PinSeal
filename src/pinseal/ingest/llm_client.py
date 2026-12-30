@@ -81,6 +81,28 @@ DEFAULT_MAX_PROMPT_CHARS = 120_000  # 防止把 200 页 PDF 全文塞进单次 P
 _FENCE_RE = re.compile(r"^\s*```(?:json)?\s*(.*?)\s*```\s*$", re.DOTALL | re.IGNORECASE)
 
 
+def compact_json_schema(schema: dict[str, Any]) -> dict[str, Any]:
+    """精简内嵌进 user_prompt 的 JSON Schema：递归移除冗余 ``title`` 与长 ``description``。
+
+    绝不修改 Pydantic 校验模型本身及 ``response_format`` 约束；仅保留类型、``enum``、
+    ``required``、``minimum``/``maximum``、``additionalProperties``、``$defs``、``properties`` 等核心结构。
+    """
+    drop_keys = {"title", "description", "examples"}
+
+    def _shrink(node: Any) -> Any:
+        if isinstance(node, dict):
+            return {
+                k: _shrink(v)
+                for k, v in node.items()
+                if k not in drop_keys
+            }
+        if isinstance(node, list):
+            return [_shrink(item) for item in node]
+        return node
+
+    return _shrink(schema)
+
+
 class MissingApiKeyError(RuntimeError):
     """未配置大模型 API Key 时抛出（离线模式 build-from-ir / verify 绝不触发）。"""
 

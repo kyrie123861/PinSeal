@@ -4,7 +4,11 @@ from __future__ import annotations
 
 import json
 
-from pinseal.ingest.llm_client import LLMCallMetrics, OpenAICompatibleClient
+from pinseal.ingest.llm_client import (
+    LLMCallMetrics,
+    OpenAICompatibleClient,
+    compact_json_schema,
+)
 from pinseal.ingest.pdf_locator import LocatedPage, format_pages_for_prompt
 from pinseal.models import DesignRulesIR, PinTableIR
 
@@ -39,16 +43,16 @@ def extract_design_rules(
     """从定位出的布局/规则页提取 DesignRulesIR（无规则页时返回空规则集且零额外 Token）。"""
     if not pages:
         return DesignRulesIR(), None
-    schema = DesignRulesIR.model_json_schema()
+    schema = compact_json_schema(DesignRulesIR.model_json_schema())
     pin_index = _pin_index_summary(pin_table)
     pin_section = f"Known pin index (number:name): {pin_index}\n" if pin_index else ""
     user_prompt = (
         f"Target chip: {chip_name}\n"
         f"Target package: {package_name}\n"
         f"{pin_section}"
-        f"JSON Schema:\n{json.dumps(schema, ensure_ascii=False)}\n\n"
+        f"JSON Schema:\n{json.dumps(schema, ensure_ascii=False, separators=(',', ':'))}\n\n"
         "<datasheet_excerpt>\n"
-        f"{format_pages_for_prompt(pages, max_chars=25_000)}\n"
+        f"{format_pages_for_prompt(pages, max_chars=18_000)}\n"
         "</datasheet_excerpt>"
     )
     return client.complete_model(

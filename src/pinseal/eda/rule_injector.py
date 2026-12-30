@@ -191,6 +191,8 @@ def inject_pcb_rules(
             "evidence_page": rule.evidence_page, "quote": rule.quote})
 
     # --- RULE_SELECTOR（按 selector 键去重并合并 ruleKeyValue，防止 DUPLICATE_ID）---
+    # JLCEDA Pro 4.1.148+ 严格 SCHEMA_TYPE：TRuleSelectorWire.parent 声明为非必需数组，
+    # 传裸字符串会报 SCHEMA_TYPE；官方明确说明历史 535 条 PCB 选择器均省略 parent，故不写该可选键。
     for (sel_type, sel_target), entry in selectors.items():
         body: dict = {
             "ruleOrder": entry["order"],
@@ -198,8 +200,6 @@ def inject_pcb_rules(
             "copperValue": {},
             "innerPlaneValue": {},
         }
-        if entry["parent"] is not None:
-            body["parent"] = entry["parent"]
         w.row("RULE_SELECTOR", body, row_id=["RULE_SELECTOR", [sel_type, sel_target]])
 
     # --- NET（空名网络必存在；按名去重且优先保留差分极性标记）---

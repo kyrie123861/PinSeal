@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import pytest
 from conftest import (
     make_chip,
     make_lqfp48,
@@ -656,3 +657,127 @@ def test_ack_allow_custom_path_rejected_for_coverage_gate():
     assert gate and gate[0].severity == "REVIEW_REQUIRED"
     assert any(i.code == "ADJUDICATION_REJECTED" for i in report.issues)
     assert report.needs_review and report.exit_code == 3
+
+
+# ---------------------------------------------------------------- 第二轮优化 2 回归
+
+def test_round2_indexed_rail_alias_normalized_as_info():
+    """VDD<->VDD_1 / VSS<->VSS_3 / VDD3P3<->VDD3P3_2 / BAT<->BAT_1 → INFO V3_INDEXED_RAIL_NORMALIZED (Exit 0)。"""
+    from pinseal.verifier.cross_check import is_indexed_rail_alias
+
+    chip = make_chip(make_lqfp48())
+    pairs = [
+        ("1", "VDD", "VDD_1", "POWER_IN"),
+        ("2", "VSS", "VSS_3", "GND"),
+        ("3", "VDD3P3", "VDD3P3_2", "POWER_IN"),
+        ("4", "BAT", "BAT_1", "POWER_IN"),
+    ]
+    new_pins = list(chip.pin_table.pins)
+    truth: dict[str, TruthPin] = {}
+    for p in new_pins:
+        truth[p.number] = TruthPin(number=p.number, name=p.name, alt_functions=frozenset(p.alt_functions))
+    for num, ext_name, tru_name, etype in pairs:
+        assert is_indexed_rail_alias(ext_name, tru_name) is True
+        idx = next(i for i, p in enumerate(new_pins) if p.number == num)
+        new_pins[idx] = new_pins[idx].model_copy(update={"name": ext_name, "electrical_type": etype})
+        truth[num] = TruthPin(number=num, name=tru_name, alt_functions=frozenset())
+
+    chip2 = chip.model_copy(update={"pin_table": chip.pin_table.model_copy(update={"pins": new_pins})})
+    report = cross_check(chip2, truth=truth, channel_b_mode="ground_truth")
+    info_codes = [i.code for i in report.issues if i.code == "V3_INDEXED_RAIL_NORMALIZED"]
+    assert len(info_codes) == 4
+    assert report.passed and report.exit_code == 0
+
+
+@pytest.mark.parametrize(("ext_name", "tru_name"), [
+    ("VDD", "VDDA"),
+    ("VDD", "VSS"),
+    ("VDD_1", "VDD_2"),
+    ("PA0", "VBAT"),
+])
+def test_round2_real_power_conflicts_still_l1_error(ext_name, tru_name):
+    """VDD vs VDDA / VDD vs VSS / VDD_1 vs VDD_2 / PA0 vs VBAT → 仍 100% L1 ERROR (Exit 2)。"""
+    from pinseal.verifier.cross_check import is_indexed_rail_alias
+
+    assert is_indexed_rail_alias(ext_name, tru_name) is False
+    chip = make_chip(make_lqfp48())
+    new_pins = list(chip.pin_table.pins)
+    new_pins[0] = new_pins[0].model_copy(update={"name": ext_name, "electrical_type": "POWER_IN"})
+    truth = {
+        p.number: TruthPin(number=p.number, name=p.name, alt_functions=frozenset(p.alt_functions))
+        for p in new_pins
+    }
+    truth["1"] = TruthPin(number="1", name=tru_name, alt_functions=frozenset())
+    chip2 = chip.model_copy(update={"pin_table": chip.pin_table.model_copy(update={"pins": new_pins})})
+    report = cross_check(chip2, truth=truth, channel_b_mode="ground_truth")
+    assert "V3_POWER_OR_TRUTH_CONFLICT" in {i.code for i in report.issues}
+    assert report.hard_halted and report.exit_code == 2
+
+
+def test_round2_pa0_vs_pa0_wkup1_still_l2_review_required():
+    """PA0 vs PA0_WKUP1 非纯数字后缀 → 仍走 L2 REVIEW_REQUIRED (Exit 3)。"""
+    from pinseal.verifier.cross_check import is_indexed_rail_alias
+
+    assert is_indexed_rail_alias("PA0", "PA0_WKUP1") is False
+    chip = make_chip(make_lqfp48())
+    new_pins = list(chip.pin_table.pins)
+    new_pins[1] = new_pins[1].model_copy(update={"name": "PA0_WKUP1", "electrical_type": "BIDIR"})
+    truth = {
+        p.number: TruthPin(number=p.number, name=p.name, alt_functions=frozenset(p.alt_functions))
+        for p in new_pins
+    }
+    truth["2"] = TruthPin(number="2", name="PA0", alt_functions=frozenset())
+    chip2 = chip.model_copy(update={"pin_table": chip.pin_table.model_copy(update={"pins": new_pins})})
+    report = cross_check(chip2, truth=truth, channel_b_mode="ground_truth")
+    assert "V3_IO_NAME_DIFF" in {i.code for i in report.issues}
+    assert report.needs_review and report.exit_code == 3
+
+
+def test_round2_unicode_dash_normalized():
+    """D–（U+2013）vs D- → 归一通过且不触发 L2/L1。"""
+    from pinseal.verifier.cross_check import normalize_pin_name
+
+    assert normalize_pin_name(" D\u2013 ") == "D-"
+    assert normalize_pin_name("D\u2014") == "D-"
+    chip = make_chip(make_lqfp48())
+    new_pins = list(chip.pin_table.pins)
+    new_pins[2] = new_pins[2].model_copy(update={"name": "D\u2013", "electrical_type": "BIDIR"})
+    truth = {
+        p.number: TruthPin(number=p.number, name=p.name, alt_functions=frozenset(p.alt_functions))
+        for p in new_pins
+    }
+    truth["3"] = TruthPin(number="3", name="D-", alt_functions=frozenset())
+    chip2 = chip.model_copy(update={"pin_table": chip.pin_table.model_copy(update={"pins": new_pins})})
+    report = cross_check(chip2, truth=truth, channel_b_mode="ground_truth")
+    assert report.passed and report.exit_code == 0
+
+
+def test_round2_epad_ep_alias_normalized_and_duplicate_blocked():
+    """QFN-56+EPAD 写 'EP' 对齐 '57' → 归一通过且覆盖率 1.0；同时存在 'EP' 与 '57' → L1 ERROR。"""
+    from pinseal.ingest import normalize_chip_pin_conventions
+
+    chip = make_chip(make_qfn56())
+    truth = {
+        p.number: TruthPin(number=p.number, name=p.name, alt_functions=frozenset(p.alt_functions))
+        for p in chip.pin_table.pins
+    }
+    # 唯一别名 EP → 对齐真值 57
+    ep_pins = [p.model_copy(update={"number": "EP"}) if p.number == "57" else p for p in chip.pin_table.pins]
+    chip_ep = chip.model_copy(update={"pin_table": chip.pin_table.model_copy(update={"pins": ep_pins})})
+    report_ok = cross_check(chip_ep, truth=truth, channel_b_mode="ground_truth")
+    assert report_ok.passed and report_ok.exit_code == 0
+    assert report_ok.channel_b_coverage == 1.0
+
+    # ingest 归一函数将唯一 EP 归一为 57
+    normed = normalize_chip_pin_conventions(chip_ep)
+    assert "57" in {p.number for p in normed.pin_table.pins}
+    assert "EP" not in {p.number for p in normed.pin_table.pins}
+
+    # 同时存在 EP 与 57（疑似重脚）→ 严禁合并，照常 L1 ERROR
+    dup_pins = [*chip.pin_table.pins, chip.pin_table.pins[-1].model_copy(update={"number": "EP"})]
+    chip_dup = chip.model_copy(update={"pin_table": chip.pin_table.model_copy(update={"pins": dup_pins})})
+    normed_dup = normalize_chip_pin_conventions(chip_dup)
+    assert len(normed_dup.pin_table.pins) == len(dup_pins)
+    report_dup = cross_check(chip_dup, truth=truth, channel_b_mode="ground_truth")
+    assert report_dup.hard_halted and report_dup.exit_code == 2
+    assert "V1_PIN_COUNT_MISMATCH" in {i.code for i in report_dup.issues}

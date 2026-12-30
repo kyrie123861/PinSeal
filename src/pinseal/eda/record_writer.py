@@ -169,9 +169,10 @@ def layer_rows(w: RecordStreamWriter) -> None:
 
 
 def primitive_rows(w: RecordStreamWriter) -> None:
+    # JLCEDA Pro 4.1.148+ 严格 SCHEMA_TYPE：transparency(number)/viewMode(EPrimitiveViewMode)
+    # 均为非必需非空字段，不可写 null；省略即可兼容 4.1.140 与 4.1.148+。
     for name in PRIMITIVE_NAMES:
-        w.row("PRIMITIVE", {"display": True, "pick": True, "transparency": None,
-                            "viewMode": None},
+        w.row("PRIMITIVE", {"display": True, "pick": True},
               row_id=["PRIMITIVE", name])
 
 
