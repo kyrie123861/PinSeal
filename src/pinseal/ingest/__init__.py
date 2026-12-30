@@ -85,7 +85,7 @@ def normalize_rule_pin_refs(chip: ChipSpecIR) -> ChipSpecIR:
 
 @dataclass
 class IngestResult:
-    """完整 PDF 提取聚合结果（含通道 B 模式、页码定位摘要与 Token 统计）。"""
+    """完整 PDF 提取聚合结果（含通道 B 模式、覆盖率、页码定位摘要与 Token 统计）。"""
 
     chip: ChipSpecIR
     truth_table: TruthTable | None
@@ -93,10 +93,26 @@ class IngestResult:
     located: LocatedDatasheet
     metrics: list[LLMCallMetrics] = field(default_factory=list)
     vlm_coarse: VlmCoarsePinCheck | None = None
+    channel_b_verified_pins: int | None = None
+    channel_b_total_pins: int | None = None
+    channel_b_coverage: float | None = None
 
     def metrics_summary(self) -> dict:
+        from pinseal.models.verification import (
+            CHANNEL_B_COVERAGE_MIN,
+            CHANNEL_B_EXEMPT_MODES,
+        )
         return {
             "channel_b_mode": self.channel_b_mode,
+            "channel_b_verified_pins": self.channel_b_verified_pins,
+            "channel_b_total_pins": self.channel_b_total_pins,
+            "channel_b_coverage": self.channel_b_coverage,
+            "channel_b_coverage_min": CHANNEL_B_COVERAGE_MIN,
+            "channel_b_degraded": (
+                self.channel_b_mode not in CHANNEL_B_EXEMPT_MODES
+                and (self.channel_b_coverage is None
+                     or self.channel_b_coverage < CHANNEL_B_COVERAGE_MIN)
+            ),
             "located": self.located.summary(),
             "llm_calls": len(self.metrics),
             "prompt_tokens": sum(m.prompt_tokens for m in self.metrics),
@@ -167,6 +183,9 @@ def extract_chip_spec_from_pdf(
         located=located,
         metrics=all_metrics,
         vlm_coarse=pin_res.vlm_coarse,
+        channel_b_verified_pins=pin_res.channel_b_verified_pins,
+        channel_b_total_pins=pin_res.channel_b_total_pins,
+        channel_b_coverage=pin_res.channel_b_coverage,
     )
 
 

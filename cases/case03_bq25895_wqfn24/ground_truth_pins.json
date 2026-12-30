@@ -1,0 +1,179 @@
+{
+  "source": "TI SLUSC88C Table 6-1 RTW (WQFN-24) Pin Functions (pp.4-6) / Phase 5 强模型逐脚核准",
+  "part_number": "BQ25895",
+  "pins": [
+    {
+      "number": "1",
+      "name": "VBUS",
+      "alt_functions": [
+        "CHG_IN"
+      ]
+    },
+    {
+      "number": "2",
+      "name": "D+",
+      "alt_functions": [
+        "USB_DP",
+        "BC1.2_DP"
+      ]
+    },
+    {
+      "number": "3",
+      "name": "D-",
+      "alt_functions": [
+        "USB_DM",
+        "BC1.2_DM"
+      ]
+    },
+    {
+      "number": "4",
+      "name": "STAT",
+      "alt_functions": [
+        "CHG_STAT"
+      ]
+    },
+    {
+      "number": "5",
+      "name": "SCL",
+      "alt_functions": [
+        "I2C_SCL"
+      ]
+    },
+    {
+      "number": "6",
+      "name": "SDA",
+      "alt_functions": [
+        "I2C_SDA"
+      ]
+    },
+    {
+      "number": "7",
+      "name": "INT",
+      "alt_functions": [
+        "IRQ_N"
+      ]
+    },
+    {
+      "number": "8",
+      "name": "OTG",
+      "alt_functions": [
+        "BOOST_EN"
+      ]
+    },
+    {
+      "number": "9",
+      "name": "CE",
+      "alt_functions": [
+        "CHG_EN_N"
+      ]
+    },
+    {
+      "number": "10",
+      "name": "ILIM",
+      "alt_functions": [
+        "IIN_LIMIT_SET"
+      ]
+    },
+    {
+      "number": "11",
+      "name": "TS",
+      "alt_functions": [
+        "NTC_TEMP"
+      ]
+    },
+    {
+      "number": "12",
+      "name": "QON",
+      "alt_functions": [
+        "SHIP_WAKE"
+      ]
+    },
+    {
+      "number": "13",
+      "name": "BAT_1",
+      "alt_functions": [
+        "VBAT"
+      ]
+    },
+    {
+      "number": "14",
+      "name": "BAT_2",
+      "alt_functions": [
+        "VBAT"
+      ]
+    },
+    {
+      "number": "15",
+      "name": "SYS_1",
+      "alt_functions": [
+        "VSYS"
+      ]
+    },
+    {
+      "number": "16",
+      "name": "SYS_2",
+      "alt_functions": [
+        "VSYS"
+      ]
+    },
+    {
+      "number": "17",
+      "name": "PGND_1",
+      "alt_functions": []
+    },
+    {
+      "number": "18",
+      "name": "PGND_2",
+      "alt_functions": []
+    },
+    {
+      "number": "19",
+      "name": "SW_1",
+      "alt_functions": [
+        "BUCK_SW"
+      ]
+    },
+    {
+      "number": "20",
+      "name": "SW_2",
+      "alt_functions": [
+        "BUCK_SW"
+      ]
+    },
+    {
+      "number": "21",
+      "name": "BTST",
+      "alt_functions": [
+        "BOOT_CAP"
+      ]
+    },
+    {
+      "number": "22",
+      "name": "REGN",
+      "alt_functions": [
+        "LDO_5V"
+      ]
+    },
+    {
+      "number": "23",
+      "name": "PMID",
+      "alt_functions": [
+        "MID_RAIL"
+      ]
+    },
+    {
+      "number": "24",
+      "name": "DSEL",
+      "alt_functions": [
+        "DPDM_SEL"
+      ]
+    },
+    {
+      "number": "25",
+      "name": "PowerPAD",
+      "alt_functions": [
+        "EPAD_PGND"
+      ]
+    }
+  ]
+}

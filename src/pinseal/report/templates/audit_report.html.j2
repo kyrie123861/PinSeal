@@ -145,6 +145,19 @@
     <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
       <span class="badge badge-{{ gate_state }}">{{ gate_label }}</span>
       <span class="badge badge-info">Channel B: {{ channel_b_mode }}</span>
+      {% if report.channel_b_degraded %}
+        <span class="badge badge-REVIEW_REQUIRED">⚠ 通道 B 覆盖率
+          {%- if report.channel_b_coverage is not none -%}
+            {{ '{:.1f}'.format(report.channel_b_coverage * 100) }}%（{{ report.channel_b_verified_pins }}/{{ report.channel_b_total_pins }} 脚）
+          {%- else -%}
+            无逐脚覆盖数据
+          {%- endif -%}
+          ＜门槛 100% · 双通道未达标{% if gate_state == "PASSED" %}（已人工签字放行，降级标注保留）{% endif %}</span>
+      {% elif channel_b_mode == "vlm_coarse" %}
+        <span class="badge badge-info">通道 B：结构粗检（VLM 仅核总脚数/分布/Pin1/电源地，未逐脚核对引脚名）</span>
+      {% elif channel_b_mode == "offline_ir" %}
+        <span class="badge badge-info">离线 build-from-ir · 未经真实 PDF 提取验证（豁免覆盖率门禁）</span>
+      {% endif %}
       {% if format_validate %}
         {% if format_validate.cli_available and format_validate.passed %}
           <span class="badge badge-PASSED">lceda-pro validate: PASS (0 ERROR)</span>

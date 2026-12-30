@@ -1,0 +1,460 @@
+{
+  "source": "Espressif ESP32-S3 Datasheet v2.2 Table 2-1 Pin Overview (pp.16-17) / Phase 5 强模型逐脚核准",
+  "part_number": "ESP32-S3",
+  "pins": [
+    {
+      "number": "1",
+      "name": "LNA_IN",
+      "alt_functions": [
+        "RF_ANT"
+      ]
+    },
+    {
+      "number": "2",
+      "name": "VDD3P3_1",
+      "alt_functions": [
+        "VDD3P3"
+      ]
+    },
+    {
+      "number": "3",
+      "name": "VDD3P3_2",
+      "alt_functions": [
+        "VDD3P3"
+      ]
+    },
+    {
+      "number": "4",
+      "name": "CHIP_PU",
+      "alt_functions": [
+        "EN"
+      ]
+    },
+    {
+      "number": "5",
+      "name": "GPIO0",
+      "alt_functions": [
+        "RTC_GPIO0",
+        "BOOT_MODE"
+      ]
+    },
+    {
+      "number": "6",
+      "name": "GPIO1",
+      "alt_functions": [
+        "RTC_GPIO1",
+        "TOUCH1",
+        "ADC1_CH0"
+      ]
+    },
+    {
+      "number": "7",
+      "name": "GPIO2",
+      "alt_functions": [
+        "RTC_GPIO2",
+        "TOUCH2",
+        "ADC1_CH1"
+      ]
+    },
+    {
+      "number": "8",
+      "name": "GPIO3",
+      "alt_functions": [
+        "RTC_GPIO3",
+        "TOUCH3",
+        "ADC1_CH2"
+      ]
+    },
+    {
+      "number": "9",
+      "name": "GPIO4",
+      "alt_functions": [
+        "RTC_GPIO4",
+        "TOUCH4",
+        "ADC1_CH3"
+      ]
+    },
+    {
+      "number": "10",
+      "name": "GPIO5",
+      "alt_functions": [
+        "RTC_GPIO5",
+        "TOUCH5",
+        "ADC1_CH4"
+      ]
+    },
+    {
+      "number": "11",
+      "name": "GPIO6",
+      "alt_functions": [
+        "RTC_GPIO6",
+        "TOUCH6",
+        "ADC1_CH5"
+      ]
+    },
+    {
+      "number": "12",
+      "name": "GPIO7",
+      "alt_functions": [
+        "RTC_GPIO7",
+        "TOUCH7",
+        "ADC1_CH6"
+      ]
+    },
+    {
+      "number": "13",
+      "name": "GPIO8",
+      "alt_functions": [
+        "RTC_GPIO8",
+        "TOUCH8",
+        "ADC1_CH7"
+      ]
+    },
+    {
+      "number": "14",
+      "name": "GPIO9",
+      "alt_functions": [
+        "RTC_GPIO9",
+        "TOUCH9",
+        "ADC1_CH8",
+        "FSPIHD"
+      ]
+    },
+    {
+      "number": "15",
+      "name": "GPIO10",
+      "alt_functions": [
+        "RTC_GPIO10",
+        "TOUCH10",
+        "ADC1_CH9",
+        "FSPICS0"
+      ]
+    },
+    {
+      "number": "16",
+      "name": "GPIO11",
+      "alt_functions": [
+        "RTC_GPIO11",
+        "TOUCH11",
+        "ADC2_CH0",
+        "FSPID"
+      ]
+    },
+    {
+      "number": "17",
+      "name": "GPIO12",
+      "alt_functions": [
+        "RTC_GPIO12",
+        "TOUCH12",
+        "ADC2_CH1",
+        "FSPICLK"
+      ]
+    },
+    {
+      "number": "18",
+      "name": "GPIO13",
+      "alt_functions": [
+        "RTC_GPIO13",
+        "TOUCH13",
+        "ADC2_CH2",
+        "FSPIQ"
+      ]
+    },
+    {
+      "number": "19",
+      "name": "GPIO14",
+      "alt_functions": [
+        "RTC_GPIO14",
+        "TOUCH14",
+        "ADC2_CH3",
+        "FSPIWP"
+      ]
+    },
+    {
+      "number": "20",
+      "name": "VDD3P3_RTC",
+      "alt_functions": []
+    },
+    {
+      "number": "21",
+      "name": "XTAL_32K_P",
+      "alt_functions": [
+        "GPIO15",
+        "RTC_GPIO15",
+        "ADC2_CH4"
+      ]
+    },
+    {
+      "number": "22",
+      "name": "XTAL_32K_N",
+      "alt_functions": [
+        "GPIO16",
+        "RTC_GPIO16",
+        "ADC2_CH5"
+      ]
+    },
+    {
+      "number": "23",
+      "name": "GPIO17",
+      "alt_functions": [
+        "RTC_GPIO17",
+        "U1TXD",
+        "ADC2_CH6"
+      ]
+    },
+    {
+      "number": "24",
+      "name": "GPIO18",
+      "alt_functions": [
+        "RTC_GPIO18",
+        "U1RXD",
+        "ADC2_CH7"
+      ]
+    },
+    {
+      "number": "25",
+      "name": "GPIO19",
+      "alt_functions": [
+        "RTC_GPIO19",
+        "USB_D-",
+        "ADC2_CH8"
+      ]
+    },
+    {
+      "number": "26",
+      "name": "GPIO20",
+      "alt_functions": [
+        "RTC_GPIO20",
+        "USB_D+",
+        "ADC2_CH9"
+      ]
+    },
+    {
+      "number": "27",
+      "name": "GPIO21",
+      "alt_functions": [
+        "RTC_GPIO21"
+      ]
+    },
+    {
+      "number": "28",
+      "name": "SPICS1",
+      "alt_functions": [
+        "GPIO26"
+      ]
+    },
+    {
+      "number": "29",
+      "name": "VDD_SPI",
+      "alt_functions": [
+        "SPI_PWR"
+      ]
+    },
+    {
+      "number": "30",
+      "name": "SPIHD",
+      "alt_functions": [
+        "GPIO27"
+      ]
+    },
+    {
+      "number": "31",
+      "name": "SPIWP",
+      "alt_functions": [
+        "GPIO28"
+      ]
+    },
+    {
+      "number": "32",
+      "name": "SPICS0",
+      "alt_functions": [
+        "GPIO29"
+      ]
+    },
+    {
+      "number": "33",
+      "name": "SPICLK",
+      "alt_functions": [
+        "GPIO30"
+      ]
+    },
+    {
+      "number": "34",
+      "name": "SPIQ",
+      "alt_functions": [
+        "GPIO31"
+      ]
+    },
+    {
+      "number": "35",
+      "name": "SPID",
+      "alt_functions": [
+        "GPIO32"
+      ]
+    },
+    {
+      "number": "36",
+      "name": "SPICLK_N",
+      "alt_functions": [
+        "GPIO48",
+        "SUBSPICLK_N_DIFF"
+      ]
+    },
+    {
+      "number": "37",
+      "name": "SPICLK_P",
+      "alt_functions": [
+        "GPIO47",
+        "SUBSPICLK_P_DIFF"
+      ]
+    },
+    {
+      "number": "38",
+      "name": "GPIO33",
+      "alt_functions": [
+        "FSPIHD",
+        "SPIIO4"
+      ]
+    },
+    {
+      "number": "39",
+      "name": "GPIO34",
+      "alt_functions": [
+        "FSPICS0",
+        "SPIIO5"
+      ]
+    },
+    {
+      "number": "40",
+      "name": "GPIO35",
+      "alt_functions": [
+        "FSPID",
+        "SPIIO6"
+      ]
+    },
+    {
+      "number": "41",
+      "name": "GPIO36",
+      "alt_functions": [
+        "FSPICLK",
+        "SPIIO7"
+      ]
+    },
+    {
+      "number": "42",
+      "name": "GPIO37",
+      "alt_functions": [
+        "FSPIQ",
+        "SPIDQS"
+      ]
+    },
+    {
+      "number": "43",
+      "name": "GPIO38",
+      "alt_functions": [
+        "FSPIWP"
+      ]
+    },
+    {
+      "number": "44",
+      "name": "MTCK",
+      "alt_functions": [
+        "GPIO39",
+        "CLK_OUT3"
+      ]
+    },
+    {
+      "number": "45",
+      "name": "MTDO",
+      "alt_functions": [
+        "GPIO40",
+        "CLK_OUT2"
+      ]
+    },
+    {
+      "number": "46",
+      "name": "VDD3P3_CPU",
+      "alt_functions": []
+    },
+    {
+      "number": "47",
+      "name": "MTDI",
+      "alt_functions": [
+        "GPIO41",
+        "CLK_OUT1"
+      ]
+    },
+    {
+      "number": "48",
+      "name": "MTMS",
+      "alt_functions": [
+        "GPIO42"
+      ]
+    },
+    {
+      "number": "49",
+      "name": "U0TXD",
+      "alt_functions": [
+        "GPIO43",
+        "CLK_OUT1"
+      ]
+    },
+    {
+      "number": "50",
+      "name": "U0RXD",
+      "alt_functions": [
+        "GPIO44",
+        "CLK_OUT2"
+      ]
+    },
+    {
+      "number": "51",
+      "name": "GPIO45",
+      "alt_functions": [
+        "VDD_SPI_SEL"
+      ]
+    },
+    {
+      "number": "52",
+      "name": "GPIO46",
+      "alt_functions": [
+        "ROM_LOG_CTRL"
+      ]
+    },
+    {
+      "number": "53",
+      "name": "XTAL_N",
+      "alt_functions": [
+        "XTAL_40M_N"
+      ]
+    },
+    {
+      "number": "54",
+      "name": "XTAL_P",
+      "alt_functions": [
+        "XTAL_40M_P"
+      ]
+    },
+    {
+      "number": "55",
+      "name": "VDDA_1",
+      "alt_functions": [
+        "VDDA"
+      ]
+    },
+    {
+      "number": "56",
+      "name": "VDDA_2",
+      "alt_functions": [
+        "VDDA"
+      ]
+    },
+    {
+      "number": "57",
+      "name": "GND",
+      "alt_functions": [
+        "EPAD_GND"
+      ]
+    }
+  ]
+}

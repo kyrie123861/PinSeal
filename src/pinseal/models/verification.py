@@ -17,7 +17,21 @@ Severity = Literal["ERROR", "REVIEW_REQUIRED", "WARNING", "INFO"]
 
 # 由 issues 派生的只读键：序列化输出会带上它们，但输入端一律剥除后现算（防伪造注入）
 _DERIVED_KEYS = frozenset(
-    {"hard_halted", "halted", "needs_review", "passed", "exit_code"})
+    {"hard_halted", "halted", "needs_review", "passed", "exit_code", "channel_b_degraded"})
+
+# ---------------------------------------------------------------- 四审 #7 通道 B 覆盖率门禁
+# 用户拍板（2026-12-30）：逐脚全覆盖（1.0）才算双通道达标；ground_truth / cross_model /
+# deterministic_table 同一门槛；vlm_coarse 豁免引脚覆盖率但必须标注"结构粗检"；
+# 覆盖不足默认 L2 REVIEW_REQUIRED（Exit 3）；--resolve 签字值必须精确等于
+# ACK_CHANNEL_B_DEGRADED；签字后 Exit 0 但报告永久保留 degraded 标注与覆盖率；
+# 离线 build-from-ir（offline_ir）豁免门禁但标注"离线/未经提取验证"。
+CHANNEL_B_COVERAGE_MIN: float = 1.0
+CHANNEL_B_ACK_VALUE: str = "ACK_CHANNEL_B_DEGRADED"
+# 受门槛约束的通道 B 模式（含 0 产出改名的 single_channel_unverified，杜绝改名绕过门禁）
+CHANNEL_B_GATED_MODES = frozenset(
+    {"ground_truth", "cross_model", "deterministic_table", "single_channel_unverified"})
+# 豁免模式：vlm_coarse（结构粗检）与 offline_ir（离线复现）以及未声明通道 B 的 none/""
+CHANNEL_B_EXEMPT_MODES = frozenset({"vlm_coarse", "offline_ir", "none", ""})
 
 
 class CheckIssue(BaseModel):
@@ -35,6 +49,10 @@ class CheckIssue(BaseModel):
     detail: str | None = Field(default=None, description="补充细节（如期望值 vs 实际值）")
     suggestion: str | None = Field(
         default=None, description="修复建议（L2 问题据此生成待裁决项的默认选项）")
+    candidates: list[str] = Field(
+        default_factory=list,
+        description="L2 待裁决项的双通道候选值白名单（如 [通道A提取名, 通道B真值名]）；"
+                    "`--resolve` 裁决的 chosen_value 必须命中其一，否则须显式 allow_custom 放行（四审 #8）")
     evidence_page: int | None = Field(
         default=None, ge=1, description="关联的 datasheet 页码（可空）")
 
@@ -52,6 +70,10 @@ class AdjudicationItem(BaseModel):
         description="被裁决的引脚编号或字段路径，如 \"12\"、\"USB_DP.name\"、\"epad_x\"")
     chosen_value: str = Field(description="人工确认的最终取值（字符串承载，含单位由字段自解释）")
     reviewer_note: str = Field(default="", description="裁决人 / 理由备注（审计留痕）")
+    allow_custom: bool = Field(
+        default=False,
+        description="chosen_value 不在候选值白名单内时的显式自定义开关：必须同时提供非空 "
+                    "reviewer_note 方可放行第三值，且禁止电源/地保留名与非法字符（四审 #8 防橡皮章裁决）")
 
 
 class VerificationReport(BaseModel):
@@ -61,6 +83,16 @@ class VerificationReport(BaseModel):
 
     subject: str = Field(default="", description="报告主体（如芯片型号 / 封装名）")
     issues: list[CheckIssue] = Field(default_factory=list, description="全部问题列表")
+    # 四审 #7：通道 B 覆盖率显式落报告（None = 该模式不产出逐脚覆盖率，如 vlm_coarse/offline_ir）
+    channel_b_mode: str = Field(
+        default="", description="通道 B 模式（ground_truth/cross_model/deterministic_table/"
+                                "vlm_coarse/single_channel_unverified/offline_ir）")
+    channel_b_verified_pins: int | None = Field(
+        default=None, ge=0, description="通道 B 覆盖到的引脚编号数（与通道 A 编号交集）")
+    channel_b_total_pins: int | None = Field(
+        default=None, ge=0, description="通道 A 提取的引脚编号总数（去重）")
+    channel_b_coverage: float | None = Field(
+        default=None, ge=0.0, le=1.0, description="通道 B 引脚覆盖率 verified/total")
 
     @model_validator(mode="wrap")
     @classmethod
@@ -105,6 +137,19 @@ class VerificationReport(BaseModel):
         if self.needs_review:
             return 3
         return 0
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def channel_b_degraded(self) -> bool:
+        """四审 #7：通道 B 覆盖率不足（受门槛模式且 < CHANNEL_B_COVERAGE_MIN）。
+
+        由 ``channel_b_mode`` + ``channel_b_coverage`` 派生，与 L2 裁决放行无关——
+        人工签字（ACK_CHANNEL_B_DEGRADED）只放行退出码，**永不抹除降级标注**。
+        """
+        if self.channel_b_mode not in CHANNEL_B_GATED_MODES:
+            return False
+        return self.channel_b_coverage is None or \
+            self.channel_b_coverage < CHANNEL_B_COVERAGE_MIN
 
     def add_issue(self, issue: CheckIssue) -> None:
         """追加一条问题（派生状态随之自动更新）。"""

@@ -395,6 +395,55 @@ class TestLLMClient:
         assert len(calls.calls) == 2
         assert "failed schema validation" in calls.calls[1]["messages"][1]["content"]
 
+    def test_bad_request_400_response_format_downgrades_and_remembers(self):
+        """回归测试：真实 OpenAI SDK BadRequestError(400) 触发三级平滑降级并记忆能力。"""
+        import httpx
+        from openai import BadRequestError
+
+        def _make_400(msg: str) -> BadRequestError:
+            req = httpx.Request("POST", "https://relay.example.invalid/v1/chat/completions")
+            resp = httpx.Response(400, request=req, json={"error": {"message": msg}})
+            return BadRequestError(msg, response=resp, body={"error": {"message": msg}})
+
+        client, calls = _make_mock_client(
+            [
+                _make_400("response_format type json_schema is unavailable for this model on Chat Completions"),
+                _make_400("response_format json_object is not supported"),
+                '{"ok": true, "mode": "plain_json"}',
+                '{"ok": true, "second_call": true}',
+            ],
+            max_retries=2,
+        )
+        r1 = client.complete_json("sys", "user", json_schema={"type": "object"}, task_label="t1")
+        assert r1.parsed_json == {"ok": True, "mode": "plain_json"}
+        assert r1.metrics.attempts == 3
+        assert calls.calls[0]["response_format"]["type"] == "json_schema"
+        assert calls.calls[1]["response_format"]["type"] == "json_object"
+        assert "response_format" not in calls.calls[2]
+
+        # 同一客户端第二次调用直接沿用已降级的 none 模式，不再白打 400
+        r2 = client.complete_json("sys", "user2", json_schema={"type": "object"}, task_label="t2")
+        assert r2.parsed_json == {"ok": True, "second_call": True}
+        assert r2.metrics.attempts == 1
+        assert "response_format" not in calls.calls[3]
+
+    def test_unrelated_400_still_fails_immediately_and_redacts_relay_domain(self, monkeypatch):
+        """无关 400（如 invalid model）绝不重试，且自动脱敏环境变量中的中转站域名与根域。"""
+        import httpx
+        from openai import BadRequestError
+
+        monkeypatch.setenv("DEEPSEEK_BASE_URL", "https://api.private-relay-demo.example/v1")
+        req = httpx.Request("POST", "https://api.private-relay-demo.example/v1/chat/completions")
+        msg = "Error 524 zone private-relay-demo.example model not found"
+        err = BadRequestError(msg, response=httpx.Response(400, request=req), body={"error": {"message": msg}})
+
+        client, calls = _make_mock_client([err, '{"ok": true}'], max_retries=3)
+        with pytest.raises(RuntimeError) as exc_info:
+            client.complete_json("sys", "user", json_schema={"type": "object"})
+        assert len(calls.calls) == 1
+        assert "private-relay-demo.example" not in str(exc_info.value)
+        assert "[REDACTED_RELAY_DOMAIN]" in str(exc_info.value)
+
 
 # ---------------------------------------------------------------- 异构双通道提取测试
 
@@ -414,6 +463,10 @@ class TestDualChannelExtractors:
         assert res_det.channel_b_mode == "deterministic_table"
         assert res_det.truth_table is not None and res_det.truth_table["1"].name == "VBAT"
         assert len(comp_a.calls) == 1
+        # 四审 #7：覆盖率显式落 PinExtractionResult（det 表 6 脚 ∩ 通道 A 48 脚）
+        assert res_det.channel_b_total_pins == 48
+        assert res_det.channel_b_verified_pins == 6
+        assert res_det.channel_b_coverage == 6 / 48
 
         # 2. ground_truth 模式（优先于其他通道 B）
         truth_file = write_truth_json(tmp_path / "truth.json", {"1": "VBAT", "2": "P2"})
@@ -434,6 +487,9 @@ class TestDualChannelExtractors:
         )
         assert res_cm.channel_b_mode == "cross_model"
         assert len(res_cm.metrics) == 2
+        assert res_cm.channel_b_total_pins == 48
+        assert res_cm.channel_b_verified_pins == 48
+        assert res_cm.channel_b_coverage == 1.0
         # 通道 B prompt 只含 datasheet 页文本，绝不包含通道 A 独有的 JSON 字段值如 "pin_count_total": 48
         b_user_prompt = comp_b.calls[0]["messages"][1]["content"]
         assert '"pin_count_total": 48' not in b_user_prompt
@@ -455,6 +511,23 @@ class TestDualChannelExtractors:
         assert res_vlm.vlm_coarse is not None and res_vlm.vlm_coarse.total_pin_count == 48
         assert res_vlm.truth_table is not None and list(res_vlm.truth_table.keys()) == ["1"]
         assert isinstance(comp_vlm.calls[0]["messages"][1]["content"], list)
+
+    def test_channel_b_zero_coverage_renames_single_channel_unverified(self, tmp_path):
+        """四审 #7：确定性解析零产出（truth=None）→ 模式改名 single_channel_unverified。"""
+        pdf = make_synthetic_datasheet(tmp_path / "stm32.pdf", filler_pages=2)
+        loc = locate_datasheet_pages(pdf, package_hint="LQFP-48")
+        chip = make_chip(make_lqfp48())
+        pin_json = chip.pin_table.model_dump_json()
+        client_a, _ = _make_mock_client([pin_json])
+        # 传无引脚表内容的机械尺寸页 → extract_pins_deterministic 返回 None
+        res = extract_pins_dual_channel(
+            loc.package_pages, client_a, chip_name="STM32G431CBT6", package_name="LQFP-48",
+        )
+        assert res.channel_b_mode == "single_channel_unverified"
+        assert res.truth_table is None
+        assert res.channel_b_total_pins == 48
+        assert res.channel_b_verified_pins == 0
+        assert res.channel_b_coverage == 0.0
 
     def test_extract_package_rules_and_full_pdf_ingest(self, tmp_path):
         pdf = make_synthetic_datasheet(tmp_path / "esp32.pdf", filler_pages=2)
@@ -479,8 +552,13 @@ class TestDualChannelExtractors:
         assert ingest.chip.package.family == "QFN"
         assert len(ingest.chip.rules.diff_pair_rules) == 1
         assert ingest.channel_b_mode == "deterministic_table"
+        # 四审 #7：覆盖率同步进 IngestResult 与 metrics_summary（QFN-56 + EPAD 共 57 脚）
+        assert ingest.channel_b_total_pins == 57
+        assert ingest.channel_b_coverage is not None and ingest.channel_b_coverage < 1.0
         summary = ingest.metrics_summary()
         assert summary["llm_calls"] == 3 and summary["total_tokens"] == 600
+        assert summary["channel_b_total_pins"] == 57
+        assert summary["channel_b_degraded"] is True
 
         # 单测 extract_package_dims 密度等级覆盖
         client_pkg, _ = _make_mock_client([chip.package.model_dump_json()])

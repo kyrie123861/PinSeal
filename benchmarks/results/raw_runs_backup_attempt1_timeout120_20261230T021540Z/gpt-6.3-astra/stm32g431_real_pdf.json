@@ -1,0 +1,22 @@
+{
+  "model_name": "gpt-6.3-astra",
+  "vendor": "OpenAI（GPT，中转）",
+  "requested_model": "gpt-6.3-astra",
+  "access": "relay",
+  "case_id": "stm32g431_real_pdf",
+  "status": "EXTRACTION_ERROR",
+  "exit_code": 2,
+  "channel_b_mode": "",
+  "channel_b_coverage": null,
+  "extracted_chip_ir": null,
+  "verification_issues": [],
+  "ingest_summary": {},
+  "metrics": {
+    "prompt_tokens": 0,
+    "completion_tokens": 0,
+    "total_tokens": 0,
+    "elapsed_s": 243.9496
+  },
+  "error": "RuntimeError: LLM 调用失败（model=gpt-6.3-astra, attempts=2）: Request timed out.",
+  "recorded_at_utc": "2026-12-30T02:09:54Z"
+}

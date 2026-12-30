@@ -28,7 +28,10 @@ from pinseal.verifier.truth_adapters import (
     load_truth_json,
 )
 
-ChannelBMode = Literal["ground_truth", "deterministic_table", "cross_model", "vlm_coarse"]
+ChannelBMode = Literal[
+    "ground_truth", "deterministic_table", "cross_model", "vlm_coarse",
+    "single_channel_unverified", "offline_ir",
+]
 
 _PIN_NUM_RE = re.compile(r"^(?:\d{1,3}|EP|EPAD|PAD|TH|[A-HJ-NP-RT-WY]{1,2}\d{1,2})$", re.IGNORECASE)
 _PIN_NAME_RE = re.compile(r"^[A-Za-z_~][A-Za-z0-9_/\-\+\(\)~]{0,39}$")
@@ -63,13 +66,31 @@ class VlmCoarsePinCheck:
 
 @dataclass
 class PinExtractionResult:
-    """双通道引脚提取结果（显式记录 ``channel_b_mode`` 供报告与审计溯源）。"""
+    """双通道引脚提取结果（显式记录 ``channel_b_mode`` 供报告与审计溯源）。
+
+    四审 #7：``channel_b_verified_pins`` / ``channel_b_total_pins`` / ``channel_b_coverage``
+    显式记录通道 B 逐脚覆盖率（编号交集口径，名称一致性另由 V3 判定）；
+    ``vlm_coarse``（结构粗检）与 ``offline_ir`` 不产出逐脚覆盖率（保持 ``None``）。
+    """
 
     pin_table: PinTableIR
     truth_table: TruthTable | None
     channel_b_mode: ChannelBMode
     metrics: list[LLMCallMetrics] = field(default_factory=list)
     vlm_coarse: VlmCoarsePinCheck | None = None
+    channel_b_verified_pins: int | None = None
+    channel_b_total_pins: int | None = None
+    channel_b_coverage: float | None = None
+
+
+def _channel_b_coverage(pin_table: PinTableIR,
+                        truth: TruthTable | None) -> tuple[int, int, float]:
+    """覆盖率实算（四审 #7）：编号交集 / 通道 A 去重编号总数（total=0 时记 0.0）。"""
+    pin_nums = {p.number.strip() for p in pin_table.pins}
+    total = len(pin_nums)
+    verified = len(pin_nums & {k.strip() for k in truth}) if truth else 0
+    coverage = (verified / total) if total > 0 else 0.0
+    return verified, total, coverage
 
 
 def _clean_pin_number(raw: str) -> str | None:
@@ -390,11 +411,15 @@ def extract_pins_dual_channel(
 
     if truth_path is not None:
         truth = load_ground_truth(truth_path)
+        v, t, cov = _channel_b_coverage(pin_table, truth)
         return PinExtractionResult(
             pin_table=pin_table,
             truth_table=truth,
             channel_b_mode="ground_truth",
             metrics=all_metrics,
+            channel_b_verified_pins=v,
+            channel_b_total_pins=t,
+            channel_b_coverage=round(cov, 4),
         )
 
     if channel_b_client is not None:
@@ -402,11 +427,15 @@ def extract_pins_dual_channel(
             pages, channel_b_client, chip_name=chip_name, package_name=package_name,
         )
         all_metrics.append(metrics_b)
+        v, t, cov = _channel_b_coverage(pin_table, truth)
         return PinExtractionResult(
             pin_table=pin_table,
             truth_table=truth,
             channel_b_mode="cross_model",
             metrics=all_metrics,
+            channel_b_verified_pins=v,
+            channel_b_total_pins=t,
+            channel_b_coverage=round(cov, 4),
         )
 
     if vlm_client is not None and any(
@@ -416,6 +445,7 @@ def extract_pins_dual_channel(
             pages, vlm_client, chip_name=chip_name, package_name=package_name,
         )
         all_metrics.append(metrics_vlm)
+        # vlm_coarse 为结构粗检（四审 #7 用户拍板豁免引脚覆盖率），覆盖率字段保持 None
         return PinExtractionResult(
             pin_table=pin_table,
             truth_table=truth,
@@ -425,9 +455,26 @@ def extract_pins_dual_channel(
         )
 
     det_truth = extract_pins_deterministic(pages, package_name=package_name)
+    if not det_truth:
+        # 四审 #7：确定性解析零产出 → 显式改名 single_channel_unverified（受覆盖率
+        # 门禁约束，绝不静默冒充 deterministic_table 双通道达标）
+        v, t, cov = _channel_b_coverage(pin_table, None)
+        return PinExtractionResult(
+            pin_table=pin_table,
+            truth_table=None,
+            channel_b_mode="single_channel_unverified",
+            metrics=all_metrics,
+            channel_b_verified_pins=v,
+            channel_b_total_pins=t,
+            channel_b_coverage=round(cov, 4),
+        )
+    v, t, cov = _channel_b_coverage(pin_table, det_truth)
     return PinExtractionResult(
         pin_table=pin_table,
-        truth_table=det_truth or None,
+        truth_table=det_truth,
         channel_b_mode="deterministic_table",
         metrics=all_metrics,
+        channel_b_verified_pins=v,
+        channel_b_total_pins=t,
+        channel_b_coverage=round(cov, 4),
     )

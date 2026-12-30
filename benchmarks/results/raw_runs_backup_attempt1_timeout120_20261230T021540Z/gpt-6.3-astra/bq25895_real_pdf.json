@@ -1,0 +1,801 @@
+{
+  "model_name": "gpt-6.3-astra",
+  "vendor": "OpenAI（GPT，中转）",
+  "requested_model": "gpt-6.3-astra",
+  "access": "relay",
+  "case_id": "bq25895_real_pdf",
+  "status": "L1_HARD_HALT",
+  "exit_code": 2,
+  "channel_b_mode": "ground_truth",
+  "channel_b_coverage": 0.96,
+  "extracted_chip_ir": {
+    "part_number": "BQ25895",
+    "functional_title": null,
+    "package": {
+      "package_name": "WQFN-24_4x4mm_P0.5mm",
+      "family": "QFN",
+      "pin_count": 24,
+      "has_exposed_pad": true,
+      "epad_pin_number": "25",
+      "pitch_mm": 0.5,
+      "body_x": {
+        "min_mm": 3.9,
+        "nom_mm": 4.0,
+        "max_mm": 4.1
+      },
+      "body_y": {
+        "min_mm": 3.9,
+        "nom_mm": 4.0,
+        "max_mm": 4.1
+      },
+      "span_x": {
+        "min_mm": 3.9,
+        "nom_mm": 4.0,
+        "max_mm": 4.1
+      },
+      "span_y": {
+        "min_mm": 3.9,
+        "nom_mm": 4.0,
+        "max_mm": 4.1
+      },
+      "lead_width": {
+        "min_mm": 0.2,
+        "nom_mm": 0.25,
+        "max_mm": 0.3
+      },
+      "lead_length": {
+        "min_mm": 0.3,
+        "nom_mm": 0.4,
+        "max_mm": 0.5
+      },
+      "epad_x": {
+        "min_mm": 2.6,
+        "nom_mm": 2.7,
+        "max_mm": 2.8
+      },
+      "epad_y": {
+        "min_mm": 2.6,
+        "nom_mm": 2.7,
+        "max_mm": 2.8
+      },
+      "pins_per_side": [
+        6,
+        6,
+        6,
+        6
+      ],
+      "density_level": "B",
+      "evidence_page": 51
+    },
+    "pin_table": {
+      "pin_count_total": 25,
+      "pins": [
+        {
+          "number": "1",
+          "name": "VBUS",
+          "alt_functions": [],
+          "electrical_type": "POWER_IN",
+          "bank": "POWER",
+          "voltage_domain": null,
+          "five_volt_tolerant": null,
+          "strapping_note": null,
+          "evidence_page": 4,
+          "evidence_quote": "VBUS | 1 | P | Charger Input Voltage.",
+          "confidence": 1.0
+        },
+        {
+          "number": "2",
+          "name": "D+",
+          "alt_functions": [],
+          "electrical_type": "ANALOG",
+          "bank": "USB",
+          "voltage_domain": null,
+          "five_volt_tolerant": null,
+          "strapping_note": null,
+          "evidence_page": 4,
+          "evidence_quote": "D+ | 2 | AIO | Positive line of the USB data line pair.",
+          "confidence": 1.0
+        },
+        {
+          "number": "3",
+          "name": "D–",
+          "alt_functions": [],
+          "electrical_type": "ANALOG",
+          "bank": "USB",
+          "voltage_domain": null,
+          "five_volt_tolerant": null,
+          "strapping_note": null,
+          "evidence_page": 4,
+          "evidence_quote": "D– | 3 | AIO | Negative line of the USB data line pair.",
+          "confidence": 1.0
+        },
+        {
+          "number": "4",
+          "name": "STAT",
+          "alt_functions": [],
+          "electrical_type": "OUTPUT",
+          "bank": "STATUS",
+          "voltage_domain": null,
+          "five_volt_tolerant": null,
+          "strapping_note": null,
+          "evidence_page": 4,
+          "evidence_quote": "STAT | 4 | DO | Open drain charge status output to indicate various charger operation. Connect to the pull up rail via 10-kΩ resistor.",
+          "confidence": 1.0
+        },
+        {
+          "number": "5",
+          "name": "SCL",
+          "alt_functions": [],
+          "electrical_type": "INPUT",
+          "bank": "I2C",
+          "voltage_domain": null,
+          "five_volt_tolerant": null,
+          "strapping_note": null,
+          "evidence_page": 4,
+          "evidence_quote": "SCL | 5 | DI | I2C Interface clock. Connect SCL to the logic rail through a 10-kΩ resistor.",
+          "confidence": 1.0
+        },
+        {
+          "number": "6",
+          "name": "SDA",
+          "alt_functions": [],
+          "electrical_type": "BIDIR",
+          "bank": "I2C",
+          "voltage_domain": null,
+          "five_volt_tolerant": null,
+          "strapping_note": "Pin number 6 is inferred from Figure 6-1 and the surrounding pin sequence. The extracted SDA table row has a blank number.",
+          "evidence_page": 4,
+          "evidence_quote": "SDA |  | DIO | I2C Interface data. Connect SDA to the logic rail through a 10-kΩ resistor.",
+          "confidence": 0.95
+        },
+        {
+          "number": "7",
+          "name": "INT",
+          "alt_functions": [],
+          "electrical_type": "OUTPUT",
+          "bank": "STATUS",
+          "voltage_domain": null,
+          "five_volt_tolerant": null,
+          "strapping_note": null,
+          "evidence_page": 4,
+          "evidence_quote": "INT | 7 | DO | Open-drain Interrupt Output. Connect the INT to a logic rail via 10-kΩ resistor.",
+          "confidence": 1.0
+        },
+        {
+          "number": "8",
+          "name": "OTG",
+          "alt_functions": [],
+          "electrical_type": "INPUT",
+          "bank": "CONTROL",
+          "voltage_domain": null,
+          "five_volt_tolerant": null,
+          "strapping_note": null,
+          "evidence_page": 4,
+          "evidence_quote": "OTG | 8 | DI | Boost mode enable pin.",
+          "confidence": 1.0
+        },
+        {
+          "number": "9",
+          "name": "CE",
+          "alt_functions": [],
+          "electrical_type": "INPUT",
+          "bank": "CONTROL",
+          "voltage_domain": null,
+          "five_volt_tolerant": null,
+          "strapping_note": "Active-low charge enable. CE must be pulled high or low.",
+          "evidence_page": 4,
+          "evidence_quote": "CE | 9 | DI | Active low Charge Enable pin. Battery charging is enabled when CHG CONFIG = 1 and CE pin = Low. CE pin must be pulled High or Low. _",
+          "confidence": 1.0
+        },
+        {
+          "number": "10",
+          "name": "ILIM",
+          "alt_functions": [],
+          "electrical_type": "ANALOG",
+          "bank": "CONTROL",
+          "voltage_domain": null,
+          "five_volt_tolerant": null,
+          "strapping_note": "Connect a resistor to ground to set the maximum input current limit.",
+          "evidence_page": 4,
+          "evidence_quote": "ILIM | 10 | AI | Input current limit Input. ILIM pin sets the maximum input current and can be used to monitor input current",
+          "confidence": 1.0
+        },
+        {
+          "number": "11",
+          "name": "TS",
+          "alt_functions": [],
+          "electrical_type": "ANALOG",
+          "bank": "SENSE",
+          "voltage_domain": "REGN",
+          "five_volt_tolerant": null,
+          "strapping_note": null,
+          "evidence_page": 5,
+          "evidence_quote": "TS | 11 | AI | Temperature qualification voltage input. Connect a negative temperature coefficient thermistor. Program temperature window with a resistor divider from REGN to TS to GND.",
+          "confidence": 1.0
+        },
+        {
+          "number": "12",
+          "name": "QON",
+          "alt_functions": [],
+          "electrical_type": "INPUT",
+          "bank": "CONTROL",
+          "voltage_domain": null,
+          "five_volt_tolerant": null,
+          "strapping_note": null,
+          "evidence_page": 5,
+          "evidence_quote": "QON | 12 | DI | BATFET enable/reset control input.",
+          "confidence": 1.0
+        },
+        {
+          "number": "13",
+          "name": "BAT",
+          "alt_functions": [],
+          "electrical_type": "BIDIR",
+          "bank": "POWER",
+          "voltage_domain": "BAT",
+          "five_volt_tolerant": null,
+          "strapping_note": null,
+          "evidence_page": 5,
+          "evidence_quote": "BAT | 13,14 | P | Battery connection point to the positive terminal of the battery pack. The internal BATFET is connected between BAT and SYS.",
+          "confidence": 1.0
+        },
+        {
+          "number": "14",
+          "name": "BAT",
+          "alt_functions": [],
+          "electrical_type": "BIDIR",
+          "bank": "POWER",
+          "voltage_domain": "BAT",
+          "five_volt_tolerant": null,
+          "strapping_note": null,
+          "evidence_page": 5,
+          "evidence_quote": "BAT | 13,14 | P | Battery connection point to the positive terminal of the battery pack. The internal BATFET is connected between BAT and SYS.",
+          "confidence": 1.0
+        },
+        {
+          "number": "15",
+          "name": "SYS",
+          "alt_functions": [],
+          "electrical_type": "POWER_OUT",
+          "bank": "POWER",
+          "voltage_domain": "SYS",
+          "five_volt_tolerant": null,
+          "strapping_note": null,
+          "evidence_page": 5,
+          "evidence_quote": "SYS | 15,16 | P | System connection point. The internal BATFET is connected between BAT and SYS. When the battery falls below the minimum system voltage, switch-mode converter keeps SYS above the minimum system voltage.",
+          "confidence": 1.0
+        },
+        {
+          "number": "16",
+          "name": "SYS",
+          "alt_functions": [],
+          "electrical_type": "POWER_OUT",
+          "bank": "POWER",
+          "voltage_domain": "SYS",
+          "five_volt_tolerant": null,
+          "strapping_note": null,
+          "evidence_page": 5,
+          "evidence_quote": "SYS | 15,16 | P | System connection point. The internal BATFET is connected between BAT and SYS. When the battery falls below the minimum system voltage, switch-mode converter keeps SYS above the minimum system voltage.",
+          "confidence": 1.0
+        },
+        {
+          "number": "17",
+          "name": "PGND",
+          "alt_functions": [],
+          "electrical_type": "GND",
+          "bank": "POWER",
+          "voltage_domain": "PGND",
+          "five_volt_tolerant": null,
+          "strapping_note": null,
+          "evidence_page": 5,
+          "evidence_quote": "PGND | 17,18 | P | Power ground connection for high-current power converter node.",
+          "confidence": 1.0
+        },
+        {
+          "number": "18",
+          "name": "PGND",
+          "alt_functions": [],
+          "electrical_type": "GND",
+          "bank": "POWER",
+          "voltage_domain": "PGND",
+          "five_volt_tolerant": null,
+          "strapping_note": null,
+          "evidence_page": 5,
+          "evidence_quote": "PGND | 17,18 | P | Power ground connection for high-current power converter node.",
+          "confidence": 1.0
+        },
+        {
+          "number": "19",
+          "name": "SW",
+          "alt_functions": [],
+          "electrical_type": "POWER_OUT",
+          "bank": "POWER",
+          "voltage_domain": null,
+          "five_volt_tolerant": null,
+          "strapping_note": null,
+          "evidence_page": 5,
+          "evidence_quote": "SW | 19,20 | P | Switching node connecting to output inductor. Internally SW is connected to the source of the n-channel HSFET and the drain of the n-channel LSFET.",
+          "confidence": 1.0
+        },
+        {
+          "number": "20",
+          "name": "SW",
+          "alt_functions": [],
+          "electrical_type": "POWER_OUT",
+          "bank": "POWER",
+          "voltage_domain": null,
+          "five_volt_tolerant": null,
+          "strapping_note": null,
+          "evidence_page": 5,
+          "evidence_quote": "SW | 19,20 | P | Switching node connecting to output inductor. Internally SW is connected to the source of the n-channel HSFET and the drain of the n-channel LSFET.",
+          "confidence": 1.0
+        },
+        {
+          "number": "21",
+          "name": "BTST",
+          "alt_functions": [],
+          "electrical_type": "POWER_IN",
+          "bank": "POWER",
+          "voltage_domain": null,
+          "five_volt_tolerant": null,
+          "strapping_note": null,
+          "evidence_page": 5,
+          "evidence_quote": "BTST | 21 | P | PWM high side driver positive supply. Internally, the BTST is connected to the anode of the boost-strap diode. Connect the 0.047µF bootstrap capacitor from SW to BTST.",
+          "confidence": 1.0
+        },
+        {
+          "number": "22",
+          "name": "REGN",
+          "alt_functions": [],
+          "electrical_type": "POWER_OUT",
+          "bank": "POWER",
+          "voltage_domain": "REGN",
+          "five_volt_tolerant": null,
+          "strapping_note": null,
+          "evidence_page": 5,
+          "evidence_quote": "REGN | 22 | P | PWM low side driver positive supply output.",
+          "confidence": 1.0
+        },
+        {
+          "number": "23",
+          "name": "PMID",
+          "alt_functions": [],
+          "electrical_type": "POWER_OUT",
+          "bank": "POWER",
+          "voltage_domain": "PMID",
+          "five_volt_tolerant": null,
+          "strapping_note": null,
+          "evidence_page": 5,
+          "evidence_quote": "PMID | 23 | DO | Battery boost mode output. Connected to the drain of the reverse blocking MOSFET (RBFET) and the drain of HSFET.",
+          "confidence": 1.0
+        },
+        {
+          "number": "24",
+          "name": "DSEL",
+          "alt_functions": [],
+          "electrical_type": "OUTPUT",
+          "bank": "USB",
+          "voltage_domain": null,
+          "five_volt_tolerant": null,
+          "strapping_note": null,
+          "evidence_page": 5,
+          "evidence_quote": "DSEL | 24 | DO | Open-drain D+/D- multiplexer selection control. Connect the DSEL to a logic rail via 10-KΩ resistor.",
+          "confidence": 1.0
+        },
+        {
+          "number": "EP",
+          "name": "PowerPAD™",
+          "alt_functions": [],
+          "electrical_type": "GND",
+          "bank": "POWER",
+          "voltage_domain": "PGND",
+          "five_volt_tolerant": null,
+          "strapping_note": "EP is a symbolic identifier for the exposed pad. The source table supplies no pad number. Solder the pad to the board and use vias to star-connect its plane to PGND and the ground plane.",
+          "evidence_page": 5,
+          "evidence_quote": "PowerPAD™ |  | P | Exposed pad beneath the IC for heat dissipation. Always solder PowerPAD Pad to the board, and have vias on the PowerPAD plane star-connecting to PGND and ground plane for high-current power converter.",
+          "confidence": 1.0
+        }
+      ]
+    },
+    "rules": {
+      "decoupling_rules": [],
+      "diff_pair_rules": [],
+      "power_track_rules": [],
+      "thermal_via_rule": null,
+      "keepout_rules": [],
+      "strapping_rules": [
+        {
+          "pin_number": "24",
+          "pin_name": "DSEL",
+          "default_state": "External pull-up to a logic rail through 10 kΩ. Normally floating at the output and pulled high by the external resistor.",
+          "pull_resistor_ohm": 10000.0,
+          "evidence_page": 5,
+          "quote": "Connect the DSEL to a logic rail via 10-KΩ resistor. The pin is normally float and pull-up by external resistor."
+        }
+      ]
+    }
+  },
+  "verification_issues": [
+    {
+      "severity": "ERROR",
+      "code": "V2_PIN_MISSING_OR_DUPLICATE",
+      "message": "原厂真值表存在而引脚表缺失的脚号：['25']",
+      "category": "pin_table",
+      "subject": "25",
+      "detail": null,
+      "suggestion": "核对原厂引脚表补齐缺失脚号",
+      "candidates": [],
+      "evidence_page": null
+    },
+    {
+      "severity": "WARNING",
+      "code": "V3_ALT_FUNCTION_ORDER_DIFF",
+      "message": "脚 1 复用功能集合与真值存在差异（不阻断）",
+      "category": "pin_table",
+      "subject": "1",
+      "detail": "提取 [] vs 真值 ['CHG_IN']",
+      "suggestion": null,
+      "candidates": [],
+      "evidence_page": null
+    },
+    {
+      "severity": "WARNING",
+      "code": "V3_ALT_FUNCTION_ORDER_DIFF",
+      "message": "脚 2 复用功能集合与真值存在差异（不阻断）",
+      "category": "pin_table",
+      "subject": "2",
+      "detail": "提取 [] vs 真值 ['BC1.2_DP', 'USB_DP']",
+      "suggestion": null,
+      "candidates": [],
+      "evidence_page": null
+    },
+    {
+      "severity": "REVIEW_REQUIRED",
+      "code": "V3_IO_NAME_DIFF",
+      "message": "普通 IO 引脚名拼写差异：脚 3 提取名 \"D–\" vs 真值 \"D-\"",
+      "category": "pin_table",
+      "subject": "3",
+      "detail": null,
+      "suggestion": "采用原厂真值名 \"D-\"",
+      "candidates": [
+        "D–",
+        "D-"
+      ],
+      "evidence_page": 4
+    },
+    {
+      "severity": "WARNING",
+      "code": "V3_ALT_FUNCTION_ORDER_DIFF",
+      "message": "脚 4 复用功能集合与真值存在差异（不阻断）",
+      "category": "pin_table",
+      "subject": "4",
+      "detail": "提取 [] vs 真值 ['CHG_STAT']",
+      "suggestion": null,
+      "candidates": [],
+      "evidence_page": null
+    },
+    {
+      "severity": "WARNING",
+      "code": "V3_ALT_FUNCTION_ORDER_DIFF",
+      "message": "脚 5 复用功能集合与真值存在差异（不阻断）",
+      "category": "pin_table",
+      "subject": "5",
+      "detail": "提取 [] vs 真值 ['I2C_SCL']",
+      "suggestion": null,
+      "candidates": [],
+      "evidence_page": null
+    },
+    {
+      "severity": "WARNING",
+      "code": "V3_ALT_FUNCTION_ORDER_DIFF",
+      "message": "脚 6 复用功能集合与真值存在差异（不阻断）",
+      "category": "pin_table",
+      "subject": "6",
+      "detail": "提取 [] vs 真值 ['I2C_SDA']",
+      "suggestion": null,
+      "candidates": [],
+      "evidence_page": null
+    },
+    {
+      "severity": "WARNING",
+      "code": "V3_ALT_FUNCTION_ORDER_DIFF",
+      "message": "脚 7 复用功能集合与真值存在差异（不阻断）",
+      "category": "pin_table",
+      "subject": "7",
+      "detail": "提取 [] vs 真值 ['IRQ_N']",
+      "suggestion": null,
+      "candidates": [],
+      "evidence_page": null
+    },
+    {
+      "severity": "WARNING",
+      "code": "V3_ALT_FUNCTION_ORDER_DIFF",
+      "message": "脚 8 复用功能集合与真值存在差异（不阻断）",
+      "category": "pin_table",
+      "subject": "8",
+      "detail": "提取 [] vs 真值 ['BOOST_EN']",
+      "suggestion": null,
+      "candidates": [],
+      "evidence_page": null
+    },
+    {
+      "severity": "WARNING",
+      "code": "V3_ALT_FUNCTION_ORDER_DIFF",
+      "message": "脚 9 复用功能集合与真值存在差异（不阻断）",
+      "category": "pin_table",
+      "subject": "9",
+      "detail": "提取 [] vs 真值 ['CHG_EN_N']",
+      "suggestion": null,
+      "candidates": [],
+      "evidence_page": null
+    },
+    {
+      "severity": "WARNING",
+      "code": "V3_ALT_FUNCTION_ORDER_DIFF",
+      "message": "脚 10 复用功能集合与真值存在差异（不阻断）",
+      "category": "pin_table",
+      "subject": "10",
+      "detail": "提取 [] vs 真值 ['IIN_LIMIT_SET']",
+      "suggestion": null,
+      "candidates": [],
+      "evidence_page": null
+    },
+    {
+      "severity": "WARNING",
+      "code": "V3_ALT_FUNCTION_ORDER_DIFF",
+      "message": "脚 11 复用功能集合与真值存在差异（不阻断）",
+      "category": "pin_table",
+      "subject": "11",
+      "detail": "提取 [] vs 真值 ['NTC_TEMP']",
+      "suggestion": null,
+      "candidates": [],
+      "evidence_page": null
+    },
+    {
+      "severity": "WARNING",
+      "code": "V3_ALT_FUNCTION_ORDER_DIFF",
+      "message": "脚 12 复用功能集合与真值存在差异（不阻断）",
+      "category": "pin_table",
+      "subject": "12",
+      "detail": "提取 [] vs 真值 ['SHIP_WAKE']",
+      "suggestion": null,
+      "candidates": [],
+      "evidence_page": null
+    },
+    {
+      "severity": "REVIEW_REQUIRED",
+      "code": "V3_IO_NAME_DIFF",
+      "message": "普通 IO 引脚名拼写差异：脚 13 提取名 \"BAT\" vs 真值 \"BAT_1\"",
+      "category": "pin_table",
+      "subject": "13",
+      "detail": null,
+      "suggestion": "采用原厂真值名 \"BAT_1\"",
+      "candidates": [
+        "BAT",
+        "BAT_1"
+      ],
+      "evidence_page": 5
+    },
+    {
+      "severity": "REVIEW_REQUIRED",
+      "code": "V3_IO_NAME_DIFF",
+      "message": "普通 IO 引脚名拼写差异：脚 14 提取名 \"BAT\" vs 真值 \"BAT_2\"",
+      "category": "pin_table",
+      "subject": "14",
+      "detail": null,
+      "suggestion": "采用原厂真值名 \"BAT_2\"",
+      "candidates": [
+        "BAT",
+        "BAT_2"
+      ],
+      "evidence_page": 5
+    },
+    {
+      "severity": "ERROR",
+      "code": "V3_POWER_OR_TRUTH_CONFLICT",
+      "message": "电源/地或原厂真值冲突：脚 15 提取名 \"SYS\" vs 真值 \"SYS_1\"",
+      "category": "pin_table",
+      "subject": "15",
+      "detail": "electrical_type=POWER_OUT",
+      "suggestion": "采用原厂真值名 \"SYS_1\"",
+      "candidates": [],
+      "evidence_page": 5
+    },
+    {
+      "severity": "ERROR",
+      "code": "V3_POWER_OR_TRUTH_CONFLICT",
+      "message": "电源/地或原厂真值冲突：脚 16 提取名 \"SYS\" vs 真值 \"SYS_2\"",
+      "category": "pin_table",
+      "subject": "16",
+      "detail": "electrical_type=POWER_OUT",
+      "suggestion": "采用原厂真值名 \"SYS_2\"",
+      "candidates": [],
+      "evidence_page": 5
+    },
+    {
+      "severity": "ERROR",
+      "code": "V3_POWER_OR_TRUTH_CONFLICT",
+      "message": "电源/地或原厂真值冲突：脚 17 提取名 \"PGND\" vs 真值 \"PGND_1\"",
+      "category": "pin_table",
+      "subject": "17",
+      "detail": "electrical_type=GND",
+      "suggestion": "采用原厂真值名 \"PGND_1\"",
+      "candidates": [],
+      "evidence_page": 5
+    },
+    {
+      "severity": "ERROR",
+      "code": "V3_POWER_OR_TRUTH_CONFLICT",
+      "message": "电源/地或原厂真值冲突：脚 18 提取名 \"PGND\" vs 真值 \"PGND_2\"",
+      "category": "pin_table",
+      "subject": "18",
+      "detail": "electrical_type=GND",
+      "suggestion": "采用原厂真值名 \"PGND_2\"",
+      "candidates": [],
+      "evidence_page": 5
+    },
+    {
+      "severity": "ERROR",
+      "code": "V3_POWER_OR_TRUTH_CONFLICT",
+      "message": "电源/地或原厂真值冲突：脚 19 提取名 \"SW\" vs 真值 \"SW_1\"",
+      "category": "pin_table",
+      "subject": "19",
+      "detail": "electrical_type=POWER_OUT",
+      "suggestion": "采用原厂真值名 \"SW_1\"",
+      "candidates": [],
+      "evidence_page": 5
+    },
+    {
+      "severity": "ERROR",
+      "code": "V3_POWER_OR_TRUTH_CONFLICT",
+      "message": "电源/地或原厂真值冲突：脚 20 提取名 \"SW\" vs 真值 \"SW_2\"",
+      "category": "pin_table",
+      "subject": "20",
+      "detail": "electrical_type=POWER_OUT",
+      "suggestion": "采用原厂真值名 \"SW_2\"",
+      "candidates": [],
+      "evidence_page": 5
+    },
+    {
+      "severity": "WARNING",
+      "code": "V3_ALT_FUNCTION_ORDER_DIFF",
+      "message": "脚 21 复用功能集合与真值存在差异（不阻断）",
+      "category": "pin_table",
+      "subject": "21",
+      "detail": "提取 [] vs 真值 ['BOOT_CAP']",
+      "suggestion": null,
+      "candidates": [],
+      "evidence_page": null
+    },
+    {
+      "severity": "WARNING",
+      "code": "V3_ALT_FUNCTION_ORDER_DIFF",
+      "message": "脚 22 复用功能集合与真值存在差异（不阻断）",
+      "category": "pin_table",
+      "subject": "22",
+      "detail": "提取 [] vs 真值 ['LDO_5V']",
+      "suggestion": null,
+      "candidates": [],
+      "evidence_page": null
+    },
+    {
+      "severity": "WARNING",
+      "code": "V3_ALT_FUNCTION_ORDER_DIFF",
+      "message": "脚 23 复用功能集合与真值存在差异（不阻断）",
+      "category": "pin_table",
+      "subject": "23",
+      "detail": "提取 [] vs 真值 ['MID_RAIL']",
+      "suggestion": null,
+      "candidates": [],
+      "evidence_page": null
+    },
+    {
+      "severity": "WARNING",
+      "code": "V3_ALT_FUNCTION_ORDER_DIFF",
+      "message": "脚 24 复用功能集合与真值存在差异（不阻断）",
+      "category": "pin_table",
+      "subject": "24",
+      "detail": "提取 [] vs 真值 ['DPDM_SEL']",
+      "suggestion": null,
+      "candidates": [],
+      "evidence_page": null
+    },
+    {
+      "severity": "REVIEW_REQUIRED",
+      "code": "V3_CHANNEL_B_DEGRADED",
+      "message": "通道 B 覆盖率 96.0%（24/25 脚）低于逐脚全覆盖门槛 100%，双通道零容错未达标（L2 人工签字放行）",
+      "category": "channel_b",
+      "subject": "CHANNEL_B_COVERAGE",
+      "detail": "channel_b_mode=ground_truth；verified/total=24/25；门槛=1.0；签字值必须精确填写 \"ACK_CHANNEL_B_DEGRADED\"（其他任何值一律拒绝，allow_custom 对本项无效）",
+      "suggestion": "补齐通道 B（原厂真值 / 跨模型 / 确定性表格逐脚覆盖）后重跑；确认接受降级时在 pending_review.json 填 chosen_value=\"ACK_CHANNEL_B_DEGRADED\"",
+      "candidates": [
+        "ACK_CHANNEL_B_DEGRADED"
+      ],
+      "evidence_page": null
+    },
+    {
+      "severity": "ERROR",
+      "code": "V2_PIN_MISSING_OR_DUPLICATE",
+      "message": "封装焊盘编号集合与引脚表不一致：缺 ['EP']，多 ['25']",
+      "category": "package",
+      "subject": "EP,25",
+      "detail": null,
+      "suggestion": "核对封装焊盘映射（PAD_NET 源）与引脚表编号",
+      "candidates": [],
+      "evidence_page": null
+    },
+    {
+      "severity": "ERROR",
+      "code": "V4_PACKAGE_DIM_INCONSISTENT",
+      "message": "EPAD 与外围焊盘间隙 0.090mm < 0.2mm（短路/桥连高风险）",
+      "category": "package",
+      "subject": "WQFN-24_4x4mm_P0.5mm",
+      "detail": null,
+      "suggestion": null,
+      "candidates": [],
+      "evidence_page": 51
+    }
+  ],
+  "ingest_summary": {
+    "channel_b_mode": "ground_truth",
+    "channel_b_verified_pins": 24,
+    "channel_b_total_pins": 25,
+    "channel_b_coverage": 0.96,
+    "channel_b_coverage_min": 1.0,
+    "channel_b_degraded": true,
+    "located": {
+      "pdf_path": "D:/Projects/HardwareAgent/tmp/datasheets/bq25895.pdf",
+      "total_pages": 65,
+      "pinout_pages": [
+        4,
+        5,
+        18,
+        25,
+        26,
+        33,
+        34,
+        35,
+        36,
+        39,
+        43,
+        44,
+        45,
+        46,
+        47,
+        48
+      ],
+      "package_pages": [
+        5,
+        6,
+        11
+      ],
+      "rule_pages": [
+        1,
+        5,
+        15,
+        22,
+        50,
+        55
+      ],
+      "rendered_images": {},
+      "total_chars": 55064,
+      "estimated_tokens": 13766
+    },
+    "llm_calls": 3,
+    "prompt_tokens": 55074,
+    "completion_tokens": 4327,
+    "total_tokens": 59401,
+    "elapsed_ms": 86558,
+    "models": [
+      "gpt-6.3-astra"
+    ]
+  },
+  "metrics": {
+    "prompt_tokens": 55074,
+    "completion_tokens": 4327,
+    "total_tokens": 59401,
+    "elapsed_s": 89.0822
+  },
+  "error": "",
+  "recorded_at_utc": "2026-12-30T02:15:28Z"
+}

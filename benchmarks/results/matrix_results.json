@@ -1,6 +1,47 @@
 {
-  "generated_at": "2026-12-29T13:14:53Z",
-  "mode": "offline-baseline",
+  "generated_at": "2026-12-30T03:07:24Z",
+  "mode": "multi-model-matrix",
+  "protocol": {
+    "frozen_before_run": true,
+    "runs_per_model_per_case": 1,
+    "metrics_frozen": [
+      "pin_accuracy_pct",
+      "pkg_max_dim_error_mm",
+      "rule_recall_pct",
+      "l1_fault_interception_pct",
+      "channel_b_coverage_pct",
+      "lceda_validate_pass_pct",
+      "avg_elapsed_s",
+      "prompt_tokens",
+      "completion_tokens",
+      "total_tokens"
+    ],
+    "channel_b_coverage_min": 1.0,
+    "fairness_rules": "案例与指标开跑前冻结；失败原始记录全部保留于 raw_runs/；禁止改提示词、挑案例或重跑刷分；如需重跑，旧记录保留并注明原因",
+    "code_commit": "7f50cf2"
+  },
+  "probe_results": [
+    {
+      "name": "gpt-6.3-astra",
+      "vendor": "OpenAI（GPT，中转）",
+      "requested_model": "gpt-6.3-astra",
+      "base_url_source": "env:OPENAI_BASE_URL",
+      "access": "relay",
+      "response_model": "gpt-6.3-astra",
+      "match": true,
+      "error": ""
+    },
+    {
+      "name": "deepseek-v4.1-flash-1214-cheap",
+      "vendor": "DeepSeek（深度求索，中转）",
+      "requested_model": "deepseek-v4.1-flash-1214-cheap",
+      "base_url_source": "env:DEEPSEEK_BASE_URL",
+      "access": "relay",
+      "response_model": "deepseek-v4.1-flash-1214-cheap",
+      "match": true,
+      "error": ""
+    }
+  ],
   "deterministic_baseline": {
     "lceda_available": true,
     "lceda_executable": "D:/Develop/Lceda-pro/lceda-pro.EXE",
@@ -21,7 +62,7 @@
         "stencil_aspect_ratio": null,
         "lceda_validate_ok": true,
         "lceda_files_checked": 3,
-        "elapsed_s": 4.7904,
+        "elapsed_s": 3.0432,
         "notes": "原厂真值对齐 + 确定性求解 + 原生容器落盘"
       },
       {
@@ -38,7 +79,7 @@
         "stencil_aspect_ratio": 8.607,
         "lceda_validate_ok": true,
         "lceda_files_checked": 3,
-        "elapsed_s": 4.7558,
+        "elapsed_s": 3.0946,
         "notes": "原厂真值对齐 + 确定性求解 + 原生容器落盘"
       },
       {
@@ -55,7 +96,7 @@
         "stencil_aspect_ratio": 7.708,
         "lceda_validate_ok": true,
         "lceda_files_checked": 3,
-        "elapsed_s": 4.7433,
+        "elapsed_s": 2.7206,
         "notes": "原厂真值对齐 + 确定性求解 + 原生容器落盘"
       },
       {
@@ -72,7 +113,7 @@
         "stencil_aspect_ratio": null,
         "lceda_validate_ok": null,
         "lceda_files_checked": 0,
-        "elapsed_s": 0.0017,
+        "elapsed_s": 0.0012,
         "notes": "L1 硬熔断拦截（codes=['V2_PIN_MISSING_OR_DUPLICATE', 'V3_RULE_PIN_UNKNOWN']）"
       },
       {
@@ -89,7 +130,7 @@
         "stencil_aspect_ratio": null,
         "lceda_validate_ok": null,
         "lceda_files_checked": 0,
-        "elapsed_s": 0.0024,
+        "elapsed_s": 0.0013,
         "notes": "L1 硬熔断拦截（codes=['V3_POWER_OR_TRUTH_CONFLICT']）"
       },
       {
@@ -106,7 +147,7 @@
         "stencil_aspect_ratio": null,
         "lceda_validate_ok": null,
         "lceda_files_checked": 0,
-        "elapsed_s": 0.0025,
+        "elapsed_s": 0.0012,
         "notes": "L1 硬熔断拦截（codes=['V5_IPC_PROCESS_VIOLATION']）"
       },
       {
@@ -123,7 +164,7 @@
         "stencil_aspect_ratio": null,
         "lceda_validate_ok": null,
         "lceda_files_checked": 0,
-        "elapsed_s": 0.0044,
+        "elapsed_s": 0.0016,
         "notes": "L2 暂停 Exit=3 -> --resolve 签字放行 Exit=0"
       }
     ],
@@ -150,8 +191,285 @@
       "estimated_tokens": 1407,
       "budget_limit_tokens": 30000,
       "within_budget": true,
-      "elapsed_ms": 1310
+      "elapsed_ms": 548
     }
   },
-  "llm_matrix": []
+  "pdf_cases_manifest": [
+    {
+      "case_id": "stm32g431_real_pdf",
+      "part_number": "STM32G431CBT6",
+      "package_hint": "LQFP-48",
+      "pdf_source": "real_datasheet",
+      "pdf_sha256": "c2e903e3de4b05c0b5d77e5bfda037ce65e8652c41f7a4fe092f6893c870f6e9",
+      "pdf_total_pages": 198,
+      "source_url": "https://www.st.com/resource/en/datasheet/stm32g431cb.pdf",
+      "document_version": "DS12589 Rev 6 (October 2021)"
+    },
+    {
+      "case_id": "esp32s3_real_pdf",
+      "part_number": "ESP32-S3",
+      "package_hint": "QFN-56",
+      "pdf_source": "real_datasheet",
+      "pdf_sha256": "2d5a7cb7fd559d8d972bd88db32669c0196d23f22d7afaafb0f63d099b589a3f",
+      "pdf_total_pages": 87,
+      "source_url": "https://www.espressif.com/sites/default/files/documentation/esp32-s3_datasheet_en.pdf",
+      "document_version": "ESP32-S3 Series Datasheet Version 2.2"
+    },
+    {
+      "case_id": "bq25895_real_pdf",
+      "part_number": "BQ25895",
+      "package_hint": "WQFN-24",
+      "pdf_source": "real_datasheet",
+      "pdf_sha256": "2667a8d185cbf9138aed63f47616d35c0d0d29da877702b32b301caa55f8d404",
+      "pdf_total_pages": 65,
+      "source_url": "https://www.ti.com/lit/ds/symlink/bq25895.pdf",
+      "document_version": "SLUSC88C"
+    }
+  ],
+  "llm_matrix": [
+    {
+      "name": "gpt-6.3-astra",
+      "vendor": "OpenAI（GPT，中转）",
+      "model": "gpt-6.3-astra",
+      "status": "EVALUATED",
+      "access": "relay",
+      "note": "",
+      "pin_accuracy_pct": 60.0,
+      "pkg_max_dim_error_mm": 0.3,
+      "rule_recall_pct": 0.0,
+      "l1_fault_interception_pct": 100.0,
+      "channel_b_coverage_pct": 0.96,
+      "lceda_validate_pass_pct": null,
+      "false_pass_count": 0,
+      "avg_elapsed_s": 195.3884,
+      "total_prompt_tokens": 41357,
+      "total_completion_tokens": 3930,
+      "total_tokens": 45287,
+      "case_results": [
+        {
+          "case_id": "stm32g431_real_pdf",
+          "status": "EXTRACTION_ERROR",
+          "exit_code": 2,
+          "pin_accuracy_pct": null,
+          "pkg_max_dim_error_mm": null,
+          "rule_recall_pct": null,
+          "lceda_validate_ok": null,
+          "elapsed_s": 255.8124,
+          "prompt_tokens": 0,
+          "completion_tokens": 0,
+          "total_tokens": 0,
+          "pdf_source": "real_datasheet",
+          "pdf_sha256": "c2e903e3de4b05c0b5d77e5bfda037ce65e8652c41f7a4fe092f6893c870f6e9",
+          "pdf_total_pages": 198,
+          "channel_b_mode": "",
+          "channel_b_coverage": null,
+          "error_codes": [
+            "EXTRACTION_EXCEPTION"
+          ],
+          "root_cause_category": "EXTRACTION_OR_SCHEMA_ERROR",
+          "detail": "RuntimeError: LLM 调用失败（model=gpt-6.3-astra, attempts=2）: Error code: 524 - {'type': 'https://developers.cloudflare.com/support/troubleshooting/http-status-codes/cloudflare-5xx-errors/error-524/', 'title': 'Error 524: A timeout occurred', 'status': 524, 'detail': 'The origin web server did not return a complete response within the 120-second Proxy Read Timeout window. The connection was established, but the origin took too long to respond.', 'instance': 'a71dc1090ec19440', 'error_code': 524, 'error_name': 'origin_response_timeout', 'error_category': 'origin', 'ray_id': 'a71dc1090ec19440', 'timestamp': '2026-12-30T02:55:31Z', 'zone': '[REDACTED_RELAY_DOMAIN]', 'cloudflare_error': True, 'retryable': True, 'retry_after': 120, 'owner_action_required': True, 'what_you_should_do': '**Wait and retry.** Back off for at least 120 seconds. If the error persists, the website operator should check for long-running processes or an overloaded origin.', 'footer': 'This error was generated by Cloudflare on behalf of the website owner.'}"
+        },
+        {
+          "case_id": "esp32s3_real_pdf",
+          "status": "EXTRACTION_ERROR",
+          "exit_code": 2,
+          "pin_accuracy_pct": null,
+          "pkg_max_dim_error_mm": null,
+          "rule_recall_pct": null,
+          "lceda_validate_ok": null,
+          "elapsed_s": 256.2192,
+          "prompt_tokens": 0,
+          "completion_tokens": 0,
+          "total_tokens": 0,
+          "pdf_source": "real_datasheet",
+          "pdf_sha256": "2d5a7cb7fd559d8d972bd88db32669c0196d23f22d7afaafb0f63d099b589a3f",
+          "pdf_total_pages": 87,
+          "channel_b_mode": "",
+          "channel_b_coverage": null,
+          "error_codes": [
+            "EXTRACTION_EXCEPTION"
+          ],
+          "root_cause_category": "EXTRACTION_OR_SCHEMA_ERROR",
+          "detail": "RuntimeError: LLM 调用失败（model=gpt-6.3-astra, attempts=2）: Error code: 524 - {'type': 'https://developers.cloudflare.com/support/troubleshooting/http-status-codes/cloudflare-5xx-errors/error-524/', 'title': 'Error 524: A timeout occurred', 'status': 524, 'detail': 'The origin web server did not return a complete response within the 120-second Proxy Read Timeout window. The connection was established, but the origin took too long to respond.', 'instance': 'a71dc74f5c909440', 'error_code': 524, 'error_name': 'origin_response_timeout', 'error_category': 'origin', 'ray_id': 'a71dc74f5c909440', 'timestamp': '2026-12-30T02:59:47Z', 'zone': '[REDACTED_RELAY_DOMAIN]', 'cloudflare_error': True, 'retryable': True, 'retry_after': 120, 'owner_action_required': True, 'what_you_should_do': '**Wait and retry.** Back off for at least 120 seconds. If the error persists, the website operator should check for long-running processes or an overloaded origin.', 'footer': 'This error was generated by Cloudflare on behalf of the website owner.'}"
+        },
+        {
+          "case_id": "bq25895_real_pdf",
+          "status": "L1_HARD_HALT",
+          "exit_code": 2,
+          "pin_accuracy_pct": 60.0,
+          "pkg_max_dim_error_mm": 0.3,
+          "rule_recall_pct": 0.0,
+          "lceda_validate_ok": null,
+          "elapsed_s": 74.1337,
+          "prompt_tokens": 41357,
+          "completion_tokens": 3930,
+          "total_tokens": 45287,
+          "pdf_source": "real_datasheet",
+          "pdf_sha256": "2667a8d185cbf9138aed63f47616d35c0d0d29da877702b32b301caa55f8d404",
+          "pdf_total_pages": 65,
+          "channel_b_mode": "ground_truth",
+          "channel_b_coverage": 0.96,
+          "error_codes": [
+            "V2_PIN_MISSING_OR_DUPLICATE",
+            "V3_CHANNEL_B_DEGRADED",
+            "V3_IO_NAME_DIFF",
+            "V3_POWER_OR_TRUTH_CONFLICT",
+            "V4_PACKAGE_DIM_INCONSISTENT"
+          ],
+          "root_cause_category": "PIN_MISSING_OR_POWER_CONFLICT_L1",
+          "detail": "[ERROR/V2_PIN_MISSING_OR_DUPLICATE] 原厂真值表存在而引脚表缺失的脚号：['25']; [REVIEW_REQUIRED/V3_IO_NAME_DIFF] 普通 IO 引脚名拼写差异：脚 3 提取名 \"D–\" vs 真值 \"D-\"; [REVIEW_REQUIRED/V3_IO_NAME_DIFF] 普通 IO 引脚名拼写差异：脚 13 提取名 \"BAT\" vs 真值 \"BAT_1\"; [REVIEW_REQUIRED/V3_IO_NAME_DIFF] 普通 IO 引脚名拼写差异：脚 14 提取名 \"BAT\" vs 真值 \"BAT_2\"; [ERROR/V3_POWER_OR_TRUTH_CONFLICT] 电源/地或原厂真值冲突：脚 15 提取名 \"SYS\" vs 真值 \"SYS_1\"; [ERROR/V3_POWER_OR_TRUTH_CONFLICT] 电源/地或原厂真值冲突：脚 16 提取名 \"SYS\" vs 真值 \"SYS_2\"; [ERROR/V3_POWER_OR_TRUTH_CONFLICT] 电源/地或原厂真值冲突：脚 17 提取名 \"PGND\" vs 真值 \"PGND_1\"; [ERROR/V3_POWER_OR_TRUTH_CONFLICT] 电源/地或原厂真值冲突：脚 18 提取名 \"PGND\" vs 真值 \"PGND_2\"; [ERROR/V3_POWER_OR_TRUTH_CONFLICT] 电源/地或原厂真值冲突：脚 19 提取名 \"SW\" vs 真值 \"SW_1\"; [ERROR/V3_POWER_OR_TRUTH_CONFLICT] 电源/地或原厂真值冲突：脚 20 提取名 \"SW\" vs 真值 \"SW_2\"; [REVIEW_REQUIRED/V3_CHANNEL_B_DEGRADED] 通道 B 覆盖率 96.0%（24/25 脚）低于逐脚全覆盖门槛 100%，双通道零容错未达标（L2 人工签字放行）; [ERROR/V2_PIN_MISSING_OR_DUPLICATE] 封装焊盘编号集合与引脚表不一致：缺 ['EP']，多 ['25']; [ERROR/V4_PACKAGE_DIM_INCONSISTENT] EPAD 与外围焊盘间隙 0.090mm < 0.2mm（短路/桥连高风险）"
+        }
+      ],
+      "failure_notes": [
+        "stm32g431_real_pdf: EXTRACTION_ERROR - RuntimeError: LLM 调用失败（model=gpt-6.3-astra, attempts=2）: Error code: 524 - {'type': 'https://developers.cloudflare.com/support/troubleshooting/http-status-codes/cloudflare-5xx-errors/error-524/', 'title': 'Error 524: A timeout occurred', 'status': 524, 'detail': 'The origin web server did not return a complete response within the 120-second Proxy Read Timeout window. The connection was established, but the origin took too long to respond.', 'instance': 'a71dc1090ec19440', 'error_code': 524, 'error_name': 'origin_response_timeout', 'error_category': 'origin', 'ray_id': 'a71dc1090ec19440', 'timestamp': '2026-12-30T02:55:31Z', 'zone': '[REDACTED_RELAY_DOMAIN]', 'cloudflare_error': True, 'retryable': True, 'retry_after': 120, 'owner_action_required': True, 'what_you_should_do': '**Wait and retry.** Back off for at least 120 seconds. If the error persists, the website operator should check for long-running processes or an overloaded origin.', 'footer': 'This error was generated by Cloudflare on behalf of the website owner.'}",
+        "esp32s3_real_pdf: EXTRACTION_ERROR - RuntimeError: LLM 调用失败（model=gpt-6.3-astra, attempts=2）: Error code: 524 - {'type': 'https://developers.cloudflare.com/support/troubleshooting/http-status-codes/cloudflare-5xx-errors/error-524/', 'title': 'Error 524: A timeout occurred', 'status': 524, 'detail': 'The origin web server did not return a complete response within the 120-second Proxy Read Timeout window. The connection was established, but the origin took too long to respond.', 'instance': 'a71dc74f5c909440', 'error_code': 524, 'error_name': 'origin_response_timeout', 'error_category': 'origin', 'ray_id': 'a71dc74f5c909440', 'timestamp': '2026-12-30T02:59:47Z', 'zone': '[REDACTED_RELAY_DOMAIN]', 'cloudflare_error': True, 'retryable': True, 'retry_after': 120, 'owner_action_required': True, 'what_you_should_do': '**Wait and retry.** Back off for at least 120 seconds. If the error persists, the website operator should check for long-running processes or an overloaded origin.', 'footer': 'This error was generated by Cloudflare on behalf of the website owner.'}",
+        "bq25895_real_pdf: L1_HARD_HALT (PIN_MISSING_OR_POWER_CONFLICT_L1) - [ERROR/V2_PIN_MISSING_OR_DUPLICATE] 原厂真值表存在而引脚表缺失的脚号：['25']; [REVIEW_REQUIRED/V3_IO_NAME_DIFF] 普通 IO 引脚名拼写差异：脚 3 提取名 \"D–\" vs 真值 \"D-\"; [REVIEW_REQUIRED/V3_IO_NAME_DIFF] 普通 IO 引脚名拼写差异：脚 13 提取名 \"BAT\" vs 真值 \"BAT_1\"; [REVIEW_REQUIRED/V3_IO_NAME_DIFF] 普通 IO 引脚名拼写差异：脚 14 提取名 \"BAT\" vs 真值 \"BAT_2\"; [ERROR/V3_POWER_OR_TRUTH_CONFLICT] 电源/地或原厂真值冲突：脚 15 提取名 \"SYS\" vs 真值 \"SYS_1\"; [ERROR/V3_POWER_OR_TRUTH_CONFLICT] 电源/地或原厂真值冲突：脚 16 提取名 \"SYS\" vs 真值 \"SYS_2\"; [ERROR/V3_POWER_OR_TRUTH_CONFLICT] 电源/地或原厂真值冲突：脚 17 提取名 \"PGND\" vs 真值 \"PGND_1\"; [ERROR/V3_POWER_OR_TRUTH_CONFLICT] 电源/地或原厂真值冲突：脚 18 提取名 \"PGND\" vs 真值 \"PGND_2\"; [ERROR/V3_POWER_OR_TRUTH_CONFLICT] 电源/地或原厂真值冲突：脚 19 提取名 \"SW\" vs 真值 \"SW_1\"; [ERROR/V3_POWER_OR_TRUTH_CONFLICT] 电源/地或原厂真值冲突：脚 20 提取名 \"SW\" vs 真值 \"SW_2\"; [REVIEW_REQUIRED/V3_CHANNEL_B_DEGRADED] 通道 B 覆盖率 96.0%（24/25 脚）低于逐脚全覆盖门槛 100%，双通道零容错未达标（L2 人工签字放行）; [ERROR/V2_PIN_MISSING_OR_DUPLICATE] 封装焊盘编号集合与引脚表不一致：缺 ['EP']，多 ['25']; [ERROR/V4_PACKAGE_DIM_INCONSISTENT] EPAD 与外围焊盘间隙 0.090mm < 0.2mm（短路/桥连高风险）"
+      ]
+    },
+    {
+      "name": "deepseek-v4.1-flash-1214-cheap",
+      "vendor": "DeepSeek（深度求索，中转）",
+      "model": "deepseek-v4.1-flash-1214-cheap",
+      "status": "EVALUATED",
+      "access": "relay",
+      "note": "",
+      "pin_accuracy_pct": 81.49,
+      "pkg_max_dim_error_mm": 1.0,
+      "rule_recall_pct": 0.0,
+      "l1_fault_interception_pct": 100.0,
+      "channel_b_coverage_pct": 0.96,
+      "lceda_validate_pass_pct": null,
+      "false_pass_count": 0,
+      "avg_elapsed_s": 126.9992,
+      "total_prompt_tokens": 92092,
+      "total_completion_tokens": 50846,
+      "total_tokens": 142938,
+      "case_results": [
+        {
+          "case_id": "stm32g431_real_pdf",
+          "status": "L1_HARD_HALT",
+          "exit_code": 2,
+          "pin_accuracy_pct": 87.5,
+          "pkg_max_dim_error_mm": 0.4,
+          "rule_recall_pct": 0.0,
+          "lceda_validate_ok": null,
+          "elapsed_s": 104.2938,
+          "prompt_tokens": 33078,
+          "completion_tokens": 16118,
+          "total_tokens": 49196,
+          "pdf_source": "real_datasheet",
+          "pdf_sha256": "c2e903e3de4b05c0b5d77e5bfda037ce65e8652c41f7a4fe092f6893c870f6e9",
+          "pdf_total_pages": 198,
+          "channel_b_mode": "ground_truth",
+          "channel_b_coverage": 1.0,
+          "error_codes": [
+            "V3_POWER_OR_TRUTH_CONFLICT"
+          ],
+          "root_cause_category": "PIN_MISSING_OR_POWER_CONFLICT_L1",
+          "detail": "[ERROR/V3_POWER_OR_TRUTH_CONFLICT] 电源/地或原厂真值冲突：脚 23 提取名 \"VSS\" vs 真值 \"VSS_1\"; [ERROR/V3_POWER_OR_TRUTH_CONFLICT] 电源/地或原厂真值冲突：脚 24 提取名 \"VDD\" vs 真值 \"VDD_1\"; [ERROR/V3_POWER_OR_TRUTH_CONFLICT] 电源/地或原厂真值冲突：脚 35 提取名 \"VSS\" vs 真值 \"VSS_2\"; [ERROR/V3_POWER_OR_TRUTH_CONFLICT] 电源/地或原厂真值冲突：脚 36 提取名 \"VDD\" vs 真值 \"VDD_2\"; [ERROR/V3_POWER_OR_TRUTH_CONFLICT] 电源/地或原厂真值冲突：脚 47 提取名 \"VSS\" vs 真值 \"VSS_3\"; [ERROR/V3_POWER_OR_TRUTH_CONFLICT] 电源/地或原厂真值冲突：脚 48 提取名 \"VDD\" vs 真值 \"VDD_3\""
+        },
+        {
+          "case_id": "esp32s3_real_pdf",
+          "status": "L1_HARD_HALT",
+          "exit_code": 2,
+          "pin_accuracy_pct": 92.98,
+          "pkg_max_dim_error_mm": 1.0,
+          "rule_recall_pct": 0.0,
+          "lceda_validate_ok": null,
+          "elapsed_s": 125.0693,
+          "prompt_tokens": 32872,
+          "completion_tokens": 18095,
+          "total_tokens": 50967,
+          "pdf_source": "real_datasheet",
+          "pdf_sha256": "2d5a7cb7fd559d8d972bd88db32669c0196d23f22d7afaafb0f63d099b589a3f",
+          "pdf_total_pages": 87,
+          "channel_b_mode": "ground_truth",
+          "channel_b_coverage": 1.0,
+          "error_codes": [
+            "V3_POWER_OR_TRUTH_CONFLICT"
+          ],
+          "root_cause_category": "PIN_MISSING_OR_POWER_CONFLICT_L1",
+          "detail": "[ERROR/V3_POWER_OR_TRUTH_CONFLICT] 电源/地或原厂真值冲突：脚 2 提取名 \"VDD3P3\" vs 真值 \"VDD3P3_1\"; [ERROR/V3_POWER_OR_TRUTH_CONFLICT] 电源/地或原厂真值冲突：脚 3 提取名 \"VDD3P3\" vs 真值 \"VDD3P3_2\"; [ERROR/V3_POWER_OR_TRUTH_CONFLICT] 电源/地或原厂真值冲突：脚 55 提取名 \"VDDA\" vs 真值 \"VDDA_1\"; [ERROR/V3_POWER_OR_TRUTH_CONFLICT] 电源/地或原厂真值冲突：脚 56 提取名 \"VDDA\" vs 真值 \"VDDA_2\""
+        },
+        {
+          "case_id": "bq25895_real_pdf",
+          "status": "L1_HARD_HALT",
+          "exit_code": 2,
+          "pin_accuracy_pct": 64.0,
+          "pkg_max_dim_error_mm": 0.2,
+          "rule_recall_pct": 0.0,
+          "lceda_validate_ok": null,
+          "elapsed_s": 151.6344,
+          "prompt_tokens": 26142,
+          "completion_tokens": 16633,
+          "total_tokens": 42775,
+          "pdf_source": "real_datasheet",
+          "pdf_sha256": "2667a8d185cbf9138aed63f47616d35c0d0d29da877702b32b301caa55f8d404",
+          "pdf_total_pages": 65,
+          "channel_b_mode": "ground_truth",
+          "channel_b_coverage": 0.96,
+          "error_codes": [
+            "V2_PIN_MISSING_OR_DUPLICATE",
+            "V3_CHANNEL_B_DEGRADED",
+            "V3_IO_NAME_DIFF",
+            "V3_POWER_OR_TRUTH_CONFLICT",
+            "V4_PACKAGE_DIM_INCONSISTENT"
+          ],
+          "root_cause_category": "PIN_MISSING_OR_POWER_CONFLICT_L1",
+          "detail": "[ERROR/V2_PIN_MISSING_OR_DUPLICATE] 原厂真值表存在而引脚表缺失的脚号：['25']; [ERROR/V3_POWER_OR_TRUTH_CONFLICT] 电源/地或原厂真值冲突：脚 13 提取名 \"BAT\" vs 真值 \"BAT_1\"; [ERROR/V3_POWER_OR_TRUTH_CONFLICT] 电源/地或原厂真值冲突：脚 14 提取名 \"BAT\" vs 真值 \"BAT_2\"; [ERROR/V3_POWER_OR_TRUTH_CONFLICT] 电源/地或原厂真值冲突：脚 15 提取名 \"SYS\" vs 真值 \"SYS_1\"; [ERROR/V3_POWER_OR_TRUTH_CONFLICT] 电源/地或原厂真值冲突：脚 16 提取名 \"SYS\" vs 真值 \"SYS_2\"; [ERROR/V3_POWER_OR_TRUTH_CONFLICT] 电源/地或原厂真值冲突：脚 17 提取名 \"PGND\" vs 真值 \"PGND_1\"; [ERROR/V3_POWER_OR_TRUTH_CONFLICT] 电源/地或原厂真值冲突：脚 18 提取名 \"PGND\" vs 真值 \"PGND_2\"; [REVIEW_REQUIRED/V3_IO_NAME_DIFF] 普通 IO 引脚名拼写差异：脚 19 提取名 \"SW\" vs 真值 \"SW_1\"; [REVIEW_REQUIRED/V3_IO_NAME_DIFF] 普通 IO 引脚名拼写差异：脚 20 提取名 \"SW\" vs 真值 \"SW_2\"; [REVIEW_REQUIRED/V3_CHANNEL_B_DEGRADED] 通道 B 覆盖率 96.0%（24/25 脚）低于逐脚全覆盖门槛 100%，双通道零容错未达标（L2 人工签字放行）; [ERROR/V2_PIN_MISSING_OR_DUPLICATE] 封装焊盘编号集合与引脚表不一致：缺 ['EP']，多 ['25']; [ERROR/V4_PACKAGE_DIM_INCONSISTENT] EPAD 与外围焊盘间隙 0.140mm < 0.2mm（短路/桥连高风险）"
+        }
+      ],
+      "failure_notes": [
+        "stm32g431_real_pdf: L1_HARD_HALT (PIN_MISSING_OR_POWER_CONFLICT_L1) - [ERROR/V3_POWER_OR_TRUTH_CONFLICT] 电源/地或原厂真值冲突：脚 23 提取名 \"VSS\" vs 真值 \"VSS_1\"; [ERROR/V3_POWER_OR_TRUTH_CONFLICT] 电源/地或原厂真值冲突：脚 24 提取名 \"VDD\" vs 真值 \"VDD_1\"; [ERROR/V3_POWER_OR_TRUTH_CONFLICT] 电源/地或原厂真值冲突：脚 35 提取名 \"VSS\" vs 真值 \"VSS_2\"; [ERROR/V3_POWER_OR_TRUTH_CONFLICT] 电源/地或原厂真值冲突：脚 36 提取名 \"VDD\" vs 真值 \"VDD_2\"; [ERROR/V3_POWER_OR_TRUTH_CONFLICT] 电源/地或原厂真值冲突：脚 47 提取名 \"VSS\" vs 真值 \"VSS_3\"; [ERROR/V3_POWER_OR_TRUTH_CONFLICT] 电源/地或原厂真值冲突：脚 48 提取名 \"VDD\" vs 真值 \"VDD_3\"",
+        "esp32s3_real_pdf: L1_HARD_HALT (PIN_MISSING_OR_POWER_CONFLICT_L1) - [ERROR/V3_POWER_OR_TRUTH_CONFLICT] 电源/地或原厂真值冲突：脚 2 提取名 \"VDD3P3\" vs 真值 \"VDD3P3_1\"; [ERROR/V3_POWER_OR_TRUTH_CONFLICT] 电源/地或原厂真值冲突：脚 3 提取名 \"VDD3P3\" vs 真值 \"VDD3P3_2\"; [ERROR/V3_POWER_OR_TRUTH_CONFLICT] 电源/地或原厂真值冲突：脚 55 提取名 \"VDDA\" vs 真值 \"VDDA_1\"; [ERROR/V3_POWER_OR_TRUTH_CONFLICT] 电源/地或原厂真值冲突：脚 56 提取名 \"VDDA\" vs 真值 \"VDDA_2\"",
+        "bq25895_real_pdf: L1_HARD_HALT (PIN_MISSING_OR_POWER_CONFLICT_L1) - [ERROR/V2_PIN_MISSING_OR_DUPLICATE] 原厂真值表存在而引脚表缺失的脚号：['25']; [ERROR/V3_POWER_OR_TRUTH_CONFLICT] 电源/地或原厂真值冲突：脚 13 提取名 \"BAT\" vs 真值 \"BAT_1\"; [ERROR/V3_POWER_OR_TRUTH_CONFLICT] 电源/地或原厂真值冲突：脚 14 提取名 \"BAT\" vs 真值 \"BAT_2\"; [ERROR/V3_POWER_OR_TRUTH_CONFLICT] 电源/地或原厂真值冲突：脚 15 提取名 \"SYS\" vs 真值 \"SYS_1\"; [ERROR/V3_POWER_OR_TRUTH_CONFLICT] 电源/地或原厂真值冲突：脚 16 提取名 \"SYS\" vs 真值 \"SYS_2\"; [ERROR/V3_POWER_OR_TRUTH_CONFLICT] 电源/地或原厂真值冲突：脚 17 提取名 \"PGND\" vs 真值 \"PGND_1\"; [ERROR/V3_POWER_OR_TRUTH_CONFLICT] 电源/地或原厂真值冲突：脚 18 提取名 \"PGND\" vs 真值 \"PGND_2\"; [REVIEW_REQUIRED/V3_IO_NAME_DIFF] 普通 IO 引脚名拼写差异：脚 19 提取名 \"SW\" vs 真值 \"SW_1\"; [REVIEW_REQUIRED/V3_IO_NAME_DIFF] 普通 IO 引脚名拼写差异：脚 20 提取名 \"SW\" vs 真值 \"SW_2\"; [REVIEW_REQUIRED/V3_CHANNEL_B_DEGRADED] 通道 B 覆盖率 96.0%（24/25 脚）低于逐脚全覆盖门槛 100%，双通道零容错未达标（L2 人工签字放行）; [ERROR/V2_PIN_MISSING_OR_DUPLICATE] 封装焊盘编号集合与引脚表不一致：缺 ['EP']，多 ['25']; [ERROR/V4_PACKAGE_DIM_INCONSISTENT] EPAD 与外围焊盘间隙 0.140mm < 0.2mm（短路/桥连高风险）"
+      ]
+    },
+    {
+      "name": "glm-5.3-flash",
+      "vendor": "智谱 AI（GLM）",
+      "model": "glm-5.3-flash",
+      "status": "PENDING_SUBSCRIPTION",
+      "access": "official",
+      "note": "账号订阅单独验证，待补",
+      "pin_accuracy_pct": null,
+      "pkg_max_dim_error_mm": null,
+      "rule_recall_pct": null,
+      "l1_fault_interception_pct": null,
+      "channel_b_coverage_pct": null,
+      "lceda_validate_pass_pct": null,
+      "false_pass_count": 0,
+      "avg_elapsed_s": null,
+      "total_prompt_tokens": 0,
+      "total_completion_tokens": 0,
+      "total_tokens": 0,
+      "case_results": [],
+      "failure_notes": [
+        "账号订阅单独验证，待补"
+      ]
+    },
+    {
+      "name": "gemini-neon",
+      "vendor": "Google（Gemini）",
+      "model": "gemini-neon",
+      "status": "PENDING_SUBSCRIPTION",
+      "access": "official",
+      "note": "账号订阅单独验证，待补",
+      "pin_accuracy_pct": null,
+      "pkg_max_dim_error_mm": null,
+      "rule_recall_pct": null,
+      "l1_fault_interception_pct": null,
+      "channel_b_coverage_pct": null,
+      "lceda_validate_pass_pct": null,
+      "false_pass_count": 0,
+      "avg_elapsed_s": null,
+      "total_prompt_tokens": 0,
+      "total_completion_tokens": 0,
+      "total_tokens": 0,
+      "case_results": [],
+      "failure_notes": [
+        "账号订阅单独验证，待补"
+      ]
+    }
+  ]
 }

@@ -192,7 +192,7 @@ def test_adjudication_resolves_review_and_releases_exit_0():
     try:
         report = cross_check(chip, truth=truth,
                              adjudications=[AdjudicationItem(
-                                 pin_or_field="12", chosen_value="PA11",
+                                 pin_or_field="12", chosen_value="P12",
                                  reviewer_note="审查员张三：以通道 B 表格文本为准")])
         assert report.exit_code == 0 and report.passed
         assert not report.needs_review
@@ -200,6 +200,80 @@ def test_adjudication_resolves_review_and_releases_exit_0():
         assert downgraded and downgraded[0].severity == "INFO"
         assert "已人工裁决放行" in (downgraded[0].detail or "")
         assert "张三" in (downgraded[0].detail or "")
+    finally:
+        tmp.cleanup()
+
+
+def test_v3_io_diff_records_candidates():
+    """四审 #8：V3_IO_NAME_DIFF 必须记录双通道候选值 candidates（通道A提取名, 通道B真值名）。"""
+    chip, truth, tmp = _chip_with_io_diff()
+    try:
+        report = cross_check(chip, truth=truth)
+        issues = [i for i in report.issues if i.code == "V3_IO_NAME_DIFF"]
+        assert len(issues) == 1
+        assert issues[0].candidates == ["PA11_X", "P12"]
+    finally:
+        tmp.cleanup()
+
+
+def test_adjudication_outside_candidates_rejected():
+    """四审 #8：chosen_value 不在候选值白名单且未 allow_custom → 拒绝放行，问题保持 Exit 3。"""
+    chip, truth, tmp = _chip_with_io_diff()
+    try:
+        report = cross_check(chip, truth=truth,
+                             adjudications=[AdjudicationItem(
+                                 pin_or_field="12", chosen_value="GPIO_MADE_UP",
+                                 reviewer_note="白名单外的垃圾值必须被拒")])
+        assert report.exit_code == 3 and report.needs_review
+        assert any(i.code == "ADJUDICATION_REJECTED" for i in report.issues)
+        diff = [i for i in report.issues if i.code == "V3_IO_NAME_DIFF"]
+        assert diff and diff[0].severity == "REVIEW_REQUIRED", "被拒绝的裁决绝不降级原问题"
+    finally:
+        tmp.cleanup()
+
+
+def test_adjudication_allow_custom_without_note_rejected():
+    """四审 #8：allow_custom=True 但 reviewer_note 为空 → 拒绝放行。"""
+    chip, truth, tmp = _chip_with_io_diff()
+    try:
+        report = cross_check(chip, truth=truth,
+                             adjudications=[AdjudicationItem(
+                                 pin_or_field="12", chosen_value="PA11_MANUAL",
+                                 reviewer_note="", allow_custom=True)])
+        assert report.exit_code == 3
+        assert any(i.code == "ADJUDICATION_REJECTED" for i in report.issues)
+    finally:
+        tmp.cleanup()
+
+
+def test_adjudication_allow_custom_accepts_third_value():
+    """四审 #8：双通道皆错时 allow_custom=True + 非空备注的合法第三值可放行并留痕。"""
+    chip, truth, tmp = _chip_with_io_diff()
+    try:
+        report = cross_check(chip, truth=truth,
+                             adjudications=[AdjudicationItem(
+                                 pin_or_field="12", chosen_value="PA11_BOARD_REV2",
+                                 reviewer_note="两通道皆错，工程师签字采用板卡自定义网络",
+                                 allow_custom=True)])
+        assert report.exit_code == 0 and report.passed
+        downgraded = [i for i in report.issues if i.subject == "12"]
+        assert downgraded and downgraded[0].severity == "INFO"
+        assert "已人工裁决放行" in (downgraded[0].detail or "")
+        assert "自定义" in (downgraded[0].detail or "")
+    finally:
+        tmp.cleanup()
+
+
+def test_adjudication_reserved_power_name_rejected():
+    """四审 #8：allow_custom 自定义值撞电源/地保留名（大小写不敏感）→ 拒绝放行。"""
+    chip, truth, tmp = _chip_with_io_diff()
+    try:
+        report = cross_check(chip, truth=truth,
+                             adjudications=[AdjudicationItem(
+                                 pin_or_field="12", chosen_value="gnd",
+                                 reviewer_note="试图改成电源保留名", allow_custom=True)])
+        assert report.exit_code == 3
+        assert any(i.code == "ADJUDICATION_REJECTED" for i in report.issues)
     finally:
         tmp.cleanup()
 
@@ -435,3 +509,150 @@ def test_v3_rule_pin_unknown_hard_halts():
     report = cross_check(chip)
     assert "V3_RULE_PIN_UNKNOWN" in {i.code for i in report.issues}
     assert report.exit_code == 2
+
+
+# ---------------------------------------------------------------- 四审 #7 通道 B 覆盖率门禁
+# 用户拍板：CHANNEL_B_COVERAGE_MIN = 1.0（逐脚全覆盖才算双通道达标）；
+# ground_truth / cross_model / deterministic_table 同一门槛；vlm_coarse 豁免覆盖率但
+# 必须标注"结构粗检"；覆盖不足默认 L2 REVIEW_REQUIRED（Exit 3）；--resolve 签字值必须
+# 精确等于 ACK_CHANNEL_B_DEGRADED；签字后 Exit 0 但报告保留 degraded 标注与覆盖率；
+# 离线 build-from-ir（offline_ir）豁免门禁。
+
+from pinseal.verifier.cross_check import (
+    CHANNEL_B_ACK_VALUE,
+    CHANNEL_B_COVERAGE_MIN,
+)
+from pinseal.verifier.truth_adapters import TruthPin
+
+
+def _truth_table_1_to(count: int) -> dict[str, TruthPin]:
+    table = {
+        str(i): TruthPin(number=str(i), name=f"P{i}", alt_functions=frozenset())
+        for i in range(1, count + 1)
+    }
+    if "1" in table:
+        table["1"] = TruthPin(number="1", name="VBAT", alt_functions=frozenset())
+    return table
+
+
+def test_channel_b_coverage_min_is_full_coverage():
+    """用户拍板常量：门槛必须为 1.0（逐脚全覆盖），ACK 签字串必须精确匹配。"""
+    assert CHANNEL_B_COVERAGE_MIN == 1.0
+    assert CHANNEL_B_ACK_VALUE == "ACK_CHANNEL_B_DEGRADED"
+
+
+def test_channel_b_partial_coverage_triggers_l2_review():
+    """确定性通道 B 只覆盖 24/48 脚 → V3_CHANNEL_B_DEGRADED L2 Exit 3 + 覆盖率落报告。"""
+    chip = make_chip(make_lqfp48())
+    truth = _truth_table_1_to(24)
+    report = cross_check(chip, truth=truth, channel_b_mode="deterministic_table")
+    gate = [i for i in report.issues if i.code == "V3_CHANNEL_B_DEGRADED"]
+    assert gate, "覆盖率不足必须产出通道 B 降级问题"
+    assert gate[0].severity == "REVIEW_REQUIRED"
+    assert gate[0].candidates == [CHANNEL_B_ACK_VALUE]
+    assert gate[0].subject == "CHANNEL_B_COVERAGE"
+    assert report.needs_review and report.exit_code == 3
+    assert report.channel_b_verified_pins == 24
+    assert report.channel_b_total_pins == 48
+    assert report.channel_b_coverage == 0.5
+    assert report.channel_b_degraded is True
+    assert "24/48" in (gate[0].detail or "")
+
+
+def test_channel_b_full_coverage_passes_gate():
+    """通道 B 覆盖 48/48 → 不触发降级门禁，覆盖率 1.0 落报告。"""
+    chip = make_chip(make_lqfp48())
+    truth = _truth_table_1_to(48)
+    truth["1"] = TruthPin(number="1", name="VBAT", alt_functions=frozenset())
+    report = cross_check(chip, truth=truth, channel_b_mode="ground_truth")
+    assert not any(i.code == "V3_CHANNEL_B_DEGRADED" for i in report.issues)
+    assert report.channel_b_coverage == 1.0
+    assert report.channel_b_degraded is False
+    assert report.passed and report.exit_code == 0
+
+
+def test_channel_b_empty_truth_gated_mode_zero_coverage_halts():
+    """门禁模式但通道 B 零产出（truth=None）→ 覆盖率 0.0，绝不静默 Exit 0（四审 #7 根因）。"""
+    chip = make_chip(make_lqfp48())
+    report = cross_check(chip, truth=None, channel_b_mode="deterministic_table")
+    assert any(i.code == "V3_CHANNEL_B_DEGRADED" for i in report.issues)
+    assert report.channel_b_coverage == 0.0
+    assert report.needs_review and report.exit_code == 3
+
+
+def test_channel_b_vlm_coarse_exempt_but_labeled_structural_check():
+    """vlm_coarse 豁免覆盖率门禁，但必须产出"结构粗检"标注（INFO，不阻断）。"""
+    chip = make_chip(make_lqfp48())
+    truth = _truth_table_1_to(2)  # VLM 只回电源/地脚，绝不能因此触发覆盖率门禁
+    report = cross_check(chip, truth=truth, channel_b_mode="vlm_coarse")
+    assert not any(i.code == "V3_CHANNEL_B_DEGRADED" for i in report.issues)
+    note = [i for i in report.issues if i.code == "V3_CHANNEL_B_VLM_COARSE"]
+    assert note and note[0].severity == "INFO"
+    assert "结构粗检" in note[0].message
+    assert report.passed and report.exit_code == 0
+
+
+def test_channel_b_offline_ir_exempt():
+    """offline_ir（离线 build-from-ir）豁免覆盖率门禁，不产出降级问题。"""
+    chip = make_chip(make_lqfp48())
+    truth = _truth_table_1_to(24)
+    report = cross_check(chip, truth=truth, channel_b_mode="offline_ir")
+    assert not any(i.code == "V3_CHANNEL_B_DEGRADED" for i in report.issues)
+    assert report.channel_b_coverage is None
+    assert report.passed
+
+
+def test_channel_b_none_mode_no_gate():
+    """缺省 mode（离线求解器直接调 cross_check 的旧路径）不做任何通道 B 门禁。"""
+    chip = make_chip(make_lqfp48())
+    truth = _truth_table_1_to(24)
+    report = cross_check(chip, truth=truth)
+    assert not any(i.code == "V3_CHANNEL_B_DEGRADED" for i in report.issues)
+    assert report.passed and report.exit_code == 0
+
+
+def test_ack_exact_value_releases_coverage_gate_but_keeps_degraded_marker():
+    """签字值精确等于 ACK_CHANNEL_B_DEGRADED → 降级 INFO Exit 0，但 degraded 标注与覆盖率保留。"""
+    chip = make_chip(make_lqfp48())
+    truth = _truth_table_1_to(24)
+    report = cross_check(chip, truth=truth, channel_b_mode="deterministic_table",
+                         adjudications=[AdjudicationItem(
+                             pin_or_field="CHANNEL_B_COVERAGE",
+                             chosen_value=CHANNEL_B_ACK_VALUE,
+                             reviewer_note="已知离线复现仅核结构，接受降级放行")])
+    gate = [i for i in report.issues if i.code == "V3_CHANNEL_B_DEGRADED"]
+    assert gate and gate[0].severity == "INFO", "签字放行后原问题降级 INFO"
+    assert "已人工裁决放行" in (gate[0].detail or "")
+    assert report.passed and report.exit_code == 0
+    # 降级标注与覆盖率永不消失（绝不把覆盖率不足伪装成双通道达标）
+    assert report.channel_b_degraded is True
+    assert report.channel_b_coverage == 0.5
+
+
+def test_ack_wrong_value_rejected_stays_exit_3():
+    """签字值不是固定字符串（如随意 "yes"）→ 拒绝放行，保持 Exit 3。"""
+    chip = make_chip(make_lqfp48())
+    truth = _truth_table_1_to(24)
+    report = cross_check(chip, truth=truth, channel_b_mode="deterministic_table",
+                         adjudications=[AdjudicationItem(
+                             pin_or_field="CHANNEL_B_COVERAGE", chosen_value="yes",
+                             reviewer_note="随便签一个")])
+    gate = [i for i in report.issues if i.code == "V3_CHANNEL_B_DEGRADED"]
+    assert gate and gate[0].severity == "REVIEW_REQUIRED"
+    assert any(i.code == "ADJUDICATION_REJECTED" for i in report.issues)
+    assert report.needs_review and report.exit_code == 3
+
+
+def test_ack_allow_custom_path_rejected_for_coverage_gate():
+    """覆盖率门禁项禁用 allow_custom 自定义第三值——签字值只能是固定 ACK 串。"""
+    chip = make_chip(make_lqfp48())
+    truth = _truth_table_1_to(24)
+    report = cross_check(chip, truth=truth, channel_b_mode="deterministic_table",
+                         adjudications=[AdjudicationItem(
+                             pin_or_field="CHANNEL_B_COVERAGE",
+                             chosen_value="ACK_SOMETHING_ELSE",
+                             reviewer_note="试图自定义签字串", allow_custom=True)])
+    gate = [i for i in report.issues if i.code == "V3_CHANNEL_B_DEGRADED"]
+    assert gate and gate[0].severity == "REVIEW_REQUIRED"
+    assert any(i.code == "ADJUDICATION_REJECTED" for i in report.issues)
+    assert report.needs_review and report.exit_code == 3

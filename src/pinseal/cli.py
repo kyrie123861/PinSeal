@@ -67,7 +67,7 @@ from pinseal.solvers.stencil_thermal import (
     solve_thermal_vias,
 )
 from pinseal.solvers.symbol_partition import build_symbol_layout
-from pinseal.verifier.cross_check import cross_check
+from pinseal.verifier.cross_check import apply_adjudications, cross_check
 from pinseal.verifier.truth_adapters import TruthTable
 
 app = typer.Typer(
@@ -121,10 +121,10 @@ def _load_adjudications(path: Path | None) -> list[AdjudicationItem]:
     for entry in items:
         if not isinstance(entry, dict):
             raise TypeError(f"裁决项必须为对象: {entry}")
-        # 兼容直接编辑 pending_review.json（忽略辅助提示字段 message/suggestion）
+        # 兼容直接编辑 pending_review.json（忽略辅助提示字段 message/suggestion/candidates）
         cleaned = {
             k: entry[k]
-            for k in ("pin_or_field", "chosen_value", "reviewer_note")
+            for k in ("pin_or_field", "chosen_value", "reviewer_note", "allow_custom")
             if k in entry
         }
         result.append(AdjudicationItem.model_validate(cleaned))
@@ -137,6 +137,8 @@ def _write_pending_review(path: Path, report: VerificationReport) -> Path:
             "pin_or_field": issue.subject or "",
             "chosen_value": "",
             "reviewer_note": "",
+            "allow_custom": False,
+            "candidates": list(issue.candidates),
             "code": issue.code,
             "message": issue.message,
             "suggestion": issue.suggestion or "",
@@ -144,11 +146,23 @@ def _write_pending_review(path: Path, report: VerificationReport) -> Path:
         for issue in report.issues
         if issue.severity == "REVIEW_REQUIRED"
     ]
+    ack_note = ""
+    if any(i["code"] == "V3_CHANNEL_B_DEGRADED" for i in items):
+        # 四审 #7（用户拍板）：通道 B 覆盖率降级项的签字值必须精确为固定字符串
+        ack_note = (
+            "通道 B 覆盖率降级项（CHANNEL_B_COVERAGE）的 chosen_value 必须逐字符填写 "
+            "\"ACK_CHANNEL_B_DEGRADED\"——其他任何值一律拒绝，且该项不允许 "
+            "allow_custom 自定义第三值；签字放行后报告仍永久保留 degraded 标注与覆盖率数值。"
+        )
     payload = {
         "part_number": report.subject,
         "instructions": (
             "填写每条记录的 chosen_value 与 reviewer_note 后，使用 "
             "`--resolve pending_review.json` 重新运行即可签字放行 L2 软熔断。"
+            "chosen_value 必须从 candidates 候选值白名单中选取；若双通道皆错需自定义第三值，"
+            "须同时置 \"allow_custom\": true 并填写非空 reviewer_note"
+            "（禁止电源/地保留名与非法字符，裁决后系统会重跑交叉校验复验）。"
+            + ack_note
         ),
         "adjudications": items,
     }
@@ -253,6 +267,36 @@ def _solve_geometry(
     return footprint, extra_issues
 
 
+_STALE_EDA_SUFFIXES = (".eprj3", ".esch2", ".epcb2", ".ecfg")
+
+
+def _purge_stale_eda_files(out_dir: Path) -> list[str]:
+    """四审 #6：熔断时清除输出目录中本次与**历史遗留**的全部 EDA 工程文件。
+
+    零脏文件契约（Exit 2/3）必须在非空复用目录同样成立：递归删除 ``*.eprj3`` /
+    ``*.esch2`` / ``*.epcb2`` / ``*.ecfg`` 与 ``rules_manifest.json``；报告类产物
+    （``audit_report.html`` / ``verification_report.json`` / ``pending_review.json`` /
+    ``chip_spec_ir.json``）保留供排障。返回被删除文件的相对路径列表。
+    """
+    out_dir = Path(out_dir)
+    removed: list[str] = []
+    if not out_dir.is_dir():
+        return removed
+    targets: list[Path] = []
+    for suffix in _STALE_EDA_SUFFIXES:
+        targets.extend(out_dir.rglob(f"*{suffix}"))
+    targets.extend(out_dir.rglob("rules_manifest.json"))
+    for p in sorted(set(targets)):
+        if not p.is_file():
+            continue
+        try:
+            p.unlink()
+            removed.append(p.relative_to(out_dir).as_posix())
+        except OSError:
+            continue
+    return removed
+
+
 def _format_validation_error(exc: Exception) -> str:
     if isinstance(exc, ValidationError):
         parts = [
@@ -267,6 +311,8 @@ def _emit_validation_halt(out_dir: Path, message: str, *, code: str = "IR_VALIDA
     """将 Schema / 提取解析错误统一收敛为结构化 JSON + 红牌 audit_report.html + Exit Code 2。"""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
+    # 四审 #6：Validation 熔断同样清空输出目录中历史遗留的 EDA 工程文件
+    _purge_stale_eda_files(out_dir)
     report = VerificationReport(
         subject="input",
         issues=[CheckIssue(severity="ERROR", code=code, category="schema", message=message)],
@@ -311,9 +357,26 @@ def _run_verified_build(
     chip = _sync_layer_policy(chip, board_layers)
 
     footprint, solver_issues = _solve_geometry(chip, board_layers=board_layers)
-    report = cross_check(chip, footprint=footprint, truth=truth, adjudications=adjudications)
+    # 四审 #8：先产出原始问题清单（V3_IO_NAME_DIFF 携带双通道候选值 candidates），
+    # 再对裁决文件执行候选值白名单校验并降级；只有实际放行的裁决项才会用于改名与复验。
+    # 四审 #7：channel_b_mode 驱动通道 B 覆盖率门禁（覆盖率由 cross_check 实算落报告）。
+    report = cross_check(chip, footprint=footprint, truth=truth,
+                         channel_b_mode=channel_b_mode)
+    accepted_adjudications: list[AdjudicationItem] = []
+    if adjudications:
+        accepted_adjudications = apply_adjudications(report, adjudications)
     for issue in solver_issues:
         report.add_issue(issue)
+    # 四审 #7：离线 build-from-ir 豁免覆盖率门禁，但必须显式标注"离线/未经提取验证"
+    if channel_b_mode == "offline_ir":
+        report.add_issue(CheckIssue(
+            severity="INFO",
+            code="CHANNEL_B_OFFLINE",
+            category="channel_b",
+            message="离线 build-from-ir 模式（离线/未经提取验证）：数据来自用户提供的 IR，"
+                    "未经真实 PDF 双通道提取，不适用通道 B 覆盖率门禁",
+            subject="CHANNEL_B_COVERAGE",
+        ))
 
     # 若启用了 VLM 粗粒度核对，追加总脚数核对（不比对普通 IO 拼写防误杀）
     if (
@@ -332,6 +395,20 @@ def _run_verified_build(
             subject=chip.part_number,
         ))
 
+    # 四审 #8：签字改名后必须重跑一轮 cross_check 复验——防止裁决把普通 IO 改坏
+    # 或撞上电源/地命名（如自定义为 "VDDX" 会触发 V3_POWER_OR_TRUTH_CONFLICT L1）。
+    # 复验新引入的 ERROR 并入主报告（hard_halted 由派生状态自动翻转为 Exit 2）。
+    if accepted_adjudications:
+        renamed_chip = _apply_resolved_pin_names(chip, accepted_adjudications)
+        recheck = cross_check(
+            renamed_chip, footprint=footprint, truth=truth,
+            adjudications=accepted_adjudications,
+            channel_b_mode=channel_b_mode,
+        )
+        for i in recheck.issues:
+            if i.severity == "ERROR":
+                report.add_issue(i)
+
     report_path = out_dir / "verification_report.json"
     report_path.write_text(report.model_dump_json(indent=2), encoding="utf-8", newline="\n")
 
@@ -344,6 +421,8 @@ def _run_verified_build(
 
     # ★ L1 硬熔断：Exit Code 2，严禁写入任何 .eprj3 / .esch2 / .epcb2 文件（允许产出红牌审查报告）
     if report.hard_halted:
+        # 四审 #6：非空复用目录同样成立零脏文件契约——清除本次与历史遗留的 EDA 工程文件
+        _purge_stale_eda_files(out_dir)
         audit_html = write_audit_report_html(
             out_dir / "audit_report.html",
             chip,
@@ -360,6 +439,8 @@ def _run_verified_build(
             "exit_code": 2,
             "summary": report.summary(),
             "channel_b_mode": channel_b_mode,
+            "channel_b_coverage": report.channel_b_coverage,
+            "channel_b_degraded": report.channel_b_degraded,
             "report_path": str(report_path).replace("\\", "/"),
             "audit_report": str(audit_html).replace("\\", "/"),
             "errors": [i.model_dump() for i in report.issues if i.severity == "ERROR"],
@@ -369,6 +450,8 @@ def _run_verified_build(
 
     # ★ L2 软熔断：Exit Code 3，导出 pending_review.json 与黄牌审查报告，暂停落盘 .eprj3
     if report.needs_review:
+        # 四审 #6：L2 暂停同样清空输出目录中历史遗留的 EDA 工程文件（--resolve 放行后重写）
+        _purge_stale_eda_files(out_dir)
         pending_path = _write_pending_review(out_dir / "pending_review.json", report)
         audit_html = write_audit_report_html(
             out_dir / "audit_report.html",
@@ -386,6 +469,8 @@ def _run_verified_build(
             "exit_code": 3,
             "summary": report.summary(),
             "channel_b_mode": channel_b_mode,
+            "channel_b_coverage": report.channel_b_coverage,
+            "channel_b_degraded": report.channel_b_degraded,
             "report_path": str(report_path).replace("\\", "/"),
             "pending_review_path": str(pending_path).replace("\\", "/"),
             "audit_report": str(audit_html).replace("\\", "/"),
@@ -396,8 +481,8 @@ def _run_verified_build(
         }, ensure_ascii=False, indent=2))
         raise typer.Exit(code=3)
 
-    # 通过闸门：应用已签字的 L2 裁决值并落盘 IR 快照
-    final_chip = _apply_resolved_pin_names(chip, adjudications or [])
+    # 通过闸门：仅应用**白名单放行**的 L2 裁决值（被拒绝项绝不改名）并落盘 IR 快照
+    final_chip = _apply_resolved_pin_names(chip, accepted_adjudications)
     ir_out = out_dir / "chip_spec_ir.json"
     ir_out.write_text(final_chip.model_dump_json(indent=2), encoding="utf-8", newline="\n")
     symbol = build_symbol_layout(final_chip.pin_table, final_chip.part_number)
@@ -419,6 +504,8 @@ def _run_verified_build(
             "exit_code": 0,
             "summary": report.summary(),
             "channel_b_mode": channel_b_mode,
+            "channel_b_coverage": report.channel_b_coverage,
+            "channel_b_degraded": report.channel_b_degraded,
             "report_path": str(report_path).replace("\\", "/"),
             "ir_path": str(ir_out).replace("\\", "/"),
             "audit_report": str(audit_html).replace("\\", "/"),
@@ -454,14 +541,9 @@ def _run_verified_build(
     validate_failed = validate_summary is not None and validate_summary.get("passed") is False
     validate_skipped = validate_summary is not None and bool(validate_summary.get("skipped"))
     if validate_failed:
-        # 三审 H2b：Exit-2 零脏文件契约——清除本次生成的全部 EDA 工程残件，
-        # 仅保留 audit_report.html / verification_report.json 等报告类产物供排障。
-        for p in (build_res.paths.eprj3, build_res.paths.esch2,
-                  build_res.paths.ecfg, build_res.paths.epcb2, build_res.paths.manifest):
-            try:
-                p.unlink(missing_ok=True)
-            except OSError:
-                pass
+        # 三审 H2b + 四审 #6：Exit-2 零脏文件契约——清除本次生成与历史遗留的全部
+        # EDA 工程残件，仅保留 audit_report.html / verification_report.json 等报告类产物供排障。
+        _purge_stale_eda_files(out_dir)
     payload: dict = {
         "status": (
             "FORMAT_VALIDATE_FAILED" if validate_failed
@@ -470,6 +552,8 @@ def _run_verified_build(
         "exit_code": 2 if validate_failed else 0,
         "summary": report.summary(),
         "channel_b_mode": channel_b_mode,
+        "channel_b_coverage": report.channel_b_coverage,
+        "channel_b_degraded": report.channel_b_degraded,
         "report_path": str(report_path).replace("\\", "/"),
         "ir_path": str(ir_out).replace("\\", "/"),
         "audit_report": str(audit_html).replace("\\", "/"),
@@ -858,7 +942,10 @@ def build_from_ir(
         adjudications=adjudications,
         dry_run=dry_run,
         validate=validate,
-        channel_b_mode="ground_truth" if truth_table is not None else "offline_ir",
+        # 四审 #7（用户拍板）：离线 build-from-ir 一律豁免通道 B 覆盖率门禁，
+        # 并以 CHANNEL_B_OFFLINE INFO 标注"离线/未经提取验证"；--truth 的 V3
+        # 真值比对（含电源冲突 L1）不受影响，照常执行。
+        channel_b_mode="offline_ir",
     )
 
 

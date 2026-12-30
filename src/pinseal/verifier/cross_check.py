@@ -5,8 +5,10 @@
   V2_PIN_MISSING_OR_DUPLICATE、V3_POWER_OR_TRUTH_CONFLICT、V4_PACKAGE_DIM_INCONSISTENT、
   V5_IPC_PROCESS_VIOLATION（阻焊桥 < 0.10 mm 或钢网面积比 < 0.66 / 宽高比 < 1.50 /
   覆盖率超 [0.50, 0.75]）；
-- **L2 软熔断**（``REVIEW_REQUIRED``，Exit Code 3）：V3_IO_NAME_DIFF（普通 IO 拼写差异），
-  传入 ``adjudications`` 人工签字后降级放行（Exit Code 0）；
+- **L2 软熔断**（``REVIEW_REQUIRED``，Exit Code 3）：V3_IO_NAME_DIFF（普通 IO 拼写差异，
+  记录双通道候选值 ``candidates`` 白名单），传入 ``adjudications`` 人工签字后降级放行
+  （Exit Code 0）；``chosen_value`` 必须命中候选值白名单，自定义第三值须显式
+  ``allow_custom=True`` + 非空 ``reviewer_note`` 且通过保留名/字符集校验（四审 #8）；
 - **L3 警告**（``WARNING`` / ``INFO``，Exit Code 0）：阻焊桥 0.10~0.15 mm 警戒、
   2/4 层板盘中孔工艺/费用警示、复用功能集合差异、未使用的裁决项。
 """
@@ -23,6 +25,11 @@ from pinseal.models import (
     FootprintGeom,
     PinSpec,
     VerificationReport,
+)
+from pinseal.models.verification import (
+    CHANNEL_B_ACK_VALUE,
+    CHANNEL_B_COVERAGE_MIN,
+    CHANNEL_B_EXEMPT_MODES,
 )
 from pinseal.solvers.stencil_thermal import (
     AREA_RATIO_MIN,
@@ -137,6 +144,7 @@ def _check_v3(chip: ChipSpecIR, report: VerificationReport,
                      message=f"普通 IO 引脚名拼写差异：脚 {pin.number} 提取名 "
                              f"\"{pin.name}\" vs 真值 \"{truth_pin.name}\"",
                      subject=pin.number, evidence_page=pin.evidence_page,
+                     candidates=[pin.name.strip(), truth_pin.name.strip()],
                      suggestion=f"采用原厂真值名 \"{truth_pin.name}\"")
         elif frozenset(pin.alt_functions) != truth_pin.alt_functions:
             _add(report, severity="WARNING", code="V3_ALT_FUNCTION_ORDER_DIFF",
@@ -145,6 +153,69 @@ def _check_v3(chip: ChipSpecIR, report: VerificationReport,
                  subject=pin.number,
                  detail=f"提取 {sorted(frozenset(pin.alt_functions))} vs "
                         f"真值 {sorted(truth_pin.alt_functions)}")
+
+
+def _check_channel_b_coverage(chip: ChipSpecIR, report: VerificationReport,
+                              truth: TruthTable | None, mode: str) -> None:
+    """四审 #7：通道 B 覆盖率门禁（用户拍板 CHANNEL_B_COVERAGE_MIN = 1.0 逐脚全覆盖）。
+
+    - 受门槛模式（ground_truth / cross_model / deterministic_table / single_channel_unverified）：
+      覆盖率 = |通道 B 编号 ∩ 通道 A 编号| / |通道 A 去重编号|；< 1.0（含通道 B 零产出）
+      即追加 ``V3_CHANNEL_B_DEGRADED`` REVIEW_REQUIRED（L2 Exit 3），绝不静默 Exit 0 冒充
+      双通道通过；``candidates`` 固定为 ``[ACK_CHANNEL_B_DEGRADED]``。
+    - vlm_coarse：豁免引脚覆盖率，但必须落一条"结构粗检"INFO 标注。
+    - offline_ir / none("")：豁免（离线复现 / 未声明通道 B），覆盖率字段记 None。
+    """
+    report.channel_b_mode = mode
+    if mode == "vlm_coarse":
+        _add(
+            report,
+            severity="INFO",
+            code="V3_CHANNEL_B_VLM_COARSE",
+            category="channel_b",
+            message="通道 B 为 VLM 视觉结构粗检（仅核总脚数/四边分布/Pin1/电源地），"
+                    "未逐脚核对引脚名，豁免引脚覆盖率门槛——结构粗检",
+            subject="CHANNEL_B_COVERAGE",
+        )
+    elif mode in CHANNEL_B_EXEMPT_MODES:
+        # offline_ir / none("")：豁免门禁，覆盖率字段保持 None（离线/未经提取验证语义由 CLI 标注）
+        pass
+    else:
+        # 受门槛模式（ground_truth / cross_model / deterministic_table /
+        # single_channel_unverified）以及一切未显式声明豁免的模式（防御性默认从严）：
+        # 覆盖率 = |通道 B 编号 ∩ 通道 A 编号| / |通道 A 去重编号|；< 1.0（含通道 B 零产出）
+        # 即追加 V3_CHANNEL_B_DEGRADED REVIEW_REQUIRED（L2 Exit 3），绝不静默 Exit 0 冒充
+        # 双通道通过；candidates 固定为 [ACK_CHANNEL_B_DEGRADED]。
+        pin_nums = {p.number.strip() for p in chip.pin_table.pins}
+        total = len(pin_nums)
+        verified = len(pin_nums & {k.strip() for k in truth}) if truth else 0
+        coverage = (verified / total) if total > 0 else 0.0
+        report.channel_b_verified_pins = verified
+        report.channel_b_total_pins = total
+        report.channel_b_coverage = round(coverage, 4)
+        if coverage < CHANNEL_B_COVERAGE_MIN:
+            _add(
+                report,
+                severity="REVIEW_REQUIRED",
+                code="V3_CHANNEL_B_DEGRADED",
+                category="channel_b",
+                message=(
+                    f"通道 B 覆盖率 {coverage:.1%}（{verified}/{total} 脚）低于逐脚全覆盖门槛 "
+                    f"{CHANNEL_B_COVERAGE_MIN:.0%}，双通道零容错未达标（L2 人工签字放行）"
+                ),
+                subject="CHANNEL_B_COVERAGE",
+                detail=(
+                    f"channel_b_mode={mode}；verified/total={verified}/{total}；"
+                    f"门槛={CHANNEL_B_COVERAGE_MIN}；签字值必须精确填写 "
+                    f"\"{CHANNEL_B_ACK_VALUE}\"（其他任何值一律拒绝，allow_custom 对本项无效）"
+                ),
+                candidates=[CHANNEL_B_ACK_VALUE],
+                suggestion=(
+                    f"补齐通道 B（原厂真值 / 跨模型 / 确定性表格逐脚覆盖）后重跑；"
+                    f"确认接受降级时在 pending_review.json 填 chosen_value="
+                    f"\"{CHANNEL_B_ACK_VALUE}\""
+                ),
+            )
 
 
 def _check_v4(chip: ChipSpecIR, report: VerificationReport,
@@ -368,11 +439,66 @@ def _check_rule_pin_refs(chip: ChipSpecIR, report: VerificationReport) -> None:
             _report_missing(strap.pin_number, f"Strapping {strap.pin_name}", strap.evidence_page)
 
 
-def _apply_adjudications(report: VerificationReport,
-                         adjudications: list[AdjudicationItem] | None) -> None:
-    """L2 → 放行：仅当 pin_or_field 与 chosen_value 均非空且命中 subject 时降级为 INFO。"""
+# 四审 #8：L2 裁决候选值白名单——自定义第三值的合法字符集与电源/地保留名黑名单
+_CUSTOM_PIN_NAME_RE = re.compile(r"^[A-Za-z0-9_+#./-]{1,40}$")
+_RESERVED_PIN_NAMES = frozenset({
+    "GND", "VSS", "VDD", "VCC", "VEE", "AGND", "DGND", "AVSS", "DVSS",
+    "PGND", "SGND", "VBAT", "VDDA", "VSSA", "VREF", "VCAP", "AVDD",
+    "DVDD", "VBUS", "VIN", "VOUT", "NC",
+})
+
+
+def adjudication_reject_reason(item: AdjudicationItem,
+                               candidates: list[str],
+                               *,
+                               exact_match_only: str | None = None) -> str | None:
+    """L2 裁决候选值白名单校验（单一事实源，供裁决降级与 CLI 复验共用）。
+
+    返回 ``None`` 表示放行；否则返回拒绝原因字符串。规则（四审 #8）：
+    ① ``chosen_value``（strip 后）命中候选值白名单 → 放行；
+    ② 未命中时必须显式 ``allow_custom=True`` 且 ``reviewer_note`` 非空，且
+       自定义值不得为电源/地保留名（大小写不敏感）、不得含非法字符（仅允许
+       ``A-Za-z0-9_+#./-``，长度 1~40）；否则拒绝并保持 ``REVIEW_REQUIRED``。
+    四审 #7（用户拍板）：``exact_match_only`` 传入固定签字串（通道 B 覆盖率降级项为
+    ``ACK_CHANNEL_B_DEGRADED``）时启用**精确匹配模式**——``chosen_value`` 必须逐字符
+    等于该串，``allow_custom`` 自定义路径对这类问题完全无效。
+    """
+    chosen = item.chosen_value.strip()
+    if exact_match_only is not None:
+        if chosen == exact_match_only:
+            return None
+        return (f"该项为固定签字串校验：chosen_value 必须逐字符等于 "
+                f"\"{exact_match_only}\"（当前 \"{chosen}\"），allow_custom 自定义路径无效")
+    cand = {c.strip() for c in (candidates or []) if c and c.strip()}
+    if cand and chosen in cand:
+        return None
+    if not item.allow_custom:
+        return (f"chosen_value \"{chosen}\" 不在双通道候选值 "
+                f"{sorted(cand) if cand else '<empty>'} 内，且未显式 allow_custom=true"
+                "（防橡皮章裁决：若双通道皆错需自定义第三值，请置 allow_custom=true"
+                " 并填写非空 reviewer_note）")
+    if not item.reviewer_note.strip():
+        return "allow_custom=true 必须同时提供非空 reviewer_note 审计留痕，当前为空"
+    if chosen.upper() in _RESERVED_PIN_NAMES:
+        return f"禁止将普通 IO 裁决为电源/地保留名 \"{chosen}\"（保留名集合 {_RESERVED_PIN_NAMES}）"
+    if not _CUSTOM_PIN_NAME_RE.match(chosen):
+        return (f"自定义引脚名 \"{chosen}\" 含非法字符或超长"
+                "（仅允许 A-Za-z0-9_+#./-，长度 1~40）")
+    return None
+
+
+def apply_adjudications(report: VerificationReport,
+                        adjudications: list[AdjudicationItem] | None) -> list[AdjudicationItem]:
+    """L2 → 放行：仅当 pin_or_field 与 chosen_value 均非空、**chosen_value 命中该问题
+    双通道候选值白名单**（或显式 ``allow_custom=True`` 且备注非空且通过保留名/字符集校验）
+    且命中 subject 时降级为 INFO。
+
+    返回**实际放行**的裁决项列表（四审 #8）——CLI 据此把签字值回写到引脚名，
+    并对改名后的芯片重跑一轮 ``cross_check`` 复验；被拒绝的裁决项绝不放行、绝不改名。
+    """
+    accepted: list[AdjudicationItem] = []
     if not adjudications:
-        return
+        return accepted
     valid_items: list[AdjudicationItem] = []
     for item in adjudications:
         if not item.pin_or_field.strip() or not item.chosen_value.strip():
@@ -398,32 +524,55 @@ def _apply_adjudications(report: VerificationReport,
         if hit is None:
             continue
         remaining.remove(hit)
+        reason = adjudication_reject_reason(
+            hit, issue.candidates,
+            exact_match_only=(CHANNEL_B_ACK_VALUE if issue.code == "V3_CHANNEL_B_DEGRADED"
+                              else None),
+        )
+        if reason is not None:
+            _add(report, severity="INFO", code="ADJUDICATION_REJECTED",
+                 category="adjudication",
+                 message=f"裁决被拒绝且绝不放行（候选值白名单校验失败）：{reason}",
+                 subject=issue.subject,
+                 detail=f"候选值白名单：{issue.candidates or '<empty>'}；"
+                        f"chosen_value=\"{hit.chosen_value.strip()}\"；"
+                        f"allow_custom={hit.allow_custom}")
+            continue
         issue.severity = "INFO"
+        chosen = hit.chosen_value.strip()
+        cand = {c.strip() for c in issue.candidates if c and c.strip()}
+        origin = "候选值白名单命中" if chosen in cand else "自定义第三值（allow_custom）"
         issue.detail = ((issue.detail or "") +
-                        f"［已人工裁决放行 → {hit.chosen_value.strip()}；{hit.reviewer_note}］")
+                        f"［已人工裁决放行（{origin}） → {chosen}；{hit.reviewer_note}］")
+        accepted.append(hit)
     for unused in remaining:
         _add(report, severity="INFO", code="ADJUDICATION_UNUSED",
              category="adjudication",
              message=f"裁决项未命中任何待裁决问题（可能问题已消失或字段不符）："
                      f"{unused.pin_or_field} → {unused.chosen_value}",
              subject=unused.pin_or_field)
+    return accepted
 
 
 def cross_check(chip: ChipSpecIR,
                 footprint: FootprintGeom | None = None,
                 truth: TruthTable | None = None,
                 adjudications: list[AdjudicationItem] | None = None,
+                *,
+                channel_b_mode: str = "none",
                 ) -> VerificationReport:
     """对一颗芯片的 IR 做全部交叉校验并产出三级分级熔断报告。
 
-    顺序：V1/V2 → V3（真值 + 规则引脚引用）→ V4（封装自洽）→ V5（IPC 工艺）→ L2 裁决降级。
+    顺序：V1/V2 → V3（真值 + 规则引脚引用）→ 通道 B 覆盖率门禁（四审 #7，mode 详见
+    ``_check_channel_b_coverage``）→ V4（封装自洽）→ V5（IPC 工艺）→ L2 裁决降级。
     报告状态（passed/needs_review/hard_halted/exit_code）全部由 issues 派生。
     """
     report = VerificationReport(subject=chip.part_number)
     _check_v1_v2(chip, report)
     _check_v3(chip, report, truth)
     _check_rule_pin_refs(chip, report)
+    _check_channel_b_coverage(chip, report, truth, channel_b_mode)
     _check_v4(chip, report, footprint)
     _check_v5(chip, report, footprint)
-    _apply_adjudications(report, adjudications)
+    apply_adjudications(report, adjudications)
     return report

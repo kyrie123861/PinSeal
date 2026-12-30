@@ -1,0 +1,79 @@
+{
+  "frozen_at_utc": "2026-12-30T02:00:42Z",
+  "note": "本冻结记录在发送任何探针/矩阵请求之前落盘（先冻结后开跑）。版本变更说明：原冻结（2026-12-30T01:23:42Z，备份 frozen_protocol.backup.gpt4o_deepseekchat_20261230T012342Z.json）规划模型为 gpt-4o + deepseek-chat；用户于 2026-12-30 开跑前提供中转站实际模型名，按 runbook Step 1 规程改用中转实际提供的 gpt-6.3-astra + deepseek-v4.1-flash-1214-cheap（同一中转、同一 Key 注入方式）。案例、指标、公平性规则、runs_per_model_per_case 均不变。",
+  "code_commit": "7f50cf2",
+  "runs_per_model_per_case": 1,
+  "metrics_frozen": [
+    "pin_accuracy_pct",
+    "pkg_max_dim_error_mm",
+    "rule_recall_pct",
+    "l1_fault_interception_pct",
+    "channel_b_coverage_pct",
+    "lceda_validate_pass_pct",
+    "avg_elapsed_s",
+    "prompt_tokens",
+    "completion_tokens",
+    "total_tokens"
+  ],
+  "channel_b_coverage_min": 1.0,
+  "fairness_rules": "三颗芯片真实原厂 PDF + 同一套指标；失败原始记录全部保留于 raw_runs/；禁止改提示词、挑案例或重跑刷分；如需重跑，旧记录保留并注明原因。",
+  "models_in_this_round": [
+    {
+      "name": "gpt-6.3-astra",
+      "access": "relay(中转)",
+      "enabled": true
+    },
+    {
+      "name": "deepseek-v4.1-flash-1214-cheap",
+      "access": "relay(中转)",
+      "enabled": true
+    }
+  ],
+  "models_excluded": [
+    {
+      "name": "glm-5.3-flash",
+      "reason": "账号订阅单独验证，待补",
+      "enabled": false
+    },
+    {
+      "name": "gemini-neon",
+      "reason": "账号订阅单独验证，待补",
+      "enabled": false
+    }
+  ],
+  "pdf_cases": {
+    "stm32g431_real_pdf": {
+      "part_number": "STM32G431CBT6",
+      "package_hint": "LQFP-48",
+      "pdf_path": "tmp/datasheets/stm32g431cb.pdf",
+      "source_url": "https://www.st.com/resource/en/datasheet/stm32g431cb.pdf",
+      "document_version": "DS12589 Rev 6 (October 2021)",
+      "expected_ir": "cases/case01_stm32g431_lqfp48/spec_ir.json",
+      "truth": "cases/case01_stm32g431_lqfp48/ground_truth_pins.json",
+      "pdf_sha256": "c2e903e3de4b05c0b5d77e5bfda037ce65e8652c41f7a4fe092f6893c870f6e9",
+      "pdf_total_pages": 198
+    },
+    "esp32s3_real_pdf": {
+      "part_number": "ESP32-S3",
+      "package_hint": "QFN-56",
+      "pdf_path": "tmp/datasheets/esp32-s3_datasheet_en.pdf",
+      "source_url": "https://www.espressif.com/sites/default/files/documentation/esp32-s3_datasheet_en.pdf",
+      "document_version": "ESP32-S3 Series Datasheet Version 2.2",
+      "expected_ir": "cases/case02_esp32s3_qfn56/spec_ir.json",
+      "truth": "cases/case02_esp32s3_qfn56/ground_truth_pins.json",
+      "pdf_sha256": "2d5a7cb7fd559d8d972bd88db32669c0196d23f22d7afaafb0f63d099b589a3f",
+      "pdf_total_pages": 87
+    },
+    "bq25895_real_pdf": {
+      "part_number": "BQ25895",
+      "package_hint": "WQFN-24",
+      "pdf_path": "tmp/datasheets/bq25895.pdf",
+      "source_url": "https://www.ti.com/lit/ds/symlink/bq25895.pdf",
+      "document_version": "SLUSC88C",
+      "expected_ir": "cases/case03_bq25895_wqfn24/spec_ir.json",
+      "truth": "cases/case03_bq25895_wqfn24/ground_truth_pins.json",
+      "pdf_sha256": "2667a8d185cbf9138aed63f47616d35c0d0d29da877702b32b301caa55f8d404",
+      "pdf_total_pages": 65
+    }
+  }
+}

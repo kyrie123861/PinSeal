@@ -10,9 +10,9 @@
 | 字段 | 当前值 | 说明 |
 |---|---|---|
 | **current_phase** | `Phase 6` | 当前唯一允许执行的阶段（严禁跨阶段执行） |
-| **status** | `ALL_DONE` | 取值：`READY_FOR_WEAK_MODEL` / `WAITING_STRONG_REVIEW` / `FIX_REQUIRED` / `ALL_DONE` |
+| **status** | `WAITING_STRONG_REVIEW` | 取值：`READY_FOR_WEAK_MODEL` / `WAITING_STRONG_REVIEW` / `FIX_REQUIRED` / `ALL_DONE` |
 | **last_updated_by** | `StrongModel` | 最后更新角色（`StrongModel` / `WeakModel`） |
-| **last_updated_at** | `2026-12-29 21:22` | 最后更新时间 |
+| **last_updated_at** | `2026-12-30 11:15` | 最后更新时间 |
 | **workspace_root** | `D:\Projects\HardwareAgent` | 唯一合法工作区（严禁在外部新建项目目录） |
 
 ---
@@ -28,14 +28,14 @@
 | **Phase 3** | 嘉立创 EDA 4.1.140 原生格式发射器、规则注入与真机 CLI 校验 | `APPROVED` | `48a98c1` | 2026-12-29 10:00 |
 | **Phase 4** | PDF 定向定位 + 双通道 LLM 提取引擎 + 完整端到端 CLI | `APPROVED` | `1a5b61d` | 2026-12-29 12:25 |
 | **Phase 5** | 单文件交互式 SVG/HTML 审查看板 + 4 大公开测试案例 + `SKILL.md` | `APPROVED` | `c28d2ea` | 2026-12-29 16:08 |
-| **Phase 6** | 多厂商大模型横向实测矩阵、文档终稿与赛事打包交付 | `APPROVED` | `96ffe9e` | 2026-12-29 21:22 |
+| **Phase 6** | 多厂商大模型横向实测矩阵、文档终稿与赛事打包交付 | `WAITING_STRONG_REVIEW`（四审全部整改 + 第 3 轮真实原厂 PDF 实测 + 全量 275 项真机门禁已提交推送；GLM/Gemini 待补槽位已按用户确认同步为 `glm-5.3-flash` / `gemini-neon`，仅余二者订阅验证与演示视频占位，暂不标 `ALL_DONE`） | `待本次推送回填` | — |
 
 ---
 
 ## 三、已锁定决策与硬核踩坑记忆（强模型维护，弱模型只读遵守）
 
 ### 3.1 锁定架构与合规红线
-1. **项目命名与定位**：**`PinSeal`（芯印）**（官方立项申报名称：`PinSeal 芯印：芯片手册零容错建库与规则Agent`；GitHub 查重 0 重名；包名/CLI：`pinseal`；推荐仓库名：`PinSeal` 或 `pinseal-eda`）— 对应官方灵感库 **#10：复杂芯片手册零容错建库与规则提取工厂**（AI Agent 赛道，必填话题 `#嘉立创EDA AI生态热身赛`）。
+1. **项目命名与定位**：**`PinSeal`（芯印）**（官方立项申报名称：`PinSeal 芯印：芯片手册零容错建库与规则Agent`；包名/CLI：`pinseal`；推荐仓库名：`PinSeal` 或 `pinseal-eda`）— 对应官方灵感库 **#10：复杂芯片手册零容错建库与规则提取工厂**（AI Agent 赛道，必填话题 `#嘉立创EDA AI生态热身赛`）。（四审 #9：原「GitHub 查重 0 重名」宣称因未留存实证记录已删除，待需要时补做查重并归档证据）
 2. **禁止复用旧工程**：全部开发在 `D:\Projects\HardwareAgent` 从零新建 Git 仓库，严禁混入 `Car2.0` 或 `D:\Projects\eda-spec-agent`。
 3. **风险前置原则**：必须先跑完 **Phase 0.5 真机格式探针**（实测最小 `.eprj3` + Layer 7 钢网 + `DIFFER_ENTAIL` + `REGION` 过 `format validate` 并在 GUI 打开）再进入 Phase 1/2。
 4. **异构双通道 + 三级熔断**：L1 硬熔断（Exit Code 2，不可绕过）；L2 普通 IO 拼写差异软熔断（Exit Code 3，支持 `--resolve` 人工签字放行，避免 VLM 读 56 脚图误杀）；L3 警告（不阻断）。
@@ -569,7 +569,7 @@
 ---
 
 ### Phase 6：多厂商大模型横向实测矩阵、文档终稿与赛事打包交付
-- **当前状态**：`APPROVED`（三审通过，已提交 `96ffe9e` 并封版归档）
+- **当前状态**：`FIX_REQUIRED`（外部审计推翻 `ALL_DONE`，以下 10 条逐项核实并列入四审整改清单）
 - **强模型开工提醒（务必遵守主方案 Phase 6 清单、§6.1 量化门槛与 §8 官方立项归档）**：
   1. **严格边界与核心交付物**：
      - **`benchmarks/models.example.yaml`**：多厂商模型评测配置示例模板（推荐覆盖 `DeepSeek`、`Qwen`、`GLM`、`Gemini`、`Doubao/火山方舟` 等 OpenAI-compatible 配置示例），**统一通过 `api_key_env: "XXX_API_KEY"` 从环境变量读取密钥，严禁在仓库任何文件中写入真实 API Key！**（本地 `benchmarks/models.yaml` 已由 `.gitignore` 屏蔽；同时删除不再需要的占位文件 `benchmarks/.gitkeep`，写出结果后同步删除 `benchmarks/results/.gitkeep`）。
@@ -778,3 +778,140 @@
   - **6 项 High + 可选加固核验结论**：全部逐项核验到位（`SOT-23` 清理与 `COVERAGE_MAX=0.75` 对齐、`record_writer` 原子写 + `project_builder` 内存先校验 + `--validate` 失败清脏文件 + `SKIPPED_NO_CLI` 诚实语义、`security.py` 全仓统一脱敏 + `run_matrix.py` 单模型 L1/`false_pass_count`/`min-nom-max`/规则条目召回率/`--no-lceda`/路径净化、`lceda_cli.py` `finally` 保护与严格 `closed` 判定、`cross_check.py` 2/4L `resin_plugged_6l` L1/V4 外伸封装与 DFN 修正/V5 同排间隙实算、`stencil_thermal.py` 偶数阵列与筋位过滤，以及 `llm_client` 重试收敛与防 Prompt Injection 定界符）。
   - **封版前顺手收口**：已同步补齐 `llm_client.py` 全部 `redact_text(..., extra_secrets=[self.config.api_key])` 透传，以及 `cross_check.py` `_min_outer_pad_gap_mm` 的 `round(best, 4)` 浮点规整。
   - **下一步**：已解除封版锁（`status: ALL_DONE`），可按仓库规范执行 Phase 6 封版 `git commit`（并在提交后把 SHA 回填到上方进度总览表）及推送 GitHub 验证 Actions CI。
+- **外部审计核实与四审整改清单（2026-12-29 21:45，撤销 `ALL_DONE`，回退 `FIX_REQUIRED`）**：
+  - **核实总览**：外部审计提出 10 项问题，逐条实证核查后：**9 条属实/部分属实**，仅 **#5（CI 实物缺失）不属实**（`git ls-tree -r origin/main -- .github/` 已确认远端存在 `.github/workflows/ci.yml`，blob `5f6ae7eb`；本地打包副本缺失系隐藏目录打包方式问题，交付打包统一用 `git archive`）。
+  - **A. 代码与测试必改项（不依赖外部 API Key，立即可执行）**：
+    1. **【#2 厂商名单对齐】**：将 `benchmarks/models.example.yaml`、`benchmarks/run_matrix.py` 默认渲染槽位与 `README.md` / `ACCEPTANCE.md` 对齐为最终确定的四家厂商：**GLM / DeepSeek / Gemini / GPT**（补入 `OPENAI_API_KEY` + GPT 模型槽位，替换旧立项 5 家清单中的 Qwen/豆包或明确标注为可选扩展）。
+    2. **【#3 解除默认合成 PDF 自洽闭环】**：`benchmarks/run_matrix.py` 在 `--config` 在线横测模式下，未配置 `pdf_cases` 时**不再静默回退到由 Case 1 `spec_ir.json` 反向生成的合成 PDF**——改为强制要求配置真实原厂 `pdf_cases`（仅显式传 `--allow-synthetic` 时才允许合成冒烟测试），并在报告中显式标注 PDF 来源、总页数与 SHA-256。
+    3. **【#6 修复熔断留存旧 `.eprj3` 脏文件漏洞（已现场复现）】**：`src/pinseal/cli.py` 在 `_run_verified_build()` 触发 L1/L2/Validation 熔断（Exit `2`/`3`）时，必须清理 `--out` 目录下已存在的历史 EDA 工程文件（`*.eprj3`、`sch/**/*.esch2`、`pcb/**/*.epcb2`、`*.ecfg`、`rules_manifest.json`），使“零脏文件契约”在非空复用目录同样成立；在 `tests/test_cli_pipeline.py` 增补「非空目录预置旧 `.eprj3` → L1 熔断 → Exit 2 且旧 `.eprj3` 被清除」回归测试。
+    4. **【#7 消除通道 B 静默降级】**：
+       - 在 `PinExtractionResult` 与 `VerificationReport`（及 CLI JSON / `audit_report.html`）显式记录 `channel_b_coverage`（如 `verified_pins / total_pins` 与覆盖率百分比）；
+       - `extract_pins_deterministic()` 返回空或覆盖率低于门槛（如 `< 80%`）时，将 `channel_b_mode` 明确降级标为 `"deterministic_table_degraded"` / `"single_channel_unverified"`，并在 `cross_check()` 中产出 `REVIEW_REQUIRED`（Exit `3`，禁止静默 Exit `0` 冒充双通道通过），且在 `audit_report.html` 顶部显眼警示。补齐单测（0 覆盖 / 部分覆盖均触发告警与非静默状态）。
+    5. **【#8 堵死 L2 裁决橡皮章（已现场复现）】**：
+       - `CheckIssue` / `pending_review.json` 显式记录双通道候选值 `candidates: [channel_a_name, channel_b_name]`；
+       - `_apply_adjudications()` 校验 `chosen_value` 必须命中 `candidates`；若双通道皆错确需第三值，必须显式 `allow_custom: true` 且 `reviewer_note` 非空（例如 `≥ 4` 字符），且**禁止改成电源/地保留名或含非法字符的引脚名**；
+       - `cli.py` 将裁决写入 `final_chip` 后必须**重跑一轮 `cross_check()` 复验**，防止把普通 IO 改坏或撞电源名。补齐单测（任意垃圾字符串无 `allow_custom` 被拒、`allow_custom=True` 无 `reviewer_note` 被拒、合法候选值放行）。
+    6. **【#9 补齐测试覆盖缺口】**：
+       - 在 `tests/test_ipc7351.py` 增补 `HTSSOP` 与 `DFN` 真实手算 IPC-7351B 焊盘用例（误差 `≤ 0.02 mm` / 未圆整 `1e-4`）；
+       - 在 `tests/test_symbol_partition.py` 增补 **100 脚与 144 脚** 多 Unit 语义拆分、引脚 100% 守恒、10-mil 网格对齐与无坐标重叠回归测试。
+  - **B. 文档与验收口径必改项**：
+    7. **【#4 修正 `ACCEPTANCE.md` 误导口径】**：将 `ACCEPTANCE.md` 拆分为「一、确定性离线内核与真机容器验收（已实测 PASS）」与「二、真实原厂 PDF + 四厂商 LLM 在线验收（未实跑项一律标 `PENDING`，严禁标 `PASS`）」；第 1 项明确标明离线 IR 对账 vs 真实 PDF 提取；第 8 项拆开离线 ≤5s（PASS）与在线 ≤120s（PENDING）；第 9 项标明当前 `1407 tokens` 仅为合成手册基线，真实 100+ 页原厂 PDF Token 预算标 `PENDING`。
+    8. **【#9 修正文档过度宣称】**：
+       - 删除 `PROJECT_STATE.md` 第 38 行未实证的 `GitHub 查重 0 重名`；
+       - `README.md` 如实区分 Case 1 附机读 ST CubeMX 真值表自动对标（`100.0%`），Case 2 / Case 3 为对照原厂手册人工录入的离线 IR（或为 Case 2 / Case 3 补齐独立机读 `ground_truth_pins.json` 纳入 `run_matrix.py` 自动对标，使 `pin_accuracy_pct` 不再为 `null`）；
+       - 待 #6 补齐 100/144 脚符号拆分单测后，`README.md` 明确写明“符号拆分已单测覆盖至 144 脚，端到端完整案例覆盖 24–57 脚”。
+  - **C. 需外部资源配合的真封版门槛（满足前严禁标 `ALL_DONE`）**：
+    9. **【#1 四厂商真实原厂 PDF 横向实测】**：在用户提供真实原厂 Datasheet PDF 与 GLM / DeepSeek / Gemini / GPT 四家 API Key 后，运行 `python benchmarks/run_matrix.py --config benchmarks/models.yaml --out benchmarks/results/`，产出包含真实 `llm_matrix`（非空）的 `matrix_results.json` 与 `matrix_summary.md` 并回填 `ACCEPTANCE.md` 在线表；
+    10. **【#10 演示视频链接】**：待用户录制上传后回填 `README.md` 第 171 行占位符。
+  - **四审提审门禁**：完成 A + B 全部整改后，跑通 `ruff check`、全量本机 `pytest`（`0 failed, 0 skipped`）、无客户端仿真 `pytest`（`0 failed`）、Case 04 脚本与新增复现测试（#6 旧目录熔断清理、#7 通道 B 降级、#8 裁决防橡皮章），将修复回报写入本区块并把顶部 `status` 改回 `WAITING_STRONG_REVIEW`（**暂不 commit/push，且在 #1 四厂商真实 PDF 实测完成前严禁将全局状态标为 `ALL_DONE`**）。
+- **四审整改回报（第一部分，2026-12-29 22:05，按用户裁决优先级执行）**：
+  - **用户裁决与执行范围**：P0 #6 + P0 #8 + P1 #4/#9 文档项本轮完成；P1 #7 仅提交方案待确认（不写代码、不拍阈值：见 [`docs/proposal_channel_b_gating.md`](./docs/proposal_channel_b_gating.md)）；#1/#2/#3 待用户提供四家 API Key（GLM / DeepSeek / Gemini / GPT）与真实原厂 PDF 后执行（**规矩写死：案例与指标先冻结、每家每案例运行次数定死、失败原始记录全部保留、禁止改提示词或挑案例重跑刷分、模型版本与接入方式如实记录**）；#5 不属实跳过；#10 演示视频用户自理；暂不 commit/push。
+  - **【P0 #6 熔断清理输出目录（代码 + 回归测试）】**：
+    - `src/pinseal/cli.py` 新增 `_STALE_EDA_SUFFIXES = (".eprj3", ".esch2", ".epcb2", ".ecfg")` 与 `_purge_stale_eda_files(out_dir)`：递归删除输出目录中**本次与历史遗留**的全部 `*.eprj3` / `*.esch2` / `*.epcb2` / `*.ecfg` 与 `rules_manifest.json`，保留 `audit_report.html` / `verification_report.json` / `pending_review.json` / `chip_spec_ir.json` 等报告类产物供排障；
+    - 在 `_run_verified_build()` 的 L1 硬熔断、L2 软熔断、`--validate` 失败（Exit 2）路径与 `_emit_validation_halt()`（Schema/非法 JSON 熔断 Exit 2）统一调用，使**非空复用目录**同样成立“零脏文件契约”；
+    - 回归测试（`tests/test_cli_pipeline.py` 新增 4 项）：`test_l1_halt_purges_preexisting_stale_eda_files`（先正常生成旧 `.eprj3`/规则文件 → 换缺脚坏 IR → Exit 2 且历史 EDA 文件全被清除）、`test_l2_halt_purges_preexisting_stale_eda_files`（L2 Exit 3 同样清除旧文件且导出 pending_review）、`test_validation_halt_purges_preexisting_stale_eda_files`（非法公差 IR 同样清除旧文件）、`test_l2_resolve_with_stale_out_dir_purges_then_passes`（同目录 L2 → `--resolve` 放行重写）。
+  - **【P0 #8 L2 裁决候选值白名单（代码 + 回归测试）】**：
+    - `src/pinseal/models/verification.py`：`CheckIssue` 新增 `candidates: list[str]`（默认空）；`AdjudicationItem` 新增 `allow_custom: bool = False`（显式自定义第三值开关）；
+    - `src/pinseal/verifier/cross_check.py`：`V3_IO_NAME_DIFF` 记录 `candidates=[通道A提取名, 通道B真值名]`；新增 `adjudication_reject_reason(item, candidates)` 单一事实源（命中候选值白名单 → 放行；否则须 `allow_custom=True` + 非空 `reviewer_note` + 不得为电源/地保留名（大小写不敏感）+ 仅允许 `[A-Za-z0-9_+#./-]{1,40}`）；`_apply_adjudications` 公开为 `apply_adjudications(report, adjudications) -> list[AdjudicationItem]`，被拒项落 `INFO ADJUDICATION_REJECTED` 且原 `REVIEW_REQUIRED` 绝不降级、绝不改名，返回**实际放行**的裁决项；
+    - `src/pinseal/cli.py`：`_load_adjudications` 兼容 `allow_custom` 字段；`_write_pending_review` 每条待裁决项显式写入 `candidates` 白名单、`allow_custom: false` 与新的 `instructions`；`_run_verified_build()` 先产出原始报告 → `apply_adjudications()` 白名单过滤 → **签字改名后重跑一轮 `cross_check()` 复验**（如自定义名 `VDDX` 触发 `V3_POWER_OR_TRUTH_CONFLICT` L1 → Exit 2），仅用白名单放行项改名落盘；
+    - 回归测试：`tests/test_verifier.py` 新增 5 项（`test_v3_io_diff_records_candidates`、`test_adjudication_outside_candidates_rejected`、`test_adjudication_allow_custom_without_note_rejected`、`test_adjudication_allow_custom_accepts_third_value`、`test_adjudication_reserved_power_name_rejected`），既有 `test_adjudication_resolves_review_and_releases_exit_0` 的签字值由白名单外 `PA11` 修正为合法候选值 `P12`；`tests/test_cli_pipeline.py` 新增 6 项（`test_pending_review_records_candidates_whitelist`、`test_l2_chosen_value_outside_candidates_rejected`、`test_l2_allow_custom_requires_nonempty_note`、`test_l2_allow_custom_releases_custom_third_value`、`test_l2_custom_reserved_power_name_rejected`、`test_l2_custom_power_collision_recheck_halts_exit_2`）。
+  - **【P1 #4 / #9 文档降格表述（与证据对齐）】**：
+    - `ACCEPTANCE.md` 重构为四节：**一、确定性离线内核与真机容器验收（已实测 PASS）** / **二、真实原厂 PDF + 四厂商 LLM 在线验收（未实跑，全部如实标 `PENDING`）** / 三、全仓自动化回归门禁实测记录 / 四、安全与真实性自查清单。第 1 项明确标注为「离线 IR 对账（非真实 PDF LLM 提取准确率）」，并写明 Case 2 / Case 3 为对照原厂手册人工录入的离线 IR、无独立机读真值文件、不参与自动准确率对标（`pin_accuracy_pct` 如实为 `null`）；第 2 项如实披露 `HTSSOP` / `DFN` 暂无独立手算回归用例（待 #9 补齐）；第 8 项拆开离线 `≤5 s`（PASS）与在线 `≤120 s`（PENDING）；第 9 项标明 `1407 tokens` 仅为合成手册基线、真实 100+ 页原厂 PDF Token 预算为 PENDING；
+    - `README.md`：删去 `48–144 脚` 过度宣称改为「数十脚乃至上百脚」；Case 2 / Case 3 如实标注为人工录入离线 IR、`pin_accuracy_pct` 为 `null`；第 2 项局限性改为与证据对齐（IPC 手算回归覆盖 `LQFP`/`QFN`/`SOIC`，`DFN`/`HTSSOP` 独立手算回归待补；端到端完整案例覆盖 24–57 脚）；在线评测章节标注 `PENDING` 与最终四厂商清单 `GLM / DeepSeek / Gemini / GPT`，明确声明当前仓库不含任何在线 LLM 实测跑分；Roadmap 同步四厂商口径；
+    - `PROJECT_STATE.md` 第 38 行删除未实证的「GitHub 查重 0 重名」宣称并留注；`skill/SKILL.md` 第 12 行将笼统 `24–144 脚芯片` 改为「完整案例芯片 24–57 脚，符号拆分单测覆盖至 144 脚」表述（待 #9 补齐后在 README 中完整展开）。
+  - **【P1 #7 通道 B 覆盖率门槛与降级标注方案（仅方案，待用户确认）】**：
+    - 新增 [`docs/proposal_channel_b_gating.md`](./docs/proposal_channel_b_gating.md)：定位当前静默降级根因（`extract_pins.py:427-433` 统一标 `deterministic_table`、`cross_check._check_v3` 当 `truth is None` 直接 return → 0 覆盖仍 Exit 0），给出 5 个建议改动点（`channel_b_coverage` 显式字段进 `PinExtractionResult` / `VerificationReport` / CLI JSON / HTML 横幅；`deterministic_table_degraded` / `single_channel_unverified` 降级命名；`V3_CHANNEL_B_DEGRADED` 触发 L2 软熔断 Exit 3 + `--resolve` 白名单签字放行；兼容性影响清单；文档同步），并列出 5 个**待用户拍板的决策点**（门槛数值 `1.0 / 0.80 / 0.95`、默认结果 L2 还是 L1 或 `--allow-degraded` 旗标、签字串形态、离线 `build-from-ir` 是否豁免、是否进在线矩阵指标）。**本轮未写任何 #7 代码、未自定任何阈值**。
+  - **本轮已实测门禁（部分）**：
+    - 实现完成后首轮局部复测：`python -m pytest tests/test_verifier.py tests/test_cli_pipeline.py tests/test_models.py -q` → **`114 passed, 1 warning`**；`python -m pytest tests/test_end_to_end_cases.py tests/test_benchmark_matrix.py tests/test_pdf_locator.py -q` → **`36 passed, 1 warning`**（全部通过，含既有真机 `TestRealCliVerify` 与 `TestPublicCasesRealCli` 用例）；
+    - **待补跑**：`python -m ruff check src tests scripts benchmarks`、本机全量 `python -m pytest -q`、无客户端仿真 `pytest -q -rs`、`.\cases\case04_fault_injection\run.ps1` — 因外部安全分类器持续返回 `rate-limited`（`ccs-claude-zhipu--glm-5.3-flash is temporarily unavailable`）导致 Bash/PowerShell 无法执行，**恢复后须立即补跑并回填真实数字**（本轮不臆造任何未跑出的门禁数字）；`ACCEPTANCE.md` 第三节当前 238/229/9 数字为三审封版时实测值，待补跑后按新总数更新。
+  - **提交状态**：暂未 `git commit` / `push`；顶部 `status` 已按用户指示改为 `WAITING_STRONG_REVIEW`，等待强模型审查放行（#1/#2/#3/#7 未完成，不标 `ALL_DONE`）。
+- **四审整改回报（第二部分，2026-12-29 22:50，所有不依赖用户外部资源/决策的整改项全部收口）**：
+  1. **【#2 四厂商模板与槽位对齐】**：`benchmarks/models.example.yaml`、`benchmarks/run_matrix.py` 默认渲染表与 `tests/test_benchmark_matrix.py` 已对齐为 **GLM (`ZHIPU_API_KEY`) / DeepSeek (`DEEPSEEK_API_KEY`) / Gemini (`GEMINI_API_KEY`) / GPT (`OPENAI_API_KEY`)** 四家。
+  2. **【#3 解除默认合成 PDF 自洽闭环】**：`benchmarks/run_matrix.py` 在 `--config` 在线横测模式下，未配置真实原厂 `benchmark.pdf_cases` 时直接抛出 `ValueError` 拒绝静默回退（仅显式传 `--allow-synthetic` 时允许以 `mode="multi-model-smoke-synthetic"` 做冒烟测试），并在 `ModelCaseResult` 与 `payload["pdf_cases_manifest"]` 强制记录 `pdf_source` / `pdf_sha256` / `pdf_total_pages`；新增回归 `test_multi_model_rejects_missing_pdf_cases_without_allow_synthetic`。
+  3. **【#9 测试覆盖缺口补齐 + 文档口径精确同步】**：
+     - `tests/test_ipc7351.py` 新增 `test_htssop16_hand_calc_and_footprint_geometry` 与 `test_dfn10_hand_calc_and_footprint_geometry`（未圆整 RSS `abs=1e-4`，圆整后 `≤ 0.005 mm`）；
+     - `tests/test_symbol_partition.py` 新增 `test_hundred_and_144_pin_multi_unit_partition_and_non_overlap`（`100` 脚与 `144` 脚 100% 守恒、10-mil 网格、零引脚重叠、零 Unit 外框重叠），彻底坐实 `skill/SKILL.md:12` 表述；
+     - 重新运行 `python benchmarks/run_matrix.py --offline-baseline --out benchmarks/results/`（`lceda_available=true`, `7/7 cases passed`），同步刷新 `benchmarks/results/matrix_summary.md`、`matrix_results.json`、`ACCEPTANCE.md`（§一第 2/8/9 项与 §三最新实测数）及 `README.md` §十三。
+  4. **【全量门禁实测记录（2026-12-29 22:50 全部实跑）】**：
+     - `python -m ruff check src tests scripts benchmarks` → **`All checks passed!`**（0 error）；
+     - 无客户端仿真 `LCEDA_PRO_EXE=C:\nonexistent\lceda.exe python -m pytest -q -rs` → **`249 passed, 9 skipped, 0 failed`**；
+     - 本机完整环境 `python -m pytest -q`（含全部 9 项 `@requires_lceda` 真机 CLI/DRC）→ **`258 passed, 0 failed, 0 skipped`**；
+     - `.\cases\case04_fault_injection\run.ps1` → **`All Case 04 assertions PASSED!`**；
+     - `lceda-pro session list --json` → **`total=9, non_closed=0`**（零僵尸会话）。
+  5. **【仍待用户拍板 / 提供资源的剩余项（完成前严禁标 `ALL_DONE`）】**：
+     - **#7 通道 B 覆盖率门槛与降级门禁**：方案稿 [`docs/proposal_channel_b_gating.md`](./docs/proposal_channel_b_gating.md) 已就绪，待用户拍板第三节 5 个决策点后实现；
+     - **#1 四厂商真实原厂 PDF 横向实测**：待用户提供 GLM / DeepSeek / Gemini / GPT 四家 API Key 与真实原厂 Datasheet PDF；
+     - **#10 演示视频链接**：待用户录制上传后回填 `README.md:171`。
+     - 暂未 `git commit` / `push`，等用户确认是否先提交本批整改或拍板 #7 后一起提交。
+- **四审整改回报（第三部分，2026-12-30 09:00–09:48，#7 通道 B 门禁编码实现 + 真实原厂 PDF 在线横测前置冻结）**：
+  1. **【#7 通道 B 覆盖率门禁已按用户拍板编码落地】**：
+     - 决策定版：`CHANNEL_B_COVERAGE_MIN = 1.0`（逐脚全覆盖）；`ground_truth`/`cross_model`/`deterministic_table`/`single_channel_unverified` 同一门槛；`vlm_coarse` 豁免但标注“结构粗检”；`offline_ir` 豁免但标注“离线 build-from-ir · 未经真实 PDF 提取验证”；覆盖不足默认 L2 `V3_CHANNEL_B_DEGRADED`（Exit `3`）；`--resolve` 签字值必须严格等于 `ACK_CHANNEL_B_DEGRADED`（禁止 `allow_custom`），放行后 Exit `0` 但报告与 HTML 永久保留 `channel_b_degraded=True` 与覆盖率数值；
+     - 改动文件：`src/pinseal/models/verification.py`、`src/pinseal/ingest/extract_pins.py`、`src/pinseal/ingest/__init__.py`、`src/pinseal/verifier/cross_check.py`、`src/pinseal/cli.py`、`src/pinseal/report/templates/audit_report.html.j2`，并同步更新 [`docs/proposal_channel_b_gating.md`](./docs/proposal_channel_b_gating.md) 状态为 `IMPLEMENTED`。
+  2. **【在线真实 PDF 横测框架升级与协议冻结】**：
+     - `benchmarks/models.example.yaml` 与 `benchmarks/run_matrix.py` 支持中转环境变量 `base_url_env`（`OPENAI_BASE_URL` / `DEEPSEEK_BASE_URL`）、`access: relay/official`、开跑前模型标识探针 `--probe-only`（防中转偷换模型，写 `probe_results.json`）、`raw_runs/` 原始记录全保留、冻结指标新增 `channel_b_coverage_pct`；
+     - 已下载 3 份原厂官网 Datasheet PDF 至 `tmp/datasheets/`（`stm32g431cb.pdf` 198 页 / `esp32-s3_datasheet_en.pdf` 87 页 / `bq25895.pdf` 65 页），补齐 Case 2/3 逐脚核准的 `ground_truth_pins.json` 供在线 PDF 对标，生成本地 `benchmarks/models.yaml`（gitignored），并落盘 [`benchmarks/results/frozen_protocol.json`](./benchmarks/results/frozen_protocol.json)（冻结时间 `2026-12-30T01:23:42Z`，本轮启用 `gpt-4o` + `deepseek-chat` 走中转；`glm-4-plus` + `gemini-2.5-pro` 标注账号订阅单独验证待补）；
+     - 重跑离线基线 `benchmarks/run_matrix.py --offline-baseline --out benchmarks/results/`（`2026-12-30T01:21:14Z`，`lceda_available=true`，`7/7 cases passed`，Case 1~3 耗时 `4.76–4.91 s`）。
+  3. **【2026-12-30 09:45 门禁实测与文档同步】**：
+     - `python -m ruff check src tests scripts benchmarks` → **`All checks passed!`**；
+     - 无客户端仿真 `LCEDA_PRO_EXE=C:\nonexistent\lceda.exe python -m pytest -q -rs` → **`264 passed, 9 skipped, 0 failed`**（总测试数增至 **273** 项）；
+     - `.\cases\case04_fault_injection\run.ps1` → **`All Case 04 assertions PASSED!`**；
+     - 本机含 `lceda-pro.exe` 的全量 273 项测试需在非受限本机环境复跑（受限沙箱下 `lceda-pro.exe` 写用户目录报 `EPERM`）；
+     - 同步更新 `ACCEPTANCE.md`、`README.md`、`skill/SKILL.md`、`docs/proposal_channel_b_gating.md` 与 `PROJECT_STATE.md`。
+  4. **【当前唯一剩余阻塞项（完成前严禁标 `ALL_DONE`）】**：
+     - **#1 在线真实 PDF 横测实跑**：待配置中转 API Key / Base URL 环境变量后先跑 `--probe-only`，探针全匹配后开跑矩阵（`gpt-4o` + `deepseek-chat`），并后续补齐 `glm-4-plus` + `gemini-2.5-pro` 订阅验证；
+     - **#10 演示视频链接**：待用户录制上传后回填 `README.md`。
+     - 暂未 `git commit` / `push`。
+- **强模型交接给弱模型的严格执行指令（2026-12-30 09:56，解锁 `READY_FOR_WEAK_MODEL`）**：
+  - **完整分步操作规程**：见独立执行书 **[`docs/weak_model_benchmark_runbook.md`](./docs/weak_model_benchmark_runbook.md)**（请弱模型先完整阅读该文件再执行任何命令）。
+  - **本轮唯一任务边界**：
+    1. 接收用户提供的中转 Base URL 与 API Key（仅注入当前终端进程环境变量，**严禁落盘、严禁写入任何文件、严禁打印回显**）；
+    2. 先跑前置模型标识探针 `python benchmarks/run_matrix.py --config benchmarks/models.yaml --probe-only --out benchmarks/results/`，任一模型 `"match": false` 立即停跑汇报；
+    3. 探针全部匹配后，执行正式矩阵 `python benchmarks/run_matrix.py --config benchmarks/models.yaml --out benchmarks/results/`（严格遵循 `benchmarks/results/frozen_protocol.json`，每模型×每芯片 1 次，保留全部 `raw_runs/` 原始失败记录，**严禁改提示词、改源码或重跑刷分**）；
+    4. 执行泄露扫描（`benchmarks/results/` + 3 份核心文档 0 密钥/个人目录残留）；
+    5. 复跑全部 5 项真机与离线门禁：`ruff check`、本机完整 `pytest -q`（期望 273 passed）、无客户端仿真 `pytest -q -rs`（期望 264 passed / 9 skipped）、`.\cases\case04_fault_injection\run.ps1`、`lceda-pro session list --json`（`non_closed = 0`）；
+    6. 按真实实测结果诚实回填 `ACCEPTANCE.md`（§二 O-1~O-3 与 §三门禁数）、`README.md`（§十一）与本文件末尾回报，随后将顶部 `status` 改回 `WAITING_STRONG_REVIEW`、`last_updated_by = WeakModel`（**严禁 `git commit` / `push`，严禁标 `ALL_DONE`**）。
+- **弱模型在线真实 PDF 横测与全量门禁回报（2026-12-30 11:03，按 runbook Step 1→6 逐步执行，完成后 `status = WAITING_STRONG_REVIEW`）**：
+  1. **【Step 1 · 模型名变更与冻结协议备份（按 runbook Step 1 规程）】**：用户开跑前提供的实际模型名 `gpt-6.3-astra` / `deepseek-v4.1-flash-1214-cheap` 与原冻结 `gpt-4o` / `deepseek-chat` 不同，经用户确认后：旧 `frozen_protocol.json` 备份为 `benchmarks/results/frozen_protocol.backup.gpt4o_deepseekchat_20261230T012342Z.json`，按实际模型名重新冻结（`2026-12-30T02:00:42Z`，案例/指标/公平规则/每家 1 次均不变，变更原因已写入 note）；本地 gitignored `benchmarks/models.yaml` 同步改名（`base_url_env`/`api_key_env` 环境变量注入方式不变）。**首次探针 401 `INVALID_API_KEY` 停跑**（用户密钥截图转写误差 1 字符所致，修正后探针通过；片段细节不落盘），用户修正后 `.env.bench`（gitignored）方式 A 注入重跑；密钥全程仅进进程环境变量，跑完即删，未写入任何文件、未回显。
+  2. **【Step 2 · 模型标识探针（通过）】**：两模型均 `requested == returned` 严格一致——`gpt-6.3-astra → gpt-6.3-astra` ✅、`deepseek-v4.1-flash-1214-cheap → deepseek-v4.1-flash-1214-cheap` ✅；命令退出码 0，输出 `ALL PROBES MATCHED — 可开跑矩阵`；证据 `benchmarks/results/probe_results.json`。
+  3. **【Step 3 · 正式真实 PDF 矩阵实测（第 1 轮 + 用户批准的基础设施重跑第 2 轮）】**：
+     - **第 1 轮（`timeout_seconds=120`，`2026-12-30T02:15:40Z`）**：`gpt-6.3-astra` 仅 `BQ25895`（65 页）跑通（L1 硬熔断），`STM32G431`（198 页）/`ESP32-S3`（87 页）引脚提取调用 2 次尝试均客户端超时；`deepseek` 3 案例 0/3 秒败。定性为基础设施故障后，**经用户批准**按冻结协议公平规则执行 1 次重跑：仅调大 `timeout_seconds 120→300`（基础设施参数，gitignored 本地配置，注明原因），不改提示词/指标/案例/每家 1 次规则；第 1 轮全部产物备份 `raw_runs_backup_attempt1_timeout120_20261230T021540Z/` + `matrix_results.attempt1_timeout120.json` + `matrix_summary.attempt1_timeout120.md` + `probe_results.attempt1_timeout120.json`。
+     - **第 2 轮（最终轮，`timeout_seconds=300`，`2026-12-30T02:30:46Z`）**：`mode=multi-model-matrix`，`pdf_cases_manifest` 3 份真实 PDF `sha256`/页数（198/87/65）齐备，`llm_matrix` 4 条，`raw_runs/` 6 份记录全保留。
+     - **`gpt-6.3-astra`（EVALUATED）逐案例**：
+       - `bq25895_real_pdf`：**`L1_HARD_HALT`（Exit 2）**，端到端 `99.394 s`、input `41,357` / completion `4,968` / total `46,325` tokens；引脚准确率 `60.0%`（漏第 25 脚 PowerPAD → `V2_PIN_MISSING_OR_DUPLICATE`；`SYS_1/_2`、`PGND_1/_2`、`SW_1/_2` 后缀截断 → `V3_POWER_OR_TRUTH_CONFLICT`；`D–` 全角 → `V3_IO_NAME_DIFF`；`V3_CHANNEL_B_DEGRADED` 覆盖率 24/25=0.96 < 1.0；`V4` EPAD 间隙 0.09mm），封装尺寸最大误差 `0.4 mm`，规则召回率 `0.0%`，通道 B `ground_truth 0.96`；**自身触发 L1 时 0 脏文件，`false_pass_count=0`**；
+       - `stm32g431_real_pdf` / `esp32s3_real_pdf`：**`EXTRACTION_ERROR`（Exit 2）**——引脚提取调用 2 次尝试均被 Cloudflare `524 origin_response_timeout`（中转源站 120 秒代理读超时，与客户端超时无关，两轮两种超时形态互证为中转侧基础设施限制），耗时 `256.0 s` / `256.5 s`，0 tokens 计费；
+       - 模型行汇总：引脚 `60.0%`、尺寸误差 `0.4 mm`、规则召回 `0.0%`、自身 L1 拦截 `100.0%`（1/1 且零脏文件）、通道 B 最低 `0.96`、假绿 `0`、平均 `203.98 s`。
+     - **`deepseek-v4.1-flash-1214-cheap`（EVALUATED）**：3 案例 **0/3 全部 `EXTRACTION_ERROR`（Exit 2）**，根因一致：`400 - response_format type json_schema is unavailable for this model on Chat Completions; use /v1/responses`（每个 ~4-5 s、0 tokens）。**定性：本轮禁改的源码缺陷**——`src/pinseal/ingest/llm_client.py:280-292` 的 `json_schema → json_object` 降级写在「不可重试即抛出」之后，400 直接抛错致降级死路；弱模型已用 2 个 ~10 token 微型请求实测该模型在 Chat Completions 上 `json_object` 与无 `response_format` **均正常可用**，修复方案（对含 response_format/json_schema 字样的 400 同样触发降级）已留证，**待强模型下轮修改源码后补测**。
+     - **`glm-4-plus` / `gemini-2.5-pro`**：`PENDING_SUBSCRIPTION`（账号订阅单独验证，待补）。
+     - **诚实结论**：本轮无任何"模型×芯片"达到引脚提取准确率门槛（O-1 **FAIL**）；唯一完整案例端到端 `99.39 s ≤ 120 s`（O-2 **PARTIAL**）；input tokens `41,357 > 30,000/芯片`（O-3 **FAIL**）。**零容错防线的价值得到真实验证**：模型漏脚/截断/幻觉全部被 L1/L2 精准拦截，无一例假绿逃逸（两模型 `false_pass_count = 0`）。`ACCEPTANCE.md` §二 O-1~O-3 与 §三、`README.md` §十一/§十三 已按实测如实回填。
+  4. **【Step 4 · 密钥与隐私泄露扫描】**：
+     - runbook 四模式扫描（`sk-`/`Bearer`/`C:/Users` ×2）：`benchmarks/results/` **0 命中**；`ACCEPTANCE.md`/`PROJECT_STATE.md` 命中 10 处均为**既有明示的单元测试假字符串**（`sk-fake-secret-99999` / `sk-secret-unit-test-token` / `Bearer tok_secret_abc123`）与脱敏正则模式说明文字（`C:/Users/<name>`），属既有审查口径允许项，非真实泄露；
+     - 真实密钥片段（唯一前缀与随机段，片段值不落盘）与中转域名定向扫描：密钥 **0 命中**；**中转域名 8 处命中**——上游 Cloudflare `524` 错误文本自带 `'zone': <中转域名>` 落入 `matrix_results.json`（×4）/`matrix_summary.md`（×2）/`raw_runs/gpt-6.3-astra/` 2 份记录（各 ×1）（runbook Step 4 扫描模式不含域名规则，属规程盲区）。**处置**：按 runbook「不删 `raw_runs/` 证据」原则做最小手术脱敏为 `[REDACTED_RELAY_DOMAIN]`（其余字节不动），复验 0 残留、3 份 JSON 完整性解析通过；**建议强模型下轮在 `src/pinseal/security.py` 增加中转域名脱敏**（本轮禁改源码）；第 1 轮备份文件无域名污染。
+  5. **【Step 5 · 全量门禁复跑（全部本机实跑，数字如实）】**：
+     - ① `python -m ruff check src tests scripts benchmarks` → **`All checks passed!`**（0 error）；
+     - ② 本机完整 `python -m pytest -q` → **`275 passed, 0 failed, 0 skipped`**（连续两次全量通过：`179.31s` / `190.07s`）。**当日异常如实记录**：早前 3 次全量中，真机用例 `test_headless_drc_case2_rules_readback` 失败 ×2（隔离单跑必过、`session list` 零残留，定性为真机 headless 启动时序脆弱性，建议强模型下轮加宽就绪轮询窗口），且计数出现 `273` 与收集 `275` 不一致，清除 `tests/__pycache__` 过期字节码后两种模式计数稳定 275（runbook 期望的 `273` 为 09:45 旧树记录，当前工作树净增 2 项离线测试）；
+     - ③ 无客户端仿真 `LCEDA_PRO_EXE=C:\nonexistent\lceda.exe python -m pytest -q -rs` → **`266 passed, 9 skipped, 0 failed`**（Exit 0；9 项 skip = doctor 2 + CLI 管道 1 + 端到端 3 + `format validate`/`verify` 3，与 `ACCEPTANCE.md` §三拆分逐项一致；总数 275 = 266 + 9）；
+     - ④ `.\cases\case04_fault_injection\run.ps1` → **`All Case 04 assertions PASSED!`**（`CASE04_EXIT=0`；Fault 1~3 Exit `2` + 零脏文件、L2 暂停 Exit `3` → `--resolve` Exit `0`）；
+     - ⑤ `lceda-pro session list --json` → **`total=14, non_closed=0`**（100% `closed`，零僵尸会话）。
+  6. **【Step 6 · 状态机与合规确认】**：顶部执行锁已改为 `status = WAITING_STRONG_REVIEW`、`last_updated_by = WeakModel`、`last_updated_at = 2026-12-30 11:03`；**确认未执行 `git commit` / `git push`，未标 `ALL_DONE`**（`glm-4-plus`/`gemini-2.5-pro` 订阅验证与演示视频仍缺，O-1/O-3 为 FAIL 待强模型整改后补测）；`.env.bench` 已删除，密钥零落盘。
+  - **留给强模型五审的整改清单（弱模型本轮按红线禁改源码，仅留证）**：
+    1. `src/pinseal/ingest/llm_client.py:280-292`：`json_schema → json_object` 降级需对「含 response_format/json_schema 字样的 400 不可重试错误」同样生效（deepseek 中转 0/3 的直接根因；已实测 `json_object` 可用）；
+    2. `src/pinseal/security.py`：脱敏管线增加中转域名模式（本轮 524 错误文本携带域名入产物，已事后手术脱敏）；
+    3. `tests/test_lceda_cli_validate.py` headless DRC 用例：加宽就绪轮询窗口或增加环境抖动重试（当日全量 3 次中失败 2 次，隔离必过）；
+    4. `pdf_locator`/提取预算：单芯片 3 次调用合计 input tokens `41,357` 超出 §6.1 `30,000/芯片` 门槛，需强模型裁决口径（单调用 vs 每芯片合计）并收敛预算；
+    5. 中转基础设施（大 prompt 稳定超时/CF 524）非代码可解，建议与用户确认更稳的接入方式后再补测 `STM32G431`/`ESP32-S3` 两案例。
+  - **【并行强模型改动脉冲观察（弱模型如实记录，2026-12-30 10:47 本地）】**：弱模型门禁执行期间检测到工作树被并行强模型会话修改——`src/pinseal/security.py` 新增 `collect_env_relay_hosts()` 中转域名脱敏（含官方厂商域名白名单，对应上述建议 #2）、`src/pinseal/ingest/llm_client.py` 引入 `rf_mode`（`json_schema`/`json_object`/`none`）分级降级（对应建议 #1 的 response_format 修复）、`tests/test_pdf_locator.py` 净增 78 行（+2 离线测试，使收集总数 273→275，与本回报门禁小节的计数变迁完全吻合）；强模型并将弱模型第 2 轮产物预存为 `matrix_results.attempt2_before_rf_fix.json` / `matrix_summary.attempt2_before_rf_fix.md` / `probe_results.attempt2_before_rf_fix.json`（疑为 rf 修复后重跑矩阵前的留档）。弱模型门禁 #4/#5（本机全量 `275 passed` ×2、无客户端 `266+9`）与补跑 `ruff check`（`All checks passed!`，`RUFF_EXIT=0`）均已在改动后的树上实测通过；上述整改清单中 #1/#2 由强模型自行落地部分以五审复核为准。
+- **强模型接手第 3 轮实测收口与五审记录（2026-12-30 10:45–11:11）**：
+  1. **【两项高优先缺陷已落地并验证】**：
+     - 对应弱模型建议 #1：`src/pinseal/ingest/llm_client.py` 新增 `_is_response_format_unsupported()`，修复 HTTP `400/422` 被 `_is_retriable()` 截断导致降级死代码的 Bug，实现 `json_schema → json_object → none` 三级平滑降级与客户端能力缓存（401/403/404 与无关 400 仍立即失败）；
+     - 对应弱模型建议 #2：`src/pinseal/security.py` 新增 `collect_env_relay_hosts()` 自动脱敏非官方 `*_BASE_URL` 域名与根域为 `[REDACTED_RELAY_DOMAIN]`；
+     - `tests/test_pdf_locator.py` 补齐 2 项回归单测，总测试数升至 **275** 项。
+  2. **【第 3 轮真实原厂 PDF 矩阵实测（`2026-12-30T03:07:24Z`，第 1/2 轮均完整备份）】**：
+     - 前置探针 [`probe_results.json`](./benchmarks/results/probe_results.json)：`gpt-6.3-astra` ✅、`deepseek-v4.1-flash-1214-cheap` ✅；
+     - 离线确定性基线：`7/7 passed`（Case 1–3 耗时 `2.72–3.09 s`，120 页合成手册 `1407 tokens / 548 ms`）；
+     - **`deepseek-v4.1-flash-1214-cheap`**（中转）：**3/3 完整跑完**（彻底消除 400 报错）——STM32（198p）`87.5%` / `104.29s` / `33,078` prompt tokens / 通道 B `1.0`；ESP32-S3（87p）`92.98%` / `125.07s` / `32,872` prompt tokens / 通道 B `1.0`；BQ25895（65p）`64.0%` / `151.63s` / `26,142` prompt tokens / 通道 B `0.96`；综合引脚匹配 **`81.49%`**（差值全为同名电源/复用脚未加 `_1/_2` 后缀与 `EP`/`25` 写法差异），尺寸误差 `0.2–1.0 mm`，**全部被 L1 100% 拦截（`false_pass_count = 0`）**；
+     - **`gpt-6.3-astra`**（中转）：BQ25895 `74.13s` 跑完（`60.0%`、误差 `0.3 mm`、L1 `100.0%`、`false_pass_count = 0`）；STM32 / ESP32 持续撞中转站 Cloudflare `524`（120s 上游强断，域名自动脱敏为 `[REDACTED_RELAY_DOMAIN]`）；
+     - 零泄露扫描：`benchmarks/results/` 全目录（含 `raw_runs/` 与全部备份）**`RESULTS_LEAK_HITS: []`**。
+  3. **【全量门禁与文档同步确认】**：
+     - `ruff check`：`All checks passed!`；本机完整 `pytest -q`：**`275 passed, 0 failed, 0 skipped`（`76.10s`）**；无客户端仿真：**`266 passed, 9 skipped, 0 failed`**；`case04/run.ps1`：PASS；`lceda-pro session list`：`non_closed = 0`；
+     - `ACCEPTANCE.md`（§一/§二/§三/§四）与 `README.md`（§十一/§十二/§十三）已同步为第 3 轮真实实测结果，未达标项如实标 `PARTIAL`/`FAIL`；
+     - 已按用户 2026-12-30 确认，将 GLM / Gemini 待补订阅槽位模型名同步为 **`glm-5.3-flash`** / **`gemini-neon`**（覆盖 `models.example.yaml`、`models.yaml`、`run_matrix.py`、`frozen_protocol.json`、`matrix_results.json`、`matrix_summary.md`、`ACCEPTANCE.md`、`README.md`），并经用户明确授权执行本批整改与实测归档的 `git commit` + `push`（仍未标 `ALL_DONE`，待补齐 `glm-5.3-flash` / `gemini-neon` 订阅验证与演示视频链接）。

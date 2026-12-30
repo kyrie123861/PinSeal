@@ -1,0 +1,26 @@
+{
+  "probes": [
+    {
+      "name": "gpt-6.3-astra",
+      "vendor": "OpenAI（GPT，中转）",
+      "requested_model": "gpt-6.3-astra",
+      "base_url_source": "env:OPENAI_BASE_URL",
+      "access": "relay",
+      "response_model": "gpt-6.3-astra",
+      "match": true,
+      "error": ""
+    },
+    {
+      "name": "deepseek-v4.1-flash-1214-cheap",
+      "vendor": "DeepSeek（深度求索，中转）",
+      "requested_model": "deepseek-v4.1-flash-1214-cheap",
+      "base_url_source": "env:DEEPSEEK_BASE_URL",
+      "access": "relay",
+      "response_model": "deepseek-v4.1-flash-1214-cheap",
+      "match": true,
+      "error": ""
+    }
+  ],
+  "rule": "requested==returned 或 returned=requested+版本后缀",
+  "probed_at_utc": "2026-12-30T02:51:16Z"
+}

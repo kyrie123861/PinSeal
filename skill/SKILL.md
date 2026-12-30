@@ -9,7 +9,7 @@ description: "PinSeal（芯印）：复杂芯片 Datasheet 零容错建库（符
 
 ## 1. 触发场景
 
-- 从原厂芯片 Datasheet PDF（STM32 / ESP32 / TI PMIC 等 24–144 脚芯片）提取引脚表、封装机械尺寸与硬件设计规则；
+- 从原厂芯片 Datasheet PDF（STM32 / ESP32 / TI PMIC 等 24–57 脚完整案例芯片；符号拆分单测覆盖至 144 脚）提取引脚表、封装机械尺寸与硬件设计规则；
 - 按 IPC-7351B / IPC-7525 计算高精度 SMD 焊盘、QFN 散热盘分块钢网与嘉立创 2/4/6 层工艺感知散热过孔；
 - 将原厂规则按诚实三档写入嘉立创 EDA 4.1.140 `.eprj3` 工程并执行 `lceda-pro format validate` + `pinseal verify` 复核；
 - 产出单文件零外链交互式 SVG/HTML 审查看板（`audit_report.html`）。
@@ -47,8 +47,10 @@ python -m pinseal doctor
 - **`Exit Code 0`（PASS）**：已生成 `.eprj3` 工程、`rules_manifest.json`、`verification_report.json` 与 `audit_report.html`。
 - **`Exit Code 2`（L1 硬熔断 · 不可绕过）**：触发缺脚/重脚（`V1`/`V2`）、电源/地或原厂真值冲突（`V3_POWER_OR_TRUTH_CONFLICT`）、规则引用未知引脚（`V3_RULE_PIN_UNKNOWN`）、封装尺寸矛盾（`V4`）或阻焊桥 `< 0.10 mm` / 钢网面积比 `< 0.66`（`V5`）。
   - **护卫红线**：此时目标目录**绝不存在任何 `.eprj3`/`.esch2`/`.epcb2`/`.ecfg` 工程文件**；**严禁**手工改代码跳过熔断或直接拼装 `.eprj3`！必须打开 `<out_dir>/audit_report.html` 与 `verification_report.json` 定位 PDF 原文页码并修正源数据后重跑。
-- **`Exit Code 3`（L2 软熔断 · 人工签字放行）**：普通 IO 引脚在异构双通道间存在拼写/别名差异（`V3_IO_NAME_DIFF`）。
-  - 查看 `<out_dir>/pending_review.json` 与黄牌 `audit_report.html`，由工程师核对 PDF 原文后填写非空 `chosen_value` 与 `reviewer_note`（空白 `chosen_value` 绝不会被放行），然后执行：
+- **`Exit Code 3`（L2 软熔断 · 人工签字放行）**：
+  - **普通 IO 引脚名差异**（`V3_IO_NAME_DIFF`）：查看 `<out_dir>/pending_review.json` 与黄牌 `audit_report.html`，从双通道 `candidates` 白名单选取非空 `chosen_value` 并填写 `reviewer_note`（若双通道皆错确需第三值，须显式 `"allow_custom": true` + 非空 `reviewer_note`，且禁止电源/地保留名与非法字符，改名后会重跑一轮 `cross_check` 复验）；
+  - **通道 B 覆盖率不足**（`V3_CHANNEL_B_DEGRADED`）：受门禁模式（`ground_truth`/`cross_model`/`deterministic_table`/`single_channel_unverified`）逐脚覆盖率 `< 100%` 时触发，绝不静默通过；仅当 `chosen_value` 精确填写 `"ACK_CHANNEL_B_DEGRADED"`（禁止 `allow_custom`）后方可放行 `Exit 0`，且报告永久保留 `channel_b_degraded=true` 与覆盖率警示；
+  - 填妥后执行：
     ```bash
     python -m pinseal build-from-ir --ir <spec_ir.json> --truth <truth.json> \
       --resolve <adjudications.json> --out <out_dir>

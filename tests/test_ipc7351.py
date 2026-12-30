@@ -173,3 +173,93 @@ def test_pads_on_0_01mm_grid():
     for pad in fp.pads:
         for v in (pad.center_x_mm, pad.center_y_mm, pad.width_mm, pad.height_mm):
             assert abs(v * 100 - round(v * 100)) < 1e-6
+
+
+def test_htssop16_hand_calc_and_footprint_geometry():
+    """四审 #9：HTSSOP-16 (pitch=0.65mm > 0.625, gullwing_gt_0.625 B档, 带 EPAD) 独立手算回归。"""
+    pkg = PackageDimsIR(
+        package_name="HTSSOP-16_4.4x5.0mm_P0.65mm",
+        family="HTSSOP",
+        pin_count=16,
+        has_exposed_pad=True,
+        epad_pin_number="17",
+        pitch_mm=0.65,
+        body_x=dim(4.3, 4.4, 4.5),
+        body_y=dim(4.9, 5.0, 5.1),
+        span_x=dim(6.2, 6.4, 6.6),
+        span_y=dim(4.9, 5.0, 5.1),
+        lead_width=dim(0.19, 0.24, 0.30),
+        lead_length=dim(0.45, 0.60, 0.75),
+        epad_x=dim(2.9, 3.0, 3.1),
+        epad_y=dim(2.9, 3.0, 3.1),
+        pins_per_side=(8, 0, 8, 0),
+        density_level="B",
+        evidence_page=1,
+    )
+    jv = jdec_values(pkg)
+    assert jv.key == "gullwing_gt_0.625"
+    ax = solve_axis(pkg.span_x, pkg.lead_length, pkg.lead_width, jv,
+                    FAB_TOLERANCE_MM, PLACEMENT_TOLERANCE_MM)
+    exp_z = 6.2 + 2 * 0.35 + math.sqrt(0.4**2 + 0.1**2 + 0.05**2)
+    exp_g = (6.6 - 2 * 0.45) - 2 * 0.35 - math.sqrt(1.0**2 + 0.1**2 + 0.05**2)
+    exp_x = 0.19 + 2 * 0.03 + math.sqrt(0.11**2 + 0.1**2 + 0.05**2)
+    assert ax.z_max_mm == pytest.approx(exp_z, abs=RSS_ABS)
+    assert ax.g_min_mm == pytest.approx(exp_g, abs=RSS_ABS)
+    assert ax.x_max_mm == pytest.approx(exp_x, abs=RSS_ABS)
+    assert ax.pad_len_mm == pytest.approx((exp_z - exp_g) / 2, abs=RSS_ABS)
+
+    fp = solve_footprint(pkg)
+    pads = {p.number: p for p in fp.pads}
+    assert len(pads) == 17
+    assert abs(pads["1"].width_mm - ax.pad_len_mm) <= GRID_ABS
+    assert abs(pads["1"].height_mm - ax.x_max_mm) <= GRID_ABS
+    assert pads["1"].center_x_mm < 0 and pads["1"].center_y_mm > 0
+    assert pads["9"].center_x_mm > 0 and pads["9"].center_y_mm < 0
+    assert pads["17"].is_exposed_pad is True
+    assert pads["17"].width_mm == pytest.approx(3.0, abs=GRID_ABS)
+    assert pads["17"].height_mm == pytest.approx(3.0, abs=GRID_ABS)
+
+
+def test_dfn10_hand_calc_and_footprint_geometry():
+    """四审 #9：DFN-10 (pitch=0.50mm, nolead B档, 双边引脚+长方形 EPAD) 独立手算回归。"""
+    pkg = PackageDimsIR(
+        package_name="DFN-10_3x3mm_P0.5mm",
+        family="DFN",
+        pin_count=10,
+        has_exposed_pad=True,
+        epad_pin_number="11",
+        pitch_mm=0.50,
+        body_x=dim(2.9, 3.0, 3.1),
+        body_y=dim(2.9, 3.0, 3.1),
+        span_x=dim(2.9, 3.0, 3.1),
+        span_y=dim(2.9, 3.0, 3.1),
+        lead_width=dim(0.20, 0.25, 0.30),
+        lead_length=dim(0.30, 0.40, 0.50),
+        epad_x=dim(1.5, 1.6, 1.7),
+        epad_y=dim(2.2, 2.3, 2.4),
+        pins_per_side=(5, 0, 5, 0),
+        density_level="B",
+        evidence_page=1,
+    )
+    jv = jdec_values(pkg)
+    assert jv.key == "nolead"
+    ax = solve_axis(pkg.span_x, pkg.lead_length, pkg.lead_width, jv,
+                    FAB_TOLERANCE_MM, PLACEMENT_TOLERANCE_MM)
+    exp_z = 2.9 + 2 * 0.30 + math.sqrt(0.2**2 + 0.1**2 + 0.05**2)
+    exp_g = (3.1 - 2 * 0.30) - math.sqrt(0.6**2 + 0.1**2 + 0.05**2)
+    exp_x = 0.20 + 2 * (-0.04) + math.sqrt(0.1**2 + 0.1**2 + 0.05**2)
+    assert ax.z_max_mm == pytest.approx(exp_z, abs=RSS_ABS)
+    assert ax.g_min_mm == pytest.approx(exp_g, abs=RSS_ABS)
+    assert ax.x_max_mm == pytest.approx(exp_x, abs=RSS_ABS)
+    assert ax.pad_len_mm == pytest.approx((exp_z - exp_g) / 2, abs=RSS_ABS)
+
+    fp = solve_footprint(pkg)
+    pads = {p.number: p for p in fp.pads}
+    assert len(pads) == 11
+    assert abs(pads["1"].width_mm - ax.pad_len_mm) <= GRID_ABS
+    assert abs(pads["1"].height_mm - ax.x_max_mm) <= GRID_ABS
+    assert pads["1"].center_x_mm < 0 and pads["1"].center_y_mm > 0
+    assert pads["6"].center_x_mm > 0 and pads["6"].center_y_mm < 0
+    assert pads["11"].is_exposed_pad is True
+    assert pads["11"].width_mm == pytest.approx(1.6, abs=GRID_ABS)
+    assert pads["11"].height_mm == pytest.approx(2.3, abs=GRID_ABS)

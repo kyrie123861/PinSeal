@@ -56,6 +56,25 @@ def _is_retriable(exc: Exception) -> bool:
         return True  # 无状态码的 APIError（SDK 兼容层）保守重试
     return isinstance(exc, RuntimeError)
 
+
+_RF_UNSUPPORTED_HINTS = ("response_format", "json_schema", "json_object", "structured output")
+
+
+def _is_response_format_unsupported(exc: Exception) -> bool:
+    """识别中转/厂商对 ``response_format``（``json_schema`` / ``json_object``）的不支持报错。
+
+    实测（2026-12-30 中转 DeepSeek）：OpenAI SDK 抛出 ``BadRequestError(400)``，原先因
+    ``_is_retriable`` 先于降级分支拦截 400 导致 ``json_schema -> json_object`` 降级死代码。
+    本函数仅对 400/422（或非 APIError 测试桩）且消息明确提及 response_format/json_schema/
+    json_object 时返回 True，401/403/404 与无关 400 仍立即失败不重试。
+    """
+    if isinstance(exc, APIError):
+        status = getattr(exc, "status_code", None)
+        if isinstance(status, int) and status not in (400, 422):
+            return False
+    msg = str(exc).lower()
+    return any(hint in msg for hint in _RF_UNSUPPORTED_HINTS)
+
 DEFAULT_MODEL = "gpt-4o-mini"
 DEFAULT_MAX_PROMPT_CHARS = 120_000  # 防止把 200 页 PDF 全文塞进单次 Prompt
 
@@ -119,6 +138,7 @@ class LLMResponse:
     content: str
     parsed_json: dict[str, Any] | list[Any]
     metrics: LLMCallMetrics
+    response_model: str = ""  # 服务端返回的模型标识（探针核对配置一致性用）
 
 
 def _strip_code_fence(text: str) -> str:
@@ -171,6 +191,9 @@ class OpenAICompatibleClient:
         self._max_prompt_chars = max_prompt_chars
         self._sdk = sdk_client
         self.usage_history: list[LLMCallMetrics] = []
+        # 缓存当前客户端已协商的 response_format 能力等级（json_schema -> json_object -> none），
+        # 同一客户端后续调用直接沿用已降级模式，避免每次都多打一轮 400 往返。
+        self._rf_capability: str = "json_schema"
 
     def _get_sdk(self) -> Any:
         if self._sdk is None:
@@ -233,16 +256,23 @@ class OpenAICompatibleClient:
 
         sdk = self._get_sdk()
         last_error: Exception | None = None
-        use_json_schema = json_schema is not None
+        if json_schema is not None:
+            rf_mode = self._rf_capability
+        else:
+            rf_mode = "none" if self._rf_capability == "none" else "json_object"
+        max_attempts = max(1, self.config.max_retries)
+        non_downgrade_failures = 0
+        attempts_used = 0
         t0 = time.perf_counter()
 
-        for attempt in range(1, max(1, self.config.max_retries) + 1):
+        while non_downgrade_failures < max_attempts:
+            attempts_used += 1
             req_kwargs: dict[str, Any] = {
                 "model": self.config.model,
                 "messages": messages,
                 "temperature": self.config.temperature,
             }
-            if use_json_schema and json_schema is not None:
+            if rf_mode == "json_schema" and json_schema is not None:
                 req_kwargs["response_format"] = {
                     "type": "json_schema",
                     "json_schema": {
@@ -251,8 +281,9 @@ class OpenAICompatibleClient:
                         "strict": False,
                     },
                 }
-            else:
+            elif rf_mode == "json_object":
                 req_kwargs["response_format"] = {"type": "json_object"}
+            # rf_mode == "none" 时省略 response_format，由提示词 + _extract_json_payload + Pydantic 校验兜底
 
             try:
                 completion = sdk.chat.completions.create(**req_kwargs)
@@ -269,14 +300,25 @@ class OpenAICompatibleClient:
                     completion_tokens=comp_tok,
                     total_tokens=total_tok,
                     elapsed_ms=elapsed_ms,
-                    attempts=attempt,
+                    attempts=attempts_used,
                     task_label=task_label,
                 )
                 self.usage_history.append(metrics)
-                return LLMResponse(content=raw_content, parsed_json=parsed, metrics=metrics)
+                resp_model = str(getattr(completion, "model", "") or "")
+                return LLMResponse(content=raw_content, parsed_json=parsed,
+                                   metrics=metrics, response_model=resp_model)
             except Exception as exc:
+                # 优先检查 response_format 不支持（含真实 400 BadRequestError）：三级平滑降级
+                # json_schema -> json_object -> none，并记忆到客户端实例，不消耗常规失败配额。
+                if _is_response_format_unsupported(exc) and rf_mode != "none":
+                    next_mode = "json_object" if rf_mode == "json_schema" else "none"
+                    rf_mode = next_mode
+                    self._rf_capability = next_mode
+                    last_error = exc
+                    continue
+
                 if not _is_retriable(exc):
-                    # 三审加固：401/403/404 等不可重试错误立即失败（消息先脱敏，防上游回显密钥）
+                    # 三审加固：401/403/404 与无关 400 等不可重试错误立即失败（消息先脱敏，防上游回显密钥）
                     raise RuntimeError(
                         redact_text(
                             f"LLM 调用失败（不可重试错误，model={self.config.model}）: {exc}",
@@ -284,18 +326,16 @@ class OpenAICompatibleClient:
                         )
                     ) from exc
                 last_error = exc
-                # 部分兼容厂商不支持 response_format=json_schema，首轮失败时降级 json_object
-                if use_json_schema and "response_format" in str(exc).lower():
-                    use_json_schema = False
-                if attempt < self.config.max_retries:
-                    delay = self.config.retry_base_delay_s * (2 ** (attempt - 1))
+                non_downgrade_failures += 1
+                if non_downgrade_failures < max_attempts:
+                    delay = self.config.retry_base_delay_s * (2 ** (non_downgrade_failures - 1))
                     if delay > 0:
                         time.sleep(delay)
 
         raise RuntimeError(
             redact_text(
                 f"LLM 调用失败（model={self.config.model}, "
-                f"attempts={self.config.max_retries}）: {last_error}",
+                f"attempts={attempts_used}）: {last_error}",
                 extra_secrets=[self.config.api_key],
             )
         ) from last_error

@@ -18,6 +18,7 @@ import os
 import re
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 # 静态正则兜底（顺序无关，均独立匹配）
 REDACT_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
@@ -41,6 +42,18 @@ REDACT_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
 )
 
 _ENV_SECRET_NAME_RE = re.compile(r"(?i)(API_KEY|SECRET|TOKEN|PASSWORD)$")
+_ENV_BASE_URL_NAME_RE = re.compile(r"(?i)_BASE_URL$")
+# 官方公开端点域名白名单（不视为私有中转站，无需脱敏）
+_OFFICIAL_VENDOR_HOSTS = frozenset({
+    "api.openai.com",
+    "api.deepseek.com",
+    "open.bigmodel.cn",
+    "generativelanguage.googleapis.com",
+    "dashscope.aliyuncs.com",
+    "ark.cn-beijing.volces.com",
+    "localhost",
+    "127.0.0.1",
+})
 
 
 def collect_env_secrets() -> list[str]:
@@ -52,8 +65,31 @@ def collect_env_secrets() -> list[str]:
     return secrets
 
 
+def collect_env_relay_hosts() -> list[str]:
+    """收集当前进程 ``*_BASE_URL`` 环境变量中的非官方中转域名与根域（防 Cloudflare 报错回显）。"""
+    hosts: list[str] = []
+    for k, v in os.environ.items():
+        if not _ENV_BASE_URL_NAME_RE.search(k):
+            continue
+        raw = v.strip()
+        if not raw:
+            continue
+        parsed = urlparse(raw if "://" in raw else f"https://{raw}")
+        host = (parsed.hostname or "").strip().lower()
+        if not host or host in _OFFICIAL_VENDOR_HOSTS:
+            continue
+        hosts.append(host)
+        parts = host.split(".")
+        # 同步脱敏二级根域（如 Cloudflare 524 错误体 zone 字段只回显 root domain）
+        if len(parts) >= 3:
+            root_domain = ".".join(parts[-2:])
+            if len(root_domain) >= 5 and root_domain not in _OFFICIAL_VENDOR_HOSTS:
+                hosts.append(root_domain)
+    return sorted(set(hosts), key=len, reverse=True)
+
+
 def redact_text(text: str, extra_secrets: list[str] | None = None) -> str:
-    """对任意文本执行密钥与用户目录隐私路径脱敏（三审 H3a 全仓统一入口）。"""
+    """对任意文本执行密钥、中转域名与用户目录隐私路径脱敏（全仓统一入口）。"""
     cleaned = text
     # 1. 本机用户主目录（双形态，长串优先替换防部分前缀残留）
     home = Path.home()
@@ -66,7 +102,10 @@ def redact_text(text: str, extra_secrets: list[str] | None = None) -> str:
         candidates.extend(s.strip() for s in extra_secrets if s and len(s.strip()) >= 6)
     for secret in sorted(set(candidates), key=len, reverse=True):
         cleaned = cleaned.replace(secret, "[REDACTED]")
-    # 3. 正则兜底
+    # 3. 私有中转站域名自动脱敏（防 524/httpx 错误体泄露中转站地址）
+    for host in collect_env_relay_hosts():
+        cleaned = re.sub(re.escape(host), "[REDACTED_RELAY_DOMAIN]", cleaned, flags=re.IGNORECASE)
+    # 4. 正则兜底
     for pattern, repl in REDACT_PATTERNS:
         cleaned = pattern.sub(repl, cleaned)
     return cleaned

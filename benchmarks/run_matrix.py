@@ -21,6 +21,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -104,6 +105,32 @@ def _count_dirty_eda_files(directory: Path) -> int:
     )
 
 
+def _file_sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _git_head() -> str:
+    """当前代码版本（协议冻结块用；git 不可用时如实写 unknown）。"""
+    try:
+        import subprocess
+        out = subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"],
+            capture_output=True, text=True, encoding="utf-8", check=True, timeout=10,
+        )
+        return out.stdout.strip() or "unknown"
+    except Exception:  # noqa: BLE001
+        return "unknown"
+
+
+def _pdf_page_count(path: Path) -> int:
+    with fitz.open(path) as doc:
+        return len(doc)
+
+
 # ---------------------------------------------------------------- 数据结构
 
 
@@ -116,6 +143,19 @@ class ModelEntry:
     api_key_env: str = "PINSEAL_API_KEY"
     temperature: float = 0.0
     enabled: bool = True
+    # 用户定版（2026-12-30）：GPT/DeepSeek 走中转（base_url/Key 全部来自环境变量），
+    # Gemini/GLM 账号订阅单独验证（本轮矩阵不跑，报告标注"订阅单独验证，待补"）。
+    base_url_env: str | None = None  # base_url 也可从环境变量读取（中转场景，严禁写入配置文件）
+    access: str = "official"  # official | relay（中转）
+    note: str = ""
+
+    def resolved_base_url(self) -> str | None:
+        """base_url 解析顺序：配置显式值 → 环境变量（base_url_env）→ None。"""
+        if self.base_url:
+            return self.base_url
+        if self.base_url_env:
+            return os.environ.get(self.base_url_env, "").strip() or None
+        return None
 
 
 @dataclass
@@ -126,6 +166,11 @@ class PdfBenchmarkCase:
     pdf_path: Path
     expected_ir: ChipSpecIR
     truth_path: Path | None = None
+    pdf_source: str = "real_datasheet"  # real_datasheet | synthetic_smoke
+    pdf_sha256: str = ""
+    pdf_total_pages: int = 0
+    source_url: str = ""  # 原厂官方下载链接（真实 PDF 必填，记录溯源）
+    document_version: str = ""  # 手册版本/文档号（如 DS12589 Rev 6 / v2.2 / SLUSC88J）
 
 
 @dataclass
@@ -160,6 +205,11 @@ class ModelCaseResult:
     prompt_tokens: int
     completion_tokens: int
     total_tokens: int
+    pdf_source: str = "real_datasheet"
+    pdf_sha256: str = ""
+    pdf_total_pages: int = 0
+    channel_b_mode: str = ""  # 四审 #7：通道 B 模式逐案例落盘
+    channel_b_coverage: float | None = None  # 四审 #7：通道 B 引脚覆盖率（逐案例）
     error_codes: list[str] = field(default_factory=list)
     root_cause_category: str = "NONE"
     detail: str = ""
@@ -170,11 +220,14 @@ class ModelSummary:
     name: str
     vendor: str
     model: str
-    status: str  # EVALUATED | SKIPPED_NO_API_KEY | DISABLED
+    status: str  # EVALUATED | SKIPPED_NO_API_KEY | DISABLED | PENDING_SUBSCRIPTION | PROBE_MISMATCH
+    access: str = "official"  # official | relay（中转）
+    note: str = ""
     pin_accuracy_pct: float | None = None
     pkg_max_dim_error_mm: float | None = None
     rule_recall_pct: float | None = None
     l1_fault_interception_pct: float | None = None
+    channel_b_coverage_pct: float | None = None  # 四审 #7：逐模型展示（取各案例最低覆盖率）
     lceda_validate_pass_pct: float | None = None
     false_pass_count: int = 0  # 三审 H3b：幻觉逃逸 L1 判 PASSED 的案例数（诚实披露）
     avg_elapsed_s: float | None = None
@@ -648,8 +701,91 @@ def load_models_config(config_path: Path) -> tuple[dict[str, Any], list[ModelEnt
             api_key_env=str(item.get("api_key_env", "PINSEAL_API_KEY")),
             temperature=float(item.get("temperature", 0.0)),
             enabled=bool(item.get("enabled", True)),
+            base_url_env=item.get("base_url_env") or None,
+            access=str(item.get("access", "official")),
+            note=str(item.get("note", "")),
         ))
     return bench_cfg, entries
+
+
+# ---------------------------------------------------------------- 模型标识探针（用户定版流程 #5）
+# 开跑前先向每家发探针请求，核对服务端返回模型标识与配置一致；不一致立即停下汇报，
+# 不许继续跑（严禁中转偷换模型冒充评测对象）。
+
+
+def _model_identity_matches(requested: str, returned: str) -> bool:
+    """中转常见两种合法回显：精确一致，或「配置名 + 分隔符 + 版本后缀」（gpt-4o-2024xx / xx-v3）。
+
+    版本后缀首段必须是版本形态（20xx 年份 / v+数字 / 纯数字），杜绝把
+    ``gpt-4o-mini`` 这类**不同模型**误判成版本后缀。大小写不敏感；其余一律判不一致
+    （探针失败 → 立即停跑汇报）。
+    """
+    req = requested.strip().lower()
+    ret = returned.strip().lower()
+    if not ret:
+        return False
+    if req == ret:
+        return True
+    if not (ret.startswith(req) and len(ret) > len(req) and ret[len(req)] in "-_.:"):
+        return False
+    suffix = ret[len(req) + 1:]
+    return bool(re.match(r"^(?:20\d{2}(?:-\d{2}(?:-\d{2})?)?|v\d[\w.]*|\d[\w.]*)", suffix))
+
+
+def probe_model_identity(
+    entry: ModelEntry,
+    *,
+    client_factory: Callable[[ModelEntry], OpenAICompatibleClient] | None = None,
+    timeout_seconds: float = 120.0,
+    max_retries: int = 2,
+    extra_secrets: list[str] | None = None,
+) -> dict[str, Any]:
+    """向单个模型发送最小探针请求并核对返回模型标识（零业务数据、零密钥落盘）。"""
+    result: dict[str, Any] = {
+        "name": entry.name,
+        "vendor": entry.vendor,
+        "requested_model": entry.model,
+        "base_url_source": ("config" if entry.base_url
+                            else ("env:" + entry.base_url_env if entry.base_url_env else "default")),
+        "access": entry.access,
+        "response_model": "",
+        "match": False,
+        "error": "",
+    }
+    try:
+        if client_factory is not None:
+            client = client_factory(entry)
+        else:
+            api_key = os.environ.get(entry.api_key_env, "").strip()
+            if not api_key:
+                result["error"] = f"环境变量 {entry.api_key_env} 未配置"
+                return result
+            cfg = LLMConfig(
+                api_key=api_key,
+                model=entry.model,
+                base_url=entry.resolved_base_url(),
+                timeout_seconds=timeout_seconds,
+                max_retries=max_retries,
+                temperature=entry.temperature,
+            )
+            client = OpenAICompatibleClient(cfg)
+        resp = client.complete_json(
+            "You are a model identity probe. Reply with JSON only.",
+            'Return JSON {"ok": true}. Do not call any tools.',
+            schema_name="PinsealModelProbe",
+            task_label="probe_model_identity",
+        )
+        result["response_model"] = resp.response_model
+        result["match"] = _model_identity_matches(entry.model, resp.response_model)
+        if not result["match"]:
+            result["error"] = (
+                f"返回模型标识 \"{resp.response_model}\" 与配置 \"{entry.model}\" 不一致——"
+                "按用户规程立即停跑汇报，不许继续"
+            )
+    except Exception as exc:  # noqa: BLE001
+        safe = redact_secrets(f"{type(exc).__name__}: {exc}", extra_secrets)
+        result["error"] = safe
+    return result
 
 
 def _compute_pin_accuracy(extracted: ChipSpecIR, expected: ChipSpecIR) -> float:
@@ -771,9 +907,61 @@ def _classify_root_cause(exit_code: int, error_codes: list[str], exc: Exception 
         return "PACKAGE_OR_IPC_VIOLATION_L1"
     if "V3_RULE_PIN_UNKNOWN" in code_set:
         return "RULE_UNKNOWN_PIN_L1"
+    if "V3_CHANNEL_B_DEGRADED" in code_set:
+        # 四审 #7：通道 B 覆盖率不足 → L2（真实双通道未达标，绝不静默通过）
+        return "CHANNEL_B_DEGRADED_L2"
     if exit_code == 3 or "V3_IO_NAME_DIFF" in code_set:
         return "IO_ALIAS_DIFF_L2"
     return "OTHER_HALT"
+
+
+def _write_raw_run_record(
+    raw_runs_dir: Path | None,
+    entry: ModelEntry,
+    case_id: str,
+    *,
+    status: str,
+    exit_code: int,
+    extracted_chip: ChipSpecIR | None,
+    report_issues: list[dict],
+    channel_b_mode: str,
+    channel_b_coverage: float | None,
+    ingest_summary: dict,
+    metrics: dict,
+    extra_secrets: list[str] | None,
+    error: str = "",
+) -> None:
+    """用户定版流程 #6：每家每案例的原始运行记录全部落盘（成功与失败都留档，禁止挑选）。
+
+    记录经 ``redact_obj`` 脱敏后写入 ``<raw_runs_dir>/<模型>/<案例>.json``。
+    """
+    if raw_runs_dir is None:
+        return
+    record = {
+        "model_name": entry.name,
+        "vendor": entry.vendor,
+        "requested_model": entry.model,
+        "access": entry.access,
+        "case_id": case_id,
+        "status": status,
+        "exit_code": exit_code,
+        "channel_b_mode": channel_b_mode,
+        "channel_b_coverage": channel_b_coverage,
+        "extracted_chip_ir": extracted_chip.model_dump() if extracted_chip is not None else None,
+        "verification_issues": report_issues,
+        "ingest_summary": ingest_summary,
+        "metrics": metrics,
+        "error": error,
+        "recorded_at_utc": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }
+    safe_dir = raw_runs_dir / _sanitize_component(entry.name)
+    safe_dir.mkdir(parents=True, exist_ok=True)
+    out_path = safe_dir / f"{_sanitize_component(case_id)}.json"
+    safe_record = redact_obj(record, extra_secrets)
+    out_path.write_text(
+        redact_secrets(json.dumps(safe_record, ensure_ascii=False, indent=2), extra_secrets),
+        encoding="utf-8", newline="\n",
+    )
 
 
 def evaluate_model_on_cases(
@@ -787,10 +975,22 @@ def evaluate_model_on_cases(
     max_retries: int = 2,
     extra_secrets: list[str] | None = None,
     repo_root: Path = REPO_ROOT,
+    raw_runs_dir: Path | None = None,
 ) -> ModelSummary:
     """对单个模型运行全部 PDF 评测案例并实测汇总指标与根因。"""
     if not entry.enabled:
-        return ModelSummary(name=entry.name, vendor=entry.vendor, model=entry.model, status="DISABLED")
+        # 用户定版（2026-12-30）：Gemini/GLM 账号订阅单独验证——本轮矩阵不跑，
+        # 报告显式标注"订阅单独验证，待补"，绝不留空装作已测、也绝不用其他模型冒充。
+        status = "PENDING_SUBSCRIPTION" if entry.note else "DISABLED"
+        return ModelSummary(
+            name=entry.name,
+            vendor=entry.vendor,
+            model=entry.model,
+            status=status,
+            access=entry.access,
+            note=entry.note,
+            failure_notes=[entry.note] if entry.note else [],
+        )
 
     secret_list = list(extra_secrets or [])
     if client_factory is not None:
@@ -803,6 +1003,8 @@ def evaluate_model_on_cases(
                 vendor=entry.vendor,
                 model=entry.model,
                 status="SKIPPED_NO_API_KEY",
+                access=entry.access,
+                note=entry.note,
                 failure_notes=[f"环境变量 {entry.api_key_env} 未配置，跳过在线请求（严禁伪造数据）"],
             )
         secret_list.append(api_key)
@@ -835,6 +1037,7 @@ def evaluate_model_on_cases(
             t0 = time.perf_counter()
             before_calls = len(client.usage_history)
             proj_dir = tmp_dir / f"{_sanitize_component(case.case_id)}_out"
+            ingest = None
             try:
                 ingest = extract_chip_spec_from_pdf(
                     case.pdf_path,
@@ -848,7 +1051,10 @@ def evaluate_model_on_cases(
                 )
                 chip = normalize_rule_pin_refs(ingest.chip)
                 fp, extra = _solve_chip_geometry(chip, board_layers=2)
-                report = cross_check(chip, footprint=fp, truth=ingest.truth_table)
+                # 四审 #7：通道 B 模式进 cross_check——覆盖率不足触发 V3_CHANNEL_B_DEGRADED
+                # L2（真实双通道未达标绝不静默 Exit 0），覆盖率数值由报告逐案例落盘。
+                report = cross_check(chip, footprint=fp, truth=ingest.truth_table,
+                                     channel_b_mode=ingest.channel_b_mode)
                 if extra:
                     report.issues.extend(extra)
 
@@ -904,10 +1110,26 @@ def evaluate_model_on_cases(
                     prompt_tokens=p_tok,
                     completion_tokens=c_tok,
                     total_tokens=t_tok,
+                    pdf_source=case.pdf_source,
+                    pdf_sha256=case.pdf_sha256,
+                    pdf_total_pages=case.pdf_total_pages,
+                    channel_b_mode=ingest.channel_b_mode,
+                    channel_b_coverage=report.channel_b_coverage,
                     error_codes=err_codes,
                     root_cause_category=root_cause,
                     detail=detail,
                 ))
+                _write_raw_run_record(
+                    raw_runs_dir, entry, case.case_id, status=status,
+                    exit_code=final_exit_code,
+                    extracted_chip=chip, report_issues=[i.model_dump() for i in report.issues],
+                    channel_b_mode=ingest.channel_b_mode,
+                    channel_b_coverage=report.channel_b_coverage,
+                    ingest_summary=ingest.metrics_summary(),
+                    metrics={"prompt_tokens": p_tok, "completion_tokens": c_tok,
+                             "total_tokens": t_tok, "elapsed_s": elapsed_s},
+                    extra_secrets=secret_list,
+                )
             except Exception as exc:  # noqa: BLE001
                 elapsed_s = round(time.perf_counter() - t0, 4)
                 new_metrics = client.usage_history[before_calls:]
@@ -928,10 +1150,22 @@ def evaluate_model_on_cases(
                     prompt_tokens=p_tok,
                     completion_tokens=c_tok,
                     total_tokens=t_tok,
+                    pdf_source=case.pdf_source,
+                    pdf_sha256=case.pdf_sha256,
+                    pdf_total_pages=case.pdf_total_pages,
+                    channel_b_mode=ingest.channel_b_mode if ingest is not None else "",
                     error_codes=["EXTRACTION_EXCEPTION"],
                     root_cause_category=_classify_root_cause(2, [], exc),
                     detail=safe_err,
                 ))
+                _write_raw_run_record(
+                    raw_runs_dir, entry, case.case_id, status="EXTRACTION_ERROR",
+                    exit_code=2, extracted_chip=None, report_issues=[],
+                    channel_b_mode="", channel_b_coverage=None, ingest_summary={},
+                    metrics={"prompt_tokens": p_tok, "completion_tokens": c_tok,
+                             "total_tokens": t_tok, "elapsed_s": elapsed_s},
+                    extra_secrets=secret_list, error=safe_err,
+                )
 
     # 三审 H3b：单模型 L1 拦截率按真实评测口径——仅统计该模型自身触发的 L1 案例
     # （exit_code == 2 且输出目录 0 脏文件）；未触发任何 L1 时诚实填 None，
@@ -955,16 +1189,21 @@ def evaluate_model_on_cases(
     dim_vals = [r.pkg_max_dim_error_mm for r in results if r.pkg_max_dim_error_mm is not None]
     rule_vals = [r.rule_recall_pct for r in results if r.rule_recall_pct is not None]
     cli_vals = [r.lceda_validate_ok for r in results if r.lceda_validate_ok is not None]
+    # 四审 #7：逐模型通道 B 覆盖率取各案例**最低**值（最保守口径；无覆盖数据填 None）
+    cov_vals = [r.channel_b_coverage for r in results if r.channel_b_coverage is not None]
 
     return ModelSummary(
         name=entry.name,
         vendor=entry.vendor,
         model=entry.model,
         status="EVALUATED",
+        access=entry.access,
+        note=entry.note,
         pin_accuracy_pct=round(sum(pin_vals) / len(pin_vals), 2) if pin_vals else None,
         pkg_max_dim_error_mm=round(max(dim_vals), 4) if dim_vals else None,
         rule_recall_pct=round(sum(rule_vals) / len(rule_vals), 2) if rule_vals else None,
         l1_fault_interception_pct=l1_pct,
+        channel_b_coverage_pct=round(min(cov_vals), 4) if cov_vals else None,
         false_pass_count=false_pass_count,
         lceda_validate_pass_pct=(
             round(100.0 * sum(1 for v in cli_vals if v) / len(cli_vals), 2) if cli_vals else None
@@ -990,6 +1229,7 @@ def render_matrix_markdown(payload: dict[str, Any]) -> str:
     baseline = payload["deterministic_baseline"]
     models: list[dict[str, Any]] = payload.get("llm_matrix", [])
     generated_at = payload["generated_at"]
+    protocol = payload.get("protocol") or {}
 
     lines: list[str] = [
         "# PinSeal（芯印）多厂商大模型横向实测与确定性基线报告",
@@ -998,13 +1238,45 @@ def render_matrix_markdown(payload: dict[str, Any]) -> str:
         f"> 运行模式：`{payload['mode']}`  ",
         f"> 本机 `lceda-pro` CLI 可用：`{baseline['lceda_available']}`",
         "",
+    ]
+
+    if protocol:
+        lines.extend([
+            "## 〇、评测协议（开跑前冻结，不可事后改）",
+            "",
+            f"- 代码版本：`{protocol.get('code_commit', 'unknown')}`",
+            f"- 每家每案例运行次数：**`{protocol.get('runs_per_model_per_case', 1)}` 次（定死）**",
+            f"- 冻结指标：`{', '.join(protocol.get('metrics_frozen', []))}`",
+            f"- 通道 B 覆盖率门槛：`{protocol.get('channel_b_coverage_min', 1.0)}`（逐脚全覆盖才算双通道达标）",
+            f"- 公平性规则：{protocol.get('fairness_rules', '')}",
+            "",
+            "---",
+            "",
+        ])
+
+    probes = payload.get("probe_results") or []
+    if probes:
+        lines.extend([
+            "## 探针核对（开跑前模型标识一致性）",
+            "",
+            "| 模型 | 请求模型名 | 服务端返回 | 一致 | 接入方式 |",
+            "|---|---|---|---|---|",
+        ])
+        for p in probes:
+            lines.append(
+                f"| `{p['name']}` | `{p['requested_model']}` | `{p['response_model'] or '<error>'}` "
+                f"| {'✅' if p['match'] else '❌'} | {p.get('access', 'official')} |"
+            )
+        lines.append("")
+
+    lines.extend([
         "---",
         "",
         "## 一、确定性内核 & 真机 CLI 实测基线（本机 100% 实测）",
         "",
         "| 案例 ID | 型号 / 封装 | 预期/实测 Exit | 引脚准确率 | 钢网覆盖/面积比/宽高比 | 真机 `format validate` | 端到端耗时 (s) | 结论 |",
         "|---|---|---|---:|---|---|---:|---|",
-    ]
+    ])
 
     for c in baseline["cases"]:
         stencil_str = (
@@ -1047,25 +1319,24 @@ def render_matrix_markdown(payload: dict[str, Any]) -> str:
     if not models:
         lines.extend([
             "> **诚实声明**：当前报告由 `--offline-baseline` 离线模式生成，未连接外部大模型 API，**严禁编造任何模型跑分**。",
-            "> 如需执行多厂商真实横向评测，请复制 `benchmarks/models.example.yaml` 为 `benchmarks/models.yaml`（已被 `.gitignore` 屏蔽），",
-            "> 在环境变量中配置对应厂商 API Key（如 `DEEPSEEK_API_KEY` / `DASHSCOPE_API_KEY` / `ZHIPU_API_KEY` / `GEMINI_API_KEY` / `ARK_API_KEY`），然后运行：",
+            "> 如需执行真实横向评测，请复制 `benchmarks/models.example.yaml` 为 `benchmarks/models.yaml`（已被 `.gitignore` 屏蔽），",
+            "> 配置真实原厂 `pdf_cases` 与对应厂商 API Key / 中转环境变量（`OPENAI_BASE_URL` 等），然后运行：",
             "",
             "```powershell",
             "python benchmarks/run_matrix.py --config benchmarks/models.yaml --out benchmarks/results/",
             "```",
             "",
-            "| 厂商 | 模型（待测槽位） | 环境变量 | 状态 |",
-            "|---|---|---|---|",
-            "| DeepSeek（深度求索） | `deepseek-chat` | `DEEPSEEK_API_KEY` | 待配置 Key 后一键复跑 |",
-            "| 阿里云通义千问（Qwen） | `qwen-max` | `DASHSCOPE_API_KEY` | 待配置 Key 后一键复跑 |",
-            "| 智谱 AI（GLM） | `glm-4-plus` | `ZHIPU_API_KEY` | 待配置 Key 后一键复跑 |",
-            "| Google（Gemini） | `gemini-2.5-pro` | `GEMINI_API_KEY` | 待配置 Key 后一键复跑 |",
-            "| 火山方舟（豆包） | `doubao-1-5-pro-32k-250115` | `ARK_API_KEY` | 待配置 Key 后一键复跑 |",
+            "| 厂商 | 模型（待测槽位） | 环境变量 | 接入方式 | 状态 |",
+            "|---|---|---|---|---|",
+            "| 智谱 AI（GLM） | `glm-5.3-flash` | `ZHIPU_API_KEY` | 账号订阅 | 订阅单独验证，待补 |",
+            "| DeepSeek（深度求索） | `deepseek-v4.1-flash-1214-cheap` | `DEEPSEEK_API_KEY` + `DEEPSEEK_BASE_URL` | 官方直连或中转 | 待配置 Key + 真实 PDF 后实跑 |",
+            "| Google（Gemini） | `gemini-neon` | `GEMINI_API_KEY` | 账号订阅 | 订阅单独验证，待补 |",
+            "| OpenAI（GPT） | `gpt-4o` | `OPENAI_API_KEY` + `OPENAI_BASE_URL` | 官方直连或中转 | 待配置 Key + 真实 PDF 后实跑 |",
         ])
     else:
         lines.extend([
-            "| 评测名 | 厂商 | 模型 | 状态 | 引脚准确率 | 尺寸最大误差 (mm) | 规则召回率 | L1 熔断拦截率 | 幻觉漏检(假绿) | CLI 校验通过率 | 平均耗时 (s) | Prompt / Completion Tokens |",
-            "|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|",
+            "| 评测名 | 厂商 | 模型 | 接入方式 | 状态 | 引脚准确率 | 尺寸最大误差 (mm) | 规则召回率 | L1 熔断拦截率 | 通道B覆盖率(最低) | 幻觉漏检(假绿) | CLI 校验通过率 | 平均耗时 (s) | Prompt / Completion Tokens |",
+            "|---|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
         ])
         for m in models:
             tok_str = (
@@ -1074,20 +1345,34 @@ def render_matrix_markdown(payload: dict[str, Any]) -> str:
                 else "—"
             )
             fp_count = m.get("false_pass_count", 0) if m["status"] == "EVALUATED" else "—"
+            access_str = {"relay": "中转", "official": "官方直连"}.get(
+                str(m.get("access", "official")), str(m.get("access", "official")))
+            status_str = str(m["status"])
+            note = str(m.get("note", "") or "")
+            if status_str == "PENDING_SUBSCRIPTION":
+                status_str = f"订阅单独验证，待补（{note}）" if note else "订阅单独验证，待补"
             lines.append(
-                f"| `{m['name']}` | {m['vendor']} | `{m['model']}` | `{m['status']}` "
+                f"| `{m['name']}` | {m['vendor']} | `{m['model']}` | {access_str} | `{status_str}` "
                 f"| {_fmt_opt(m['pin_accuracy_pct'], '%')} | {_fmt_opt(m['pkg_max_dim_error_mm'])} "
                 f"| {_fmt_opt(m['rule_recall_pct'], '%')} | {_fmt_opt(m['l1_fault_interception_pct'], '%')} "
+                f"| {_fmt_opt(m.get('channel_b_coverage_pct'), '')} "
                 f"| {fp_count} | {_fmt_opt(m['lceda_validate_pass_pct'], '%')} "
                 f"| {_fmt_opt(m['avg_elapsed_s'])} | {tok_str} |"
             )
-
-        lines.extend(["", "### 失败 / 熔断案例真实根因记录", ""])
+        lines.extend([
+            "",
+            "> 注：`引脚准确率` 为对照基准 IR 的实测值；`通道B覆盖率(最低)` 为该模型全部案例中",
+            "> 通道 B 逐脚编号覆盖率的最低值（门槛 1.0 逐脚全覆盖；覆盖率不足会触发 L2 软熔断，",
+            "> 详见 `error_codes` 中 `V3_CHANNEL_B_DEGRADED` 与各案例 `channel_b_coverage`）。",
+            "",
+            "### 失败 / 熔断案例真实根因记录",
+            "",
+        ])
         any_notes = False
         for m in models:
-            for note in m.get("failure_notes") or []:
+            for note_line in m.get("failure_notes") or []:
                 any_notes = True
-                lines.append(f"- **`{m['name']}`**（{m['vendor']}）：{note}")
+                lines.append(f"- **`{m['name']}`**（{m['vendor']}）：{note_line}")
         if not any_notes and evaluated:
             lines.append("- 本次全部已评测模型在当前测试集上均零错误通过。")
 
@@ -1103,13 +1388,19 @@ def run_benchmark(
     out_dir: Path,
     config_path: Path | None = None,
     offline_baseline: bool = False,
+    allow_synthetic: bool = False,
     run_lceda_validate: bool = True,
     client_factory: Callable[[ModelEntry], OpenAICompatibleClient] | None = None,
     validate_fn: Callable[[Path, Path | None], tuple[bool | None, int]] | None = None,
     extra_secrets: list[str] | None = None,
     repo_root: Path = REPO_ROOT,
+    skip_probe: bool = False,
 ) -> dict[str, Any]:
-    """执行评测并将脱敏后的 JSON 与 Markdown 写入 ``out_dir``。"""
+    """执行评测并将脱敏后的 JSON 与 Markdown 写入 ``out_dir``。
+
+    用户定版流程 #5：在线横测开跑前先对各启用模型发探针请求核对返回模型标识，
+    任一不一致立即抛 ``RuntimeError`` 停跑汇报（``skip_probe=True`` 仅供 Mock 单测）。
+    """
     out_dir.mkdir(parents=True, exist_ok=True)
     baseline = run_offline_baseline(
         repo_root=repo_root,
@@ -1117,6 +1408,24 @@ def run_benchmark(
     )
 
     llm_summaries: list[dict[str, Any]] = []
+    pdf_cases_manifest: list[dict[str, Any]] = []
+    probe_results: list[dict[str, Any]] = []
+    protocol: dict[str, Any] = {
+        "frozen_before_run": True,
+        "runs_per_model_per_case": 1,
+        "metrics_frozen": [
+            "pin_accuracy_pct", "pkg_max_dim_error_mm", "rule_recall_pct",
+            "l1_fault_interception_pct", "channel_b_coverage_pct",
+            "lceda_validate_pass_pct", "avg_elapsed_s", "prompt_tokens",
+            "completion_tokens", "total_tokens",
+        ],
+        "channel_b_coverage_min": 1.0,
+        "fairness_rules": (
+            "案例与指标开跑前冻结；失败原始记录全部保留于 raw_runs/；"
+            "禁止改提示词、挑案例或重跑刷分；如需重跑，旧记录保留并注明原因"
+        ),
+        "code_commit": _git_head(),
+    }
     mode = "offline-baseline"
 
     if not offline_baseline and config_path is not None:
@@ -1139,15 +1448,22 @@ def run_benchmark(
                         if item.get("truth_path")
                         else None
                     )
+                    resolved_pdf = _resolve_repo_path(item["pdf_path"], repo_root=repo_root)
                     pdf_cases.append(PdfBenchmarkCase(
                         case_id=str(item["case_id"]),
                         part_number=str(item["part_number"]),
                         package_hint=str(item["package_hint"]),
-                        pdf_path=_resolve_repo_path(item["pdf_path"], repo_root=repo_root),
+                        pdf_path=resolved_pdf,
                         expected_ir=exp_ir,
                         truth_path=tp,
+                        pdf_source="real_datasheet",
+                        pdf_sha256=_file_sha256(resolved_pdf),
+                        pdf_total_pages=_pdf_page_count(resolved_pdf),
+                        source_url=str(item.get("source_url", "")),
+                        document_version=str(item.get("document_version", "")),
                     ))
-            else:
+            elif allow_synthetic:
+                mode = "multi-model-smoke-synthetic"
                 synth_pdf, exp_ir, truth_path, _ = generate_synthetic_benchmark_pdf(
                     Path(td) / "stm32g431_lqfp48_benchmark.pdf",
                     filler_pages=6,
@@ -1160,7 +1476,61 @@ def run_benchmark(
                     pdf_path=synth_pdf,
                     expected_ir=exp_ir,
                     truth_path=truth_path,
+                    pdf_source="synthetic_smoke",
+                    pdf_sha256=_file_sha256(synth_pdf),
+                    pdf_total_pages=_pdf_page_count(synth_pdf),
                 ))
+            else:
+                # 四审 #3：严禁默认静默回退到由 Case 1 反向生成的合成 PDF 自洽闭环
+                raise ValueError(
+                    "在线多厂商评测必须在配置中提供真实原厂 benchmark.pdf_cases"
+                    "（禁止默认用合成 PDF 自洽闭环冒充真实手册评测；"
+                    "仅流水线冒烟测试时请显式传入 --allow-synthetic）"
+                )
+
+            for c in pdf_cases:
+                pdf_cases_manifest.append({
+                    "case_id": c.case_id,
+                    "part_number": c.part_number,
+                    "package_hint": c.package_hint,
+                    "pdf_source": c.pdf_source,
+                    "pdf_sha256": c.pdf_sha256,
+                    "pdf_total_pages": c.pdf_total_pages,
+                    "source_url": c.source_url,
+                    "document_version": c.document_version,
+                })
+
+            # 用户定版流程 #5：探针前置——任一启用模型返回标识与配置不一致立即停跑
+            probe_models = [e for e in entries if e.enabled]
+            if probe_models and not skip_probe:
+                probe_results = [
+                    probe_model_identity(
+                        e,
+                        client_factory=client_factory,
+                        timeout_seconds=timeout_s,
+                        max_retries=retries,
+                        extra_secrets=extra_secrets,
+                    )
+                    for e in probe_models
+                ]
+                (out_dir / "probe_results.json").write_text(
+                    redact_secrets(json.dumps(
+                        {"probes": probe_results,
+                         "rule": "requested==returned 或 returned=requested+版本后缀",
+                         "probed_at_utc": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")},
+                        ensure_ascii=False, indent=2), extra_secrets),
+                    encoding="utf-8", newline="\n",
+                )
+                failed = [p for p in probe_results if not p["match"]]
+                if failed:
+                    raise RuntimeError(
+                        "模型标识探针失败，已按规程立即停跑（不许继续跑）："
+                        + "; ".join(
+                            f"{p['name']} 请求={p['requested_model']} 返回={p['response_model']}"
+                            f" 错误={p['error']}"
+                            for p in failed
+                        )
+                    )
 
             for entry in entries:
                 summary = evaluate_model_on_cases(
@@ -1173,13 +1543,17 @@ def run_benchmark(
                     max_retries=retries,
                     extra_secrets=extra_secrets,
                     repo_root=repo_root,
+                    raw_runs_dir=out_dir / "raw_runs",
                 )
                 llm_summaries.append(asdict(summary))
 
     payload: dict[str, Any] = {
         "generated_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "mode": mode,
+        "protocol": protocol,
+        "probe_results": probe_results,
         "deterministic_baseline": baseline,
+        "pdf_cases_manifest": pdf_cases_manifest,
         "llm_matrix": llm_summaries,
     }
 
@@ -1218,15 +1592,52 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="跳过本机 lceda-pro format validate（纯离线 CI 提速）",
     )
+    parser.add_argument(
+        "--allow-synthetic",
+        action="store_true",
+        help="仅冒烟测试：允许在未配置真实 pdf_cases 时退回合成 PDF（严禁用于正式横测）",
+    )
+    parser.add_argument(
+        "--probe-only",
+        action="store_true",
+        help="仅执行模型标识探针（不跑案例矩阵）：核对返回模型与配置一致，写 probe_results.json",
+    )
     args = parser.parse_args(argv)
 
     if not args.offline_baseline and args.config is None:
         parser.error("必须指定 --offline-baseline 或 --config <models.yaml>")
 
+    if args.probe_only:
+        if args.config is None:
+            parser.error("--probe-only 需要 --config <models.yaml>")
+        out_dir = args.out
+        out_dir.mkdir(parents=True, exist_ok=True)
+        _bench_cfg, entries = load_models_config(args.config)
+        probes = [
+            probe_model_identity(e)
+            for e in entries if e.enabled
+        ]
+        (out_dir / "probe_results.json").write_text(
+            redact_secrets(json.dumps(
+                {"probes": probes,
+                 "rule": "requested==returned 或 returned=requested+版本后缀",
+                 "probed_at_utc": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")},
+                ensure_ascii=False, indent=2)),
+            encoding="utf-8", newline="\n",
+        )
+        print(json.dumps({"probes": probes}, ensure_ascii=False, indent=2))
+        failed = [p for p in probes if not p["match"]]
+        if failed:
+            print(f"PROBE FAILED: {len(failed)} 个模型返回标识与配置不一致，禁止开跑矩阵", file=sys.stderr)
+            return 1
+        print("ALL PROBES MATCHED — 可开跑矩阵")
+        return 0
+
     payload = run_benchmark(
         out_dir=args.out,
         config_path=args.config,
         offline_baseline=args.offline_baseline,
+        allow_synthetic=args.allow_synthetic,
         run_lceda_validate=not args.no_lceda,
     )
     print(json.dumps({

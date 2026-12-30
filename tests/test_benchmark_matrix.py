@@ -8,6 +8,8 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from pinseal.ingest.llm_client import LLMConfig, OpenAICompatibleClient
 from pinseal.models import ChipSpecIR
 
@@ -27,16 +29,21 @@ def _load_matrix_module():
 
 
 class _MockCompletions:
-    def __init__(self, responses: list[str | Exception]) -> None:
+    def __init__(self, responses: list[str | Exception], *, echo_model: str | None = None) -> None:
         self._responses = list(responses)
+        self._echo_model = echo_model
 
     def create(self, **kwargs):
         item = self._responses.pop(0)
         if isinstance(item, Exception):
             raise item
+        # 模拟服务端回显模型标识（echo_model=None 时回显请求中的 model，与真实 API 一致；
+        # 显式传入其他值可模拟中转偷换模型的探针失败场景）
+        returned = self._echo_model if self._echo_model is not None else kwargs.get("model", "")
         return SimpleNamespace(
             choices=[SimpleNamespace(message=SimpleNamespace(content=item))],
             usage=SimpleNamespace(prompt_tokens=320, completion_tokens=140, total_tokens=460),
+            model=returned,
         )
 
 
@@ -45,8 +52,10 @@ def _mock_client(
     responses: list[str | Exception],
     *,
     api_key: str = "sk-fake-secret-99999",
+    echo_model: str | None = None,
 ) -> OpenAICompatibleClient:
-    sdk = SimpleNamespace(chat=SimpleNamespace(completions=_MockCompletions(responses)))
+    sdk = SimpleNamespace(chat=SimpleNamespace(
+        completions=_MockCompletions(responses, echo_model=echo_model)))
     cfg = LLMConfig(api_key=api_key, model=model_name, max_retries=1, retry_base_delay_s=0.0)
     return OpenAICompatibleClient(cfg, sdk_client=sdk)
 
@@ -59,8 +68,35 @@ class TestBenchmarkMatrix:
         raw_text = example.read_text(encoding="utf-8")
         assert "sk-" not in raw_text
         _, entries = mod.load_models_config(example)
-        assert len(entries) >= 5
+        assert len(entries) == 4
         assert all(e.api_key_env.endswith("_API_KEY") for e in entries)
+        env_set = {e.api_key_env for e in entries}
+        assert env_set == {"ZHIPU_API_KEY", "DEEPSEEK_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY"}
+
+    def test_multi_model_rejects_missing_pdf_cases_without_allow_synthetic(self, tmp_path):
+        """四审 #3：未配置真实 pdf_cases 且未显式 allow_synthetic 时，严禁静默退回合成 PDF。"""
+        mod = _load_matrix_module()
+        cfg_file = tmp_path / "models.yaml"
+        cfg_file.write_text(
+            (
+                "benchmark:\n"
+                "  run_lceda_validate: false\n"
+                "models:\n"
+                "  - name: gpt-4o\n"
+                "    vendor: OpenAI\n"
+                "    model: gpt-4o\n"
+                "    api_key_env: OPENAI_API_KEY\n"
+            ),
+            encoding="utf-8",
+        )
+        with pytest.raises(ValueError, match="pdf_cases"):
+            mod.run_benchmark(
+                out_dir=tmp_path / "out",
+                config_path=cfg_file,
+                offline_baseline=False,
+                allow_synthetic=False,
+                run_lceda_validate=False,
+            )
 
     def test_offline_baseline_mode_runs_cleanly_with_120p_lqfp48(self, tmp_path):
         mod = _load_matrix_module()
@@ -136,6 +172,9 @@ class TestBenchmarkMatrix:
             encoding="utf-8",
         )
 
+        home_leak = f"{Path.home().as_posix()}/AppData/Local/secret.key"
+        leak_factory_state = {"n": 0}
+
         def _factory(entry):
             if entry.name == "model_pass":
                 return _mock_client(entry.model, [json.dumps(pins_perfect), pkg_json, rules_json])
@@ -143,7 +182,11 @@ class TestBenchmarkMatrix:
                 return _mock_client(entry.model, [json.dumps(pins_l1), pkg_json, rules_json])
             if entry.name == "model_l2":
                 return _mock_client(entry.model, [json.dumps(pins_l2), pkg_json, rules_json])
-            home_leak = f"{Path.home().as_posix()}/AppData/Local/secret.key"
+            # 泄漏注入模型：探针与评测各建一次客户端——第 1 次（探针）正常应答，
+            # 第 2 次（评测提取）注入含假密钥/假 Bearer/用户目录路径的异常，验证落盘零泄露
+            leak_factory_state["n"] += 1
+            if leak_factory_state["n"] == 1:
+                return _mock_client(entry.model, ['{"ok": true}'], api_key=fake_secret)
             return _mock_client(
                 entry.model,
                 [RuntimeError(
@@ -157,10 +200,15 @@ class TestBenchmarkMatrix:
             out_dir=out_dir,
             config_path=cfg_file,
             offline_baseline=False,
+            allow_synthetic=True,
             run_lceda_validate=False,
             client_factory=_factory,
             extra_secrets=[fake_secret],
         )
+        assert payload["mode"] == "multi-model-smoke-synthetic"
+        assert len(payload["pdf_cases_manifest"]) == 1
+        assert payload["pdf_cases_manifest"][0]["pdf_source"] == "synthetic_smoke"
+        assert len(payload["pdf_cases_manifest"][0]["pdf_sha256"]) == 64
 
         by_name = {m["name"]: m for m in payload["llm_matrix"]}
 
@@ -223,6 +271,7 @@ class TestBenchmarkMatrix:
             out_dir=out_fail,
             config_path=cfg_single,
             offline_baseline=False,
+            allow_synthetic=True,
             run_lceda_validate=False,
             client_factory=_factory,
             validate_fn=lambda _proj, _exe: (False, 3),
@@ -232,6 +281,131 @@ class TestBenchmarkMatrix:
         assert res_vf["exit_code"] == 2
         assert "LCEDA_FORMAT_VALIDATE_FAILED" in res_vf["error_codes"]
         assert payload_vf["llm_matrix"][0]["lceda_validate_pass_pct"] == 0.0
+
+    def test_probe_identity_match_and_mismatch_rules(self):
+        """用户定版流程 #5：探针标识匹配规则（精确一致 / 版本后缀 / 其余一律不一致）。"""
+        mod = _load_matrix_module()
+        match = mod._model_identity_matches
+        assert match("gpt-4o", "gpt-4o") is True
+        assert match("gpt-4o", "GPT-4O") is True          # 大小写不敏感
+        assert match("gpt-4o", "gpt-4o-2024-11-20") is True  # 中转回版本后缀合法
+        assert match("deepseek-chat", "deepseek-chat-v3") is True
+        assert match("gpt-4o", "gpt-4o-mini") is False    # 不同模型必须不一致
+        assert match("gpt-4o", "claude-3-opus") is False  # 中转偷换模型 → 立即停
+        assert match("gpt-4o", "") is False               # 空回显不一致
+
+        entry = mod.ModelEntry(name="m", vendor="V", model="gpt-4o", api_key_env="X_API_KEY")
+        client = _mock_client("gpt-4o", ['{"ok": true}'])
+        probe = mod.probe_model_identity(entry, client_factory=lambda _e: client)
+        assert probe["match"] is True and probe["response_model"] == "gpt-4o"
+
+        # 中转偷换模型 → match=False 且错误信息写明停跑
+        client_bad = _mock_client("gpt-4o", ['{"ok": true}'], echo_model="some-other-model")
+        probe_bad = mod.probe_model_identity(entry, client_factory=lambda _e: client_bad)
+        assert probe_bad["match"] is False and "立即停跑" in probe_bad["error"]
+
+    def test_multi_model_matrix_aborts_when_probe_mismatches(self, tmp_path):
+        """用户定版流程 #5：探针不一致 → run_benchmark 立即 RuntimeError，绝不继续跑案例。"""
+        mod = _load_matrix_module()
+        cfg_file = tmp_path / "models.yaml"
+        cfg_file.write_text(
+            (
+                "benchmark:\n"
+                "  run_lceda_validate: false\n"
+                "models:\n"
+                "  - name: swapped\n"
+                "    vendor: VendorX\n"
+                "    model: gpt-4o\n"
+                "    api_key_env: MOCK_X_API_KEY\n"
+            ),
+            encoding="utf-8",
+        )
+
+        def _factory(entry):
+            # 中转偷换：请求 gpt-4o 但服务端返回别的模型
+            return _mock_client(entry.model, ['{"ok": true}'], echo_model="budget-model-x")
+
+        with pytest.raises(RuntimeError, match="停跑"):
+            mod.run_benchmark(
+                out_dir=tmp_path / "probe_out",
+                config_path=cfg_file,
+                offline_baseline=False,
+                allow_synthetic=True,
+                run_lceda_validate=False,
+                client_factory=_factory,
+            )
+        probe_file = tmp_path / "probe_out" / "probe_results.json"
+        assert probe_file.is_file(), "探针结果必须落盘供汇报"
+        probes = json.loads(probe_file.read_text(encoding="utf-8"))["probes"]
+        assert probes[0]["match"] is False
+
+    def test_multi_model_matrix_records_channel_b_coverage_and_pending_subscription(self, tmp_path):
+        """四审 #7 + 用户定版：矩阵逐案例记录通道 B 覆盖率；订阅待补行如实渲染。"""
+        mod = _load_matrix_module()
+        case1 = ChipSpecIR.model_validate_json(CASE01_IR.read_text(encoding="utf-8"))
+        pins_perfect = case1.pin_table.model_dump()
+        pkg_json = case1.package.model_dump_json()
+        rules_json = case1.rules.model_dump_json()
+        cfg_file = tmp_path / "models.yaml"
+        cfg_file.write_text(
+            (
+                "benchmark:\n"
+                "  run_lceda_validate: false\n"
+                "models:\n"
+                "  - name: model_pass\n"
+                "    vendor: VendorA\n"
+                "    model: mock-pass\n"
+                "    api_key_env: MOCK_A_API_KEY\n"
+                "    access: relay\n"
+                "  - name: glm-4-plus\n"
+                "    vendor: Zhipu\n"
+                "    model: glm-4-plus\n"
+                "    api_key_env: MOCK_Z_API_KEY\n"
+                "    enabled: false\n"
+                "    note: 账号订阅单独验证，待补\n"
+            ),
+            encoding="utf-8",
+        )
+
+        def _factory(entry):
+            return _mock_client(entry.model, [json.dumps(pins_perfect), pkg_json, rules_json])
+
+        out_dir = tmp_path / "matrix_cov"
+        payload = mod.run_benchmark(
+            out_dir=out_dir,
+            config_path=cfg_file,
+            offline_baseline=False,
+            allow_synthetic=True,
+            run_lceda_validate=False,
+            client_factory=_factory,
+        )
+        by_name = {m["name"]: m for m in payload["llm_matrix"]}
+        m_pass = by_name["model_pass"]
+        assert m_pass["status"] == "EVALUATED"
+        assert m_pass["access"] == "relay"
+        case0 = m_pass["case_results"][0]
+        # 合成基准 PDF 自带 case01 ground_truth 真值文件 → 通道 B 为 ground_truth 模式
+        assert case0["channel_b_mode"] == "ground_truth"
+        # 真值 48 脚全覆盖：确定性比对应 100%（< 1.0 则触发 L2 门禁）
+        assert case0["channel_b_coverage"] == 1.0, f"coverage={case0['channel_b_coverage']}"
+        assert m_pass["channel_b_coverage_pct"] == 1.0
+        # 协议冻结块：每家每案例 1 次 + 公平性规则
+        assert payload["protocol"]["runs_per_model_per_case"] == 1
+        assert "raw_runs" in payload["protocol"]["fairness_rules"]
+        # 订阅待补行
+        glm = by_name["glm-4-plus"]
+        assert glm["status"] == "PENDING_SUBSCRIPTION"
+        assert glm["note"] == "账号订阅单独验证，待补"
+        # 原始运行记录落盘
+        raw_file = out_dir / "raw_runs" / "model_pass" / "synthetic_stm32g431_lqfp48.json"
+        assert raw_file.is_file()
+        raw = json.loads(raw_file.read_text(encoding="utf-8"))
+        assert raw["status"] == "PASSED" and raw["extracted_chip_ir"] is not None
+        # Markdown 渲染：接入方式与订阅待补标注
+        md = (out_dir / "matrix_summary.md").read_text(encoding="utf-8")
+        assert "中转" in md
+        assert "订阅单独验证，待补" in md
+        assert "通道B覆盖率" in md
 
     def test_accuracy_penalizes_extra_dup_pins_and_missing_epad(self):
         mod = _load_matrix_module()

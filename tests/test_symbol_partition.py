@@ -128,3 +128,56 @@ def test_invalid_max_pins_per_unit_rejected():
     chip = make_chip(make_lqfp48())
     with pytest.raises(ValueError):
         build_symbol_layout(chip.pin_table, max_pins_per_unit=1)
+
+
+@pytest.mark.parametrize("pin_count", [100, 144])
+def test_hundred_and_144_pin_multi_unit_partition_and_non_overlap(pin_count: int):
+    """四审 #9：100 脚与 144 脚百脚级芯片语义多 Unit 拆分、100% 守恒、10-mil 网格与零重叠回归。"""
+    from pinseal.models import PinTableIR
+
+    pins = []
+    # 电源/地/系统 + 多个 GPIO Bank（每 Bank 16 脚）
+    for i in range(1, pin_count + 1):
+        if i <= 12:
+            etype = "POWER_IN" if i % 2 == 1 else "GND"
+            bank = "POWER"
+            name = f"VDD_{i}" if etype == "POWER_IN" else f"VSS_{i}"
+        elif i <= 20:
+            etype = "CLOCK" if i % 2 == 0 else "BOOT_STRAP"
+            bank = "SYSTEM"
+            name = f"SYS_{i}"
+        else:
+            port_idx = (i - 21) // 16
+            bank = f"PORT{chr(ord('A') + port_idx)}"
+            etype = "BIDIR"
+            name = f"P{chr(ord('A') + port_idx)}{(i - 21) % 16}"
+        pins.append(make_pin(str(i), name, electrical_type=etype, bank=bank))
+
+    table = PinTableIR(pin_count_total=pin_count, pins=pins)
+    symbol = build_symbol_layout(table, part_number=f"MCU_{pin_count}PIN", max_pins_per_unit=36)
+
+    assert symbol.total_pins == pin_count
+    assert len(symbol.units) >= 4
+    assert symbol.units[0].unit_name == "POWER"
+    assert all(len(u.pins) <= 36 for u in symbol.units)
+
+    # 引脚 100% 守恒且零坐标重叠、全部对齐 10 画布单位网格
+    seen_nums: set[str] = set()
+    seen_coords: set[tuple[float, float]] = set()
+    for unit in symbol.units:
+        assert unit.origin_x_canvas % 10 == 0 and unit.origin_y_canvas % 10 == 0
+        assert unit.width_canvas % 10 == 0 and unit.height_canvas % 10 == 0
+        for pin in unit.pins:
+            assert pin.number not in seen_nums
+            seen_nums.add(pin.number)
+            coord = (pin.x_canvas, pin.y_canvas)
+            assert coord not in seen_coords, f"百脚符号引脚坐标重叠: {coord}"
+            seen_coords.add(coord)
+            assert pin.x_canvas % 10 == 0 and pin.y_canvas % 10 == 0
+    assert seen_nums == {str(i) for i in range(1, pin_count + 1)}
+
+    # 相邻 Unit 外框水平间隔严格无重叠
+    for prev, nxt in zip(symbol.units, symbol.units[1:], strict=False):
+        prev_right = prev.origin_x_canvas + prev.width_canvas / 2
+        nxt_left = nxt.origin_x_canvas - nxt.width_canvas / 2
+        assert nxt_left > prev_right, f"Unit 外框重叠: {prev.unit_name} vs {nxt.unit_name}"

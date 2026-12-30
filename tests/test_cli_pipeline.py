@@ -32,6 +32,15 @@ def _has_dirty_eda_files(out_dir: Path) -> list[Path]:
     ]
 
 
+def _report_has_code(out_dir: Path, code: str) -> bool:
+    """读取输出目录的 verification_report.json，判断是否包含指定问题码。"""
+    report_path = out_dir / "verification_report.json"
+    if not report_path.is_file():
+        return False
+    data = json.loads(report_path.read_text(encoding="utf-8"))
+    return any(i.get("code") == code for i in data.get("issues", []))
+
+
 def _write_ir(path: Path, chip) -> Path:
     path.write_text(chip.model_dump_json(indent=2), encoding="utf-8", newline="\n")
     return path
@@ -153,6 +162,285 @@ class TestBuildFromIrCli:
         assert res2.exit_code == 3, res2.output
         assert json.loads(res2.output)["status"] == "REVIEW_REQUIRED"
         assert _has_dirty_eda_files(out_retry) == []
+
+    # --------------------------------------------- 四审 #6：非空复用目录熔断清理
+
+    def test_l1_halt_purges_preexisting_stale_eda_files(self, tmp_path):
+        """四审 #6：非空复用目录预置旧 .eprj3 工程 → L1 熔断 Exit 2 → 历史 EDA 文件全被清除。"""
+        chip = make_chip(make_lqfp48())
+        ir_ok = _write_ir(tmp_path / "ok.json", chip)
+        out = tmp_path / "reuse_l1"
+        res0 = runner.invoke(app, [
+            "build-from-ir", "--ir", str(ir_ok), "--out", str(out), "--layers", "2",
+        ])
+        assert res0.exit_code == 0, res0.output
+        stale = _has_dirty_eda_files(out)
+        assert stale, "预置阶段必须已产出旧工程文件"
+        assert (out / "rules_manifest.json").is_file()
+
+        # 第二次换缺脚坏 IR（V1 L1 熔断）→ 预置的历史工程文件必须被清空
+        bad_pins = chip.pin_table.pins[:-1]
+        bad_chip = chip.model_copy(update={
+            "pin_table": chip.pin_table.model_copy(update={"pins": bad_pins}),
+        })
+        ir_bad = _write_ir(tmp_path / "bad.json", bad_chip)
+        res = runner.invoke(app, ["build-from-ir", "--ir", str(ir_bad), "--out", str(out)])
+        assert res.exit_code == 2, res.output
+        assert json.loads(res.output)["status"] == "HARD_HALTED"
+        assert _has_dirty_eda_files(out) == [], "熔断后旧 .eprj3/.esch2/.epcb2/.ecfg 必须被清除"
+        assert not (out / "rules_manifest.json").exists()
+        # 报告类产物保留供排障
+        assert (out / "verification_report.json").is_file()
+        assert (out / "audit_report.html").is_file()
+
+    def test_l2_halt_purges_preexisting_stale_eda_files(self, tmp_path):
+        """四审 #6：非空复用目录 → L2 软熔断 Exit 3 → 历史 EDA 文件清除且 pending_review 导出。"""
+        chip = make_chip(make_lqfp48())
+        ir = _write_ir(tmp_path / "case1.json", chip)
+        out = tmp_path / "reuse_l2"
+        res0 = runner.invoke(app, [
+            "build-from-ir", "--ir", str(ir), "--out", str(out), "--layers", "2",
+        ])
+        assert res0.exit_code == 0, res0.output
+
+        truth = write_truth_json(tmp_path / "truth.json", {"1": "VBAT", "2": "PA0_ALT"})
+        res = runner.invoke(app, [
+            "build-from-ir", "--ir", str(ir), "--out", str(out), "--truth", str(truth),
+        ])
+        assert res.exit_code == 3, res.output
+        assert _has_dirty_eda_files(out) == [], "L2 暂停后旧工程文件必须被清除"
+        assert not (out / "rules_manifest.json").exists()
+        assert (out / "pending_review.json").is_file()
+        assert (out / "audit_report.html").is_file()
+
+    def test_validation_halt_purges_preexisting_stale_eda_files(self, tmp_path):
+        """四审 #6：Validation 熔断（非法公差 IR）同样清除非空目录中的历史 EDA 工程文件。"""
+        chip = make_chip(make_lqfp48())
+        ir_ok = _write_ir(tmp_path / "ok.json", chip)
+        out = tmp_path / "reuse_val"
+        res0 = runner.invoke(app, [
+            "build-from-ir", "--ir", str(ir_ok), "--out", str(out), "--layers", "2",
+        ])
+        assert res0.exit_code == 0, res0.output
+
+        raw = json.loads(chip.model_dump_json())
+        raw["package"]["body_x"] = {"min_mm": 8.0, "nom_mm": 7.0, "max_mm": 6.0}
+        ir_bad = tmp_path / "invalid_tol.json"
+        ir_bad.write_text(json.dumps(raw), encoding="utf-8")
+        res = runner.invoke(app, ["build-from-ir", "--ir", str(ir_bad), "--out", str(out)])
+        assert res.exit_code == 2, res.output
+        assert _has_dirty_eda_files(out) == []
+        assert not (out / "rules_manifest.json").exists()
+        assert (out / "audit_report.html").is_file()
+
+    # --------------------------------- 四审 #8：L2 裁决候选值白名单（防橡皮章）
+
+    def test_pending_review_records_candidates_whitelist(self, tmp_path):
+        """四审 #8：pending_review.json 必须显式记录双通道候选值 candidates。"""
+        chip = make_chip(make_lqfp48())
+        ir = _write_ir(tmp_path / "case1.json", chip)
+        truth = write_truth_json(tmp_path / "truth.json", {"1": "VBAT", "2": "PA0_ALT"})
+        out = tmp_path / "cand_out"
+        res = runner.invoke(app, [
+            "build-from-ir", "--ir", str(ir), "--out", str(out), "--truth", str(truth),
+        ])
+        assert res.exit_code == 3, res.output
+        pending = json.loads((out / "pending_review.json").read_text(encoding="utf-8"))
+        item = pending["adjudications"][0]
+        assert item["pin_or_field"] == "2"
+        assert sorted(item["candidates"]) == ["P2", "PA0_ALT"]
+
+    def test_l2_chosen_value_outside_candidates_rejected(self, tmp_path):
+        """四审 #8：chosen_value 不在候选值白名单且无 allow_custom → 绝不放行、绝不改名。"""
+        chip = make_chip(make_lqfp48())
+        ir = _write_ir(tmp_path / "case1.json", chip)
+        truth = write_truth_json(tmp_path / "truth.json", {"1": "VBAT", "2": "PA0_ALT"})
+        out = tmp_path / "reject_out"
+        res = runner.invoke(app, [
+            "build-from-ir", "--ir", str(ir), "--out", str(out), "--truth", str(truth),
+        ])
+        assert res.exit_code == 3, res.output
+
+        resolve_file = tmp_path / "bad_resolve.json"
+        resolve_file.write_text(json.dumps({
+            "adjudications": [{
+                "pin_or_field": "2",
+                "chosen_value": "GPIO_MADE_UP",
+                "reviewer_note": "任意填写一个不在候选值内的垃圾值",
+            }],
+        }, ensure_ascii=False), encoding="utf-8")
+        out2 = tmp_path / "reject_release"
+        res2 = runner.invoke(app, [
+            "build-from-ir", "--ir", str(ir), "--out", str(out2),
+            "--truth", str(truth), "--resolve", str(resolve_file), "--layers", "2",
+        ])
+        assert res2.exit_code == 3, res2.output
+        data2 = json.loads(res2.output)
+        assert data2["status"] == "REVIEW_REQUIRED"
+        assert any(i["code"] == "ADJUDICATION_REJECTED" for i in data2["review_items"]) or \
+            _report_has_code(out2, "ADJUDICATION_REJECTED")
+        assert _has_dirty_eda_files(out2) == [], "被拒绝的裁决绝不放行落盘"
+        # 引脚名绝不被改写为白名单外的值
+        saved_ir = json.loads((out2 / "chip_spec_ir.json").read_text(encoding="utf-8")) \
+            if (out2 / "chip_spec_ir.json").is_file() else None
+        if saved_ir is not None:
+            pin2 = next(p for p in saved_ir["pin_table"]["pins"] if p["number"] == "2")
+            assert pin2["name"] == "P2"
+
+    def test_l2_allow_custom_requires_nonempty_note(self, tmp_path):
+        """四审 #8：allow_custom=true 但 reviewer_note 为空 → 拒绝放行（Exit 3）。"""
+        chip = make_chip(make_lqfp48())
+        ir = _write_ir(tmp_path / "case1.json", chip)
+        truth = write_truth_json(tmp_path / "truth.json", {"1": "VBAT", "2": "PA0_ALT"})
+        resolve_file = tmp_path / "custom_no_note.json"
+        resolve_file.write_text(json.dumps({
+            "adjudications": [{
+                "pin_or_field": "2",
+                "chosen_value": "PA2_MANUAL",
+                "reviewer_note": "",
+                "allow_custom": True,
+            }],
+        }, ensure_ascii=False), encoding="utf-8")
+        out = tmp_path / "custom_no_note_out"
+        res = runner.invoke(app, [
+            "build-from-ir", "--ir", str(ir), "--out", str(out),
+            "--truth", str(truth), "--resolve", str(resolve_file), "--layers", "2",
+        ])
+        assert res.exit_code == 3, res.output
+        assert _report_has_code(out, "ADJUDICATION_REJECTED")
+        assert _has_dirty_eda_files(out) == []
+
+    def test_l2_allow_custom_releases_custom_third_value(self, tmp_path):
+        """四审 #8：双通道皆错时，allow_custom=true + 非空备注的合法自定义值可放行并改名落盘。"""
+        chip = make_chip(make_lqfp48())
+        ir = _write_ir(tmp_path / "case1.json", chip)
+        truth = write_truth_json(tmp_path / "truth.json", {"1": "VBAT", "2": "PA0_ALT"})
+        resolve_file = tmp_path / "custom_ok.json"
+        resolve_file.write_text(json.dumps({
+            "adjudications": [{
+                "pin_or_field": "2",
+                "chosen_value": "PA2_BOARD_REV2",
+                "reviewer_note": "两通道皆错：实为板卡自定义网络 PA2_BOARD_REV2，工程师李四签字",
+                "allow_custom": True,
+            }],
+        }, ensure_ascii=False), encoding="utf-8")
+        out = tmp_path / "custom_ok_out"
+        res = runner.invoke(app, [
+            "build-from-ir", "--ir", str(ir), "--out", str(out),
+            "--truth", str(truth), "--resolve", str(resolve_file), "--layers", "2",
+        ])
+        assert res.exit_code == 0, res.output
+        esch2_text = (out / "sch" / "Schematic1" / "P1.esch2").read_text(encoding="utf-8")
+        assert '"PA2_BOARD_REV2"' in esch2_text
+
+    def test_l2_custom_reserved_power_name_rejected(self, tmp_path):
+        """四审 #8：allow_custom 自定义值撞电源/地保留名（如 GND）→ 拒绝放行。"""
+        chip = make_chip(make_lqfp48())
+        ir = _write_ir(tmp_path / "case1.json", chip)
+        truth = write_truth_json(tmp_path / "truth.json", {"1": "VBAT", "2": "PA0_ALT"})
+        resolve_file = tmp_path / "custom_gnd.json"
+        resolve_file.write_text(json.dumps({
+            "adjudications": [{
+                "pin_or_field": "2",
+                "chosen_value": "gnd",
+                "reviewer_note": "试图把普通 IO 改成电源保留名，必须被拒绝",
+                "allow_custom": True,
+            }],
+        }, ensure_ascii=False), encoding="utf-8")
+        out = tmp_path / "custom_gnd_out"
+        res = runner.invoke(app, [
+            "build-from-ir", "--ir", str(ir), "--out", str(out),
+            "--truth", str(truth), "--resolve", str(resolve_file), "--layers", "2",
+        ])
+        assert res.exit_code == 3, res.output
+        assert _report_has_code(out, "ADJUDICATION_REJECTED")
+        assert _has_dirty_eda_files(out) == []
+
+    def test_l2_custom_power_collision_recheck_halts_exit_2(self, tmp_path):
+        """四审 #8：白名单漏网的自定义名（如 "VDDX"，电源前缀）经改名后复验被 L1 拦截 Exit 2。"""
+        chip = make_chip(make_lqfp48())
+        ir = _write_ir(tmp_path / "case1.json", chip)
+        truth = write_truth_json(tmp_path / "truth.json", {"1": "VBAT", "2": "PA0_ALT"})
+        resolve_file = tmp_path / "custom_vddx.json"
+        resolve_file.write_text(json.dumps({
+            "adjudications": [{
+                "pin_or_field": "2",
+                "chosen_value": "VDDX",
+                "reviewer_note": "误把普通 IO 改成电源前缀命名，复验必须硬熔断拦截",
+                "allow_custom": True,
+            }],
+        }, ensure_ascii=False), encoding="utf-8")
+        out = tmp_path / "custom_vddx_out"
+        res = runner.invoke(app, [
+            "build-from-ir", "--ir", str(ir), "--out", str(out),
+            "--truth", str(truth), "--resolve", str(resolve_file), "--layers", "2",
+        ])
+        assert res.exit_code == 2, res.output
+        data = json.loads(res.output)
+        assert data["status"] == "HARD_HALTED"
+        assert any(e["code"] == "V3_POWER_OR_TRUTH_CONFLICT" for e in data["errors"])
+        assert _has_dirty_eda_files(out) == []
+
+    def test_l2_resolve_with_stale_out_dir_purges_then_passes(self, tmp_path):
+        """四审 #6 + #8 组合：L2 --resolve 放行重跑同一非空目录 → 历史脏文件清除且正常落盘。"""
+        chip = make_chip(make_lqfp48())
+        ir = _write_ir(tmp_path / "case1.json", chip)
+        truth = write_truth_json(tmp_path / "truth.json", {"1": "VBAT", "2": "PA0_ALT"})
+        out = tmp_path / "reuse_resolve"
+        # ① 预置旧工程（无 truth 直接通过）
+        res0 = runner.invoke(app, [
+            "build-from-ir", "--ir", str(ir), "--out", str(out), "--layers", "2",
+        ])
+        assert res0.exit_code == 0, res0.output
+        # ② L2 暂停（清空旧工程并导出 pending_review）
+        res = runner.invoke(app, [
+            "build-from-ir", "--ir", str(ir), "--out", str(out), "--truth", str(truth),
+        ])
+        assert res.exit_code == 3, res.output
+        # ③ 同目录 --resolve 白名单候选值放行
+        pending = json.loads((out / "pending_review.json").read_text(encoding="utf-8"))
+        pending["adjudications"][0]["chosen_value"] = "PA0_ALT"
+        pending["adjudications"][0]["reviewer_note"] = "核对原厂手册确认 PA0_ALT 为准"
+        resolve_file = tmp_path / "adj_ok.json"
+        resolve_file.write_text(json.dumps(pending, ensure_ascii=False), encoding="utf-8")
+        res2 = runner.invoke(app, [
+            "build-from-ir", "--ir", str(ir), "--out", str(out),
+            "--truth", str(truth), "--resolve", str(resolve_file), "--layers", "2",
+        ])
+        assert res2.exit_code == 0, res2.output
+        assert Path(json.loads(res2.output)["eprj3"]).is_file()
+
+    def test_offline_build_from_ir_exempt_but_annotated(self, tmp_path):
+        """四审 #7：离线 build-from-ir 豁免覆盖率门禁，但报告必须标注"离线/未经提取验证"。"""
+        chip = make_chip(make_lqfp48())
+        ir = _write_ir(tmp_path / "case1.json", chip)
+        out = tmp_path / "offline_annotated"
+        res = runner.invoke(app, [
+            "build-from-ir", "--ir", str(ir), "--out", str(out), "--layers", "2",
+        ])
+        assert res.exit_code == 0, res.output
+        data = json.loads(res.output)
+        assert data["channel_b_mode"] == "offline_ir"
+        assert data["channel_b_coverage"] is None
+        assert data["channel_b_degraded"] is False
+        saved_report = json.loads(
+            (out / "verification_report.json").read_text(encoding="utf-8"))
+        note = [i for i in saved_report["issues"] if i["code"] == "CHANNEL_B_OFFLINE"]
+        assert note and note[0]["severity"] == "INFO"
+        assert "离线" in note[0]["message"] and "未经提取验证" in note[0]["message"]
+        # 即便传入部分真值，离线路径也不触发覆盖率门禁（V3 真值比对照常执行）
+        truth = write_truth_json(tmp_path / "partial_truth.json",
+                                 {"1": "VBAT", "2": "PA0_ALT"})
+        out2 = tmp_path / "offline_partial_truth"
+        res2 = runner.invoke(app, [
+            "build-from-ir", "--ir", str(ir), "--out", str(out2),
+            "--truth", str(truth), "--layers", "2",
+        ])
+        assert res2.exit_code == 3, res2.output  # 既有 L2 IO 拼写差异（非覆盖率门禁）
+        data2 = json.loads(res2.output)
+        assert data2["channel_b_mode"] == "offline_ir"
+        assert not any(i["code"] == "V3_CHANNEL_B_DEGRADED"
+                       for i in data2["review_items"])
 
     def test_unknown_rule_pin_halts_exit_2_with_zero_dirty_files(self, tmp_path):
         """回归测试：规则引用不存在引脚须在 cross_check 触发 L1 硬熔断，绝不写出半成品 .esch2。"""
@@ -306,24 +594,87 @@ class TestBuildFromPdfCli:
         monkeypatch.delenv("PINSEAL_CHANNEL_B_API_KEY", raising=False)
         monkeypatch.delenv("PINSEAL_CHANNEL_B_MODEL", raising=False)
 
-        # 场景 1：通道 A 与确定性表格通道 B 一致 → Exit 0
-        mock_ok, _ = _make_mock_client([
-            chip.pin_table.model_dump_json(),
-            chip.package.model_dump_json(),
-            chip.rules.model_dump_json(),
-        ])
-        monkeypatch.setattr(cli_mod, "OpenAICompatibleClient", lambda cfg: mock_ok)
+        # 场景 1：通道 A 全对但确定性通道 B 仅覆盖 6/48 脚 → 四审 #7 覆盖率门禁 L2 Exit 3
+        def _fresh_mock() -> None:
+            mock, _ = _make_mock_client([
+                chip.pin_table.model_dump_json(),
+                chip.package.model_dump_json(),
+                chip.rules.model_dump_json(),
+            ])
+            monkeypatch.setattr(cli_mod, "OpenAICompatibleClient", lambda cfg: mock)
+
+        _fresh_mock()
         out_ok = tmp_path / "pdf_ok"
         res = runner.invoke(app, [
             "build", "--pdf", str(pdf), "--chip", "STM32G431CBT6",
             "--package", "LQFP-48", "--out", str(out_ok), "--layers", "2",
         ])
-        assert res.exit_code == 0, res.output
+        assert res.exit_code == 3, res.output
         data = json.loads(res.output)
-        assert data["status"] == "PASSED"
+        assert data["status"] == "REVIEW_REQUIRED"
         assert data["channel_b_mode"] == "deterministic_table"
         assert data["ingest"]["total_tokens"] == 600
-        assert Path(data["eprj3"]).is_file()
+        assert _has_dirty_eda_files(out_ok) == [], "L2 暂停绝不落盘 .eprj3"
+        # 覆盖率数值落 CLI JSON 与报告
+        assert data["channel_b_coverage"] is not None and data["channel_b_coverage"] < 1.0
+        assert data["channel_b_degraded"] is True
+        gate = [i for i in data["review_items"] if i["code"] == "V3_CHANNEL_B_DEGRADED"]
+        assert gate and gate[0]["candidates"] == ["ACK_CHANNEL_B_DEGRADED"]
+        # pending_review.json 含 ACK 签字项与固定签字串说明
+        pending = json.loads((out_ok / "pending_review.json").read_text(encoding="utf-8"))
+        cov_items = [a for a in pending["adjudications"]
+                     if a["pin_or_field"] == "CHANNEL_B_COVERAGE"]
+        assert cov_items and cov_items[0]["candidates"] == ["ACK_CHANNEL_B_DEGRADED"]
+        assert "ACK_CHANNEL_B_DEGRADED" in pending["instructions"]
+
+        # 场景 1b：以固定字符串 ACK_CHANNEL_B_DEGRADED 签字 → Exit 0，但 degraded 标注与覆盖率保留
+        ack_file = tmp_path / "ack_resolve.json"
+        ack_file.write_text(json.dumps({
+            "adjudications": [{
+                "pin_or_field": "CHANNEL_B_COVERAGE",
+                "chosen_value": "ACK_CHANNEL_B_DEGRADED",
+                "reviewer_note": "已知离线确定性解析仅覆盖部分引脚，接受降级放行",
+            }],
+        }, ensure_ascii=False), encoding="utf-8")
+        out_ack = tmp_path / "pdf_ack"
+        _fresh_mock()
+        res_ack = runner.invoke(app, [
+            "build", "--pdf", str(pdf), "--chip", "STM32G431CBT6",
+            "--package", "LQFP-48", "--out", str(out_ack), "--layers", "2",
+            "--resolve", str(ack_file),
+        ])
+        assert res_ack.exit_code == 0, res_ack.output
+        data_ack = json.loads(res_ack.output)
+        assert data_ack["status"] == "PASSED"
+        assert Path(data_ack["eprj3"]).is_file()
+        assert data_ack["channel_b_degraded"] is True, "签字放行后降级标注绝不消失"
+        assert data_ack["channel_b_coverage"] is not None and data_ack["channel_b_coverage"] < 1.0
+        saved_report = json.loads(
+            (out_ack / "verification_report.json").read_text(encoding="utf-8"))
+        assert saved_report["channel_b_degraded"] is True
+        gate_saved = [i for i in saved_report["issues"]
+                      if i["code"] == "V3_CHANNEL_B_DEGRADED"]
+        assert gate_saved and gate_saved[0]["severity"] == "INFO"
+        assert "已人工裁决放行" in (gate_saved[0]["detail"] or "")
+
+        # 场景 1c：签字值不是固定字符串 → 拒绝放行，保持 Exit 3
+        bad_ack = tmp_path / "bad_ack.json"
+        bad_ack.write_text(json.dumps({
+            "adjudications": [{
+                "pin_or_field": "CHANNEL_B_COVERAGE",
+                "chosen_value": "yes",
+                "reviewer_note": "试图随意签字",
+            }],
+        }, ensure_ascii=False), encoding="utf-8")
+        out_bad_ack = tmp_path / "pdf_bad_ack"
+        _fresh_mock()
+        res_bad = runner.invoke(app, [
+            "build", "--pdf", str(pdf), "--chip", "STM32G431CBT6",
+            "--package", "LQFP-48", "--out", str(out_bad_ack), "--layers", "2",
+            "--resolve", str(bad_ack),
+        ])
+        assert res_bad.exit_code == 3, res_bad.output
+        assert _has_dirty_eda_files(out_bad_ack) == []
 
         # 场景 2：通道 A 把电源脚 1 误识别成 "GND_WRONG"（与确定性表格 "VBAT" 冲突）→ L1 硬熔断 Exit 2
         bad_pins = [

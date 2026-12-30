@@ -8,7 +8,7 @@
 
 ## 一、痛点背景
 
-在嵌入式与硬件工程实践中，面对 48–144 脚复杂芯片（如 `STM32G431CBT6` LQFP-48、0.4 mm 细间距带底部散热焊盘的 `ESP32-S3` QFN-56、5A 功率 PMIC `BQ25895` WQFN-24），工程师通常要翻阅上百页英文 Datasheet：
+在嵌入式与硬件工程实践中，面对数十脚乃至上百脚的复杂芯片（如 `STM32G431CBT6` LQFP-48、0.4 mm 细间距带底部散热焊盘的 `ESP32-S3` QFN-56、5A 功率 PMIC `BQ25895` WQFN-24），工程师通常要翻阅上百页英文 Datasheet：
 
 1. **引脚抄录零容错**：人工抄写几十到上百个引脚名称与复用功能耗时数小时，错 1 脚（尤其是电源/地极性）就可能导致整板打样报废；
 2. **封装与钢网工艺易踩坑**：0.4 mm 细间距 QFN 阻焊桥极易低于 0.10 mm；大面积底部散热盘（EPAD）如果不做 IPC-7525 分块钢网（Windowpane）与盘中孔工艺区分（嘉立创 6 层免费树脂塞孔 vs 2/4 层防漏锡筋位排布），回流焊极易连锡或浮起；
@@ -84,7 +84,10 @@ python -m pinseal --help
 
 ## 六、一键复现 4 大公开测试案例（全离线、零 API Key）
 
-仓库 `cases/` 内置 4 组公开可复现案例，3 组正例引脚表均 100% 逐脚对齐原厂官方手册（ST `DS12589`、Espressif `ESP32-S3 Datasheet v2.2`、TI `SLUSC88`）：
+仓库 `cases/` 内置 4 组公开可复现案例。引脚真实性与对标口径如实区分（四审 #9）：
+
+- **Case 1**（`STM32G431CBT6`）：附独立机读真值 `ground_truth_pins.json`（ST CubeMX 导出），`run_matrix.py --offline-baseline` 自动对标实测 **`100.0%`（48/48）**；
+- **Case 2 / Case 3**：为开发期**对照原厂官方手册人工逐脚录入**并经强模型审查核准的离线 IR（Espressif `ESP32-S3 Datasheet v2.2` Table 2-1、TI `SLUSC88C` Table 6-1）；离线基线不对其做“同源 IR 自对标”（`matrix_results.json` 中 `pin_accuracy_pct` 如实为 `null`），同目录配套的 `ground_truth_pins.json` 用于**真实原厂 PDF 在线 LLM 提取**自动对标。
 
 ### PowerShell（Windows）
 ```powershell
@@ -137,10 +140,12 @@ python -m pinseal build `
   --layers 4 --density B --validate
 ```
 
-### 3. L2 软熔断人工签字放行闭环
-当普通 IO 引脚在异构双通道间出现别名/拼写差异时，CLI 返回 `Exit Code 3` 并输出 `pending_review.json` 与黄牌 `audit_report.html`：
-1. 核对 PDF 原文后，填写每条待裁决项的非空 `chosen_value` 与 `reviewer_note`（空白 `chosen_value` 将被门禁拒绝）；
-2. 传入 `--resolve` 重新运行放行并落盘：
+### 3. L2 软熔断人工签字放行闭环（含通道 B 覆盖率门禁）
+以下两类场景均触发 L2 软熔断（返回 `Exit Code 3`，清空输出目录中的历史 EDA 脏文件，输出 `pending_review.json` 与黄牌 `audit_report.html`）：
+- **普通 IO 拼写/别名差异**（`V3_IO_NAME_DIFF`）：`pending_review.json` 附带双通道候选值白名单 `candidates`，`chosen_value` 必须命中候选值（若双通道皆错需自定义第三值，须显式 `"allow_custom": true` 且填写非空 `reviewer_note`，禁止电源/地保留名与非法字符，改名后重跑一轮 `cross_check` 复验）；
+- **通道 B 覆盖率不足**（`V3_CHANNEL_B_DEGRADED`，四审 #7）：受门禁模式（`ground_truth` / `cross_model` / `deterministic_table` / `single_channel_unverified`）要求逐脚覆盖率 `100%`（`CHANNEL_B_COVERAGE_MIN = 1.0`）；不足时绝不静默通过，仅当人工精确签字 `chosen_value = "ACK_CHANNEL_B_DEGRADED"`（不允许 `allow_custom`）后方可放行 `Exit 0`，且报告与看板**永久保留** `channel_b_degraded=true` 与覆盖率数值（`vlm_coarse` 豁免但标明“结构粗检”，`offline_ir` 豁免但标明“离线未提取验证”）。
+
+传入 `--resolve` 重新运行放行并落盘：
 ```powershell
 python -m pinseal build-from-ir `
   --ir cases/case01_stm32g431_lqfp48/spec_ir.json `
@@ -154,7 +159,7 @@ python -m pinseal build-from-ir `
 ## 八、单文件零外链交互式审查看板（`audit_report.html`）
 
 每次 `build` / `build-from-ir`（含 L1/L2 熔断停机）都会在输出目录生成单文件、100% 零外链（无 CDN/外网脚本）的交互式 `audit_report.html`：
-- **总览 KPI 与红/黄/绿熔断徽章**：清晰展示引脚数、IPC 工艺状态、退出码与 `lceda-pro format validate` 实测结果；
+- **总览 KPI 与红/黄/绿熔断徽章**：清晰展示引脚数、IPC 工艺状态、退出码、通道 B 模式/覆盖率降级警示条与 `lceda-pro format validate` 实测结果；
 - **高精度 7 层可切换封装 SVG**：正确映射 Y-up → SVG Y-down（Pin 1 左上角逆时针排列、文字无倒置），支持焊盘 / 阻焊 / Layer 7 青色分块钢网 / 金色散热过孔 / 黄色丝印 / Courtyard 虚线 / $Z_{\max}, G_{\min}, X_{\max}$ 标尺独立开关、缩放与拖拽平移；
 - **多 Unit 符号 Tab 切换**：直观审查 Power / GPIO Bank / USB / System 分组；
 - **双通道引脚搜索/筛选表**：支持按故障级别与关键词过滤，附 PDF 原文页码与 L2 人工裁决签字胶囊；
@@ -205,19 +210,30 @@ python benchmarks/run_matrix.py --offline-baseline --out benchmarks/results/
 ```
 最新实测基线报告见 [`benchmarks/results/matrix_summary.md`](./benchmarks/results/matrix_summary.md)（含 Case 1~4 全量真机 `format validate` 实测耗时、IPC-7525 钢网指标与 120 页合成手册 `pdf_locator` Token 预算实测）。
 
-### 2. 在线多厂商大模型横向评测
-1. 复制 [`benchmarks/models.example.yaml`](./benchmarks/models.example.yaml) 为 `benchmarks/models.yaml`（已被 `.gitignore` 屏蔽，绝不提交）；
-2. 配置对应厂商环境变量（`DEEPSEEK_API_KEY`、`DASHSCOPE_API_KEY`、`ZHIPU_API_KEY`、`GEMINI_API_KEY`、`ARK_API_KEY`）；
-3. 一键执行横向对比并自动脱敏落盘：
+### 2. 在线多厂商大模型横向评测（**已完成 `gpt-6.3-astra` / `deepseek-v4.1-flash-1214-cheap` 两家中转真实原厂 PDF 实测**；`glm-5.3-flash` / `gemini-neon` 订阅单独验证待补）
+1. 复制 [`benchmarks/models.example.yaml`](./benchmarks/models.example.yaml) 为 `benchmarks/models.yaml`（已被 `.gitignore` 屏蔽，绝不提交），并在 `benchmark.pdf_cases` 中配置真实原厂 Datasheet PDF（未配置时默认拒绝运行，杜绝合成 PDF 自洽闭环）；
+2. 通过本机环境变量注入对应厂商 API Key 与中转地址（严禁写入任何文件，仅经进程环境变量）：本轮冻结协议（[`benchmarks/results/frozen_protocol.json`](./benchmarks/results/frozen_protocol.json)，`2026-12-30T02:00:42Z` 重冻结）实跑 **`gpt-6.3-astra`**（`OPENAI_API_KEY` + `OPENAI_BASE_URL`）与 **`deepseek-v4.1-flash-1214-cheap`**（`DEEPSEEK_API_KEY` + `DEEPSEEK_BASE_URL`）；**`glm-5.3-flash`** 与 **`gemini-neon`** 标注“账号订阅单独验证，待补”；
+3. 开跑前先执行**模型标识探针**核对服务端返回模型与配置一致（不一致立即停跑，严禁中转偷换模型）：
+```powershell
+python benchmarks/run_matrix.py --config benchmarks/models.yaml --probe-only --out benchmarks/results/
+```
+4. 探针全部匹配后，一键执行真实原厂 PDF 横向对比并自动脱敏落盘（原始失败记录全量保留于 `benchmarks/results/raw_runs/`）：
 ```powershell
 python benchmarks/run_matrix.py --config benchmarks/models.yaml --out benchmarks/results/
 ```
+
+> **实测结果摘要（第 3 轮 `2026-12-30T03:07:24Z`，详见 [`benchmarks/results/matrix_summary.md`](./benchmarks/results/matrix_summary.md) 与 `raw_runs/`）**：
+> - **探针核对**：两模型 `requested == returned` 全部匹配 ✅（防中转偷换模型）；
+> - **`deepseek-v4.1-flash-1214-cheap`（中转）**：修复 `llm_client.py` HTTP 400 `response_format` 三级降级后 **3/3 真实原厂 PDF 完整跑完**——综合引脚精确匹配 **`81.49%`**（STM32 `87.5%` / `104.29s`、ESP32-S3 `92.98%` / `125.07s`、BQ25895 `64.0%` / `151.63s`，差值均来自原厂同名脚未加 `_1/_2` 后缀与 `EP`/`25` 差异），封装最大误差 `0.2–1.0 mm`，**全部被 PinSeal L1 硬熔断 100% 拦截（`false_pass_count=0`，零假绿）**；
+> - **`gpt-6.3-astra`（中转）**：`BQ25895`（65 页）在 **`74.13 s`** 完整返回——引脚准确率 `60.0%`、封装尺寸最大误差 `0.3 mm`、规则召回 `0.0%`，**全部被 PinSeal L1/L2 零容错精准拦截（Exit 2，`false_pass_count=0`）**；`STM32G431`（198 页）/`ESP32-S3`（87 页）触发中转站 Cloudflare `524`（120s 上游网关超时，域名已自动脱敏为 `[REDACTED_RELAY_DOMAIN]`）；
+> - **诚实结论**：未达标项如实标 `PARTIAL`/`FAIL`（见 [`ACCEPTANCE.md`](./ACCEPTANCE.md) §二 O-1~O-3）；第 1/2 轮产物均完整备份留档（`attempt1_timeout120`、`attempt2_before_rf_fix`）；
+> - **`glm-5.3-flash` / `gemini-neon`**：账号订阅单独验证，待补。
 
 ---
 
 ## 十二、量化验收与仓库结构
 
-- 完整 9 维量化验收门槛与本机实测数据见：**[`ACCEPTANCE.md`](./ACCEPTANCE.md)**；
+- 完整量化验收表见：**[`ACCEPTANCE.md`](./ACCEPTANCE.md)**（第一节确定性离线内核与真机容器验收为 100% 本机实测 `PASS`；第二节真实原厂 PDF 在线验收已实测 GPT/DeepSeek 中转两家并如实分级，GLM/Gemini 仍标 `PENDING`）；
 - 嘉立创 EDA 4.1.140 真机格式探针与踩坑记录见：[`docs/lceda_4.1.140_spike_findings.md`](./docs/lceda_4.1.140_spike_findings.md)；
 - 全流程开发与分阶段验收方案见：[`PinSeal-全流程开发与分阶段验收方案.md`](./PinSeal-全流程开发与分阶段验收方案.md)。
 
@@ -240,16 +256,16 @@ PinSeal/
 ## 十三、诚实已知局限性与 Roadmap
 
 ### 已知局限性（坦诚披露）
-1. **封装族覆盖范围**：当前确定性 IPC-7351B 求解器完整支持 `LQFP`、`QFN` / `WQFN` / `DFN`、`SOIC` / `HTSSOP`（TSSOP 同 gull-wing 通道）封装；**`BGA` 球栅阵列封装**当前为预留接口（会明确抛出 `NotImplementedError` 并由熔断器拦截，绝不静默产出错误封装）。
+1. **封装族覆盖范围（与证据对齐，四审 #9）**：确定性 IPC-7351B 求解器已实现并全部具备独立手算回归用例覆盖的封装族为 `LQFP`、`QFN` / `WQFN` / `DFN`、`SOIC` / `HTSSOP`（`tests/test_ipc7351.py`）；多 Unit 符号拆分单测已覆盖至 **100 / 144 脚**（`tests/test_symbol_partition.py`），端到端公开完整案例覆盖 **24–57 脚**；**`BGA` 球栅阵列封装**当前为预留接口（会明确抛出 `NotImplementedError` 并由熔断器拦截，绝不静默产出错误封装）。
 2. **Tier 3 规则边界**：去耦电容最大距离与 Strapping 上下拉约束在嘉立创 EDA 4.1.140 原生 DRC 中无直接对应规则项，当前以器件元属性 + `pinseal verify` 坐标/属性补充审计的方式诚实落地，并非编辑器实时交互 DRC。
-3. **纯扫描图片版 PDF**：`pdf_locator` 的零 Token 文本定位与确定性表格解析依赖 PDF 内嵌文字层；对于无文字层的纯扫描图片版手册，需先经 OCR 或启用 `--use-vlm` 视觉通道辅助。
+3. **纯扫描图片版 PDF 与通道 B 覆盖率门禁**：`pdf_locator` 的零 Token 文本定位与确定性表格解析依赖 PDF 内嵌文字层；对于无文字层的纯扫描图片版手册，需先经 OCR 或启用 `--use-vlm` 视觉通道辅助。当受门禁通道 B 覆盖率低于 `100%` 时，系统会触发 L2 软熔断（`V3_CHANNEL_B_DEGRADED`，Exit `3`）而非静默通过。
 4. **多层板规则模板实测边界**：2 层板 `RULE_TEMPLATE` 与 `TRuleContext` 1-mil 单位已在嘉立创 EDA 4.1.140 真机 DRC 完整实测闭环；4/6 层板模板名称按官方 schema 映射，后续将随多层板真机工程进一步扩充验证。
-5. **多厂商在线跑分**：仓库内默认提交的 `benchmarks/results/matrix_summary.md` 为本机 100% 实测的离线确定性基线 + 真机 CLI 数据；在线多厂商 LLM 实测需在本地配置 `benchmarks/models.yaml` 与对应 API Key 后复跑，本仓库严禁编造任何未实跑的跑分。
+5. **多厂商在线跑分（2026-12-30 已实跑 2/4 厂商）**：`benchmarks/results/matrix_summary.md` 现包含本机 100% 实测的离线确定性基线 + 真机 CLI 数据，以及 **`deepseek-v4.1-flash-1214-cheap`（3/3 跑完，`81.49%` 精确匹配、0 假绿）与 `gpt-6.3-astra`（BQ25895 跑完、大手册撞中转 Cloudflare 524）两家中转的真实原厂 PDF 实测**（全部原始记录与前两轮备份均完整留档于 `benchmarks/results/`）；`glm-5.3-flash` / `gemini-neon` 订阅单独验证待补；本仓库严禁编造任何未实跑的跑分。
 
 ### Roadmap
 - [ ] 扩展 `BGA` / `WLCSP` 确定性焊盘、逃逸扇出与盘中孔求解器；
 - [ ] 支持更多厂商官方真值直连适配器（ESP-IDF pinmux JSON、TI PinMux / SysConfig、KiCad `.kicad_sym` 对照）；
-- [ ] 接入真实多厂商 API Key 完成 5 厂商 × 3 份原厂 100+ 页 PDF 的全量实测榜单归档；
+- [ ] 补齐 **GLM / Gemini 订阅验证** 与官方直连（无中转 120s 524 限制）的真实原厂 PDF 全量榜单归档，并持续收窄真实 PDF 单芯片总 Token 与同名电源脚归一口径；
 - [ ] 录制主赛 5–8 分钟完整精讲视频（含正例真机打开、L1/L2 熔断对比与诚实局限性说明）。
 
 ---
