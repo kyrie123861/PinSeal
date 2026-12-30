@@ -12,7 +12,7 @@
 | **current_phase** | `Phase 6` | 当前唯一允许执行的阶段（严禁跨阶段执行） |
 | **status** | `WAITING_STRONG_REVIEW` | 取值：`READY_FOR_WEAK_MODEL` / `WAITING_STRONG_REVIEW` / `FIX_REQUIRED` / `ALL_DONE` |
 | **last_updated_by** | `StrongModel` | 最后更新角色（`StrongModel` / `WeakModel`） |
-| **last_updated_at** | `2026-12-30 15:04` | 最后更新时间 |
+| **last_updated_at** | `2026-12-30 20:25` | 最后更新时间 |
 | **workspace_root** | `D:\Projects\HardwareAgent` | 唯一合法工作区（严禁在外部新建项目目录） |
 
 ---
@@ -1012,3 +1012,41 @@
      - `lceda-pro session list --json` → **`total=5, non_closed=0`**；
      - **只读离线复算真机验证（15/15 容器文件 0 ERROR）**：`gemini-neon`（STM32/ESP32）、`deepseek-v4.1-flash-1214-cheap`（STM32/ESP32）、`glm-5.3-flash`（STM32）共 5 组新转 `PASSED` 的真实原厂 PDF 提取结果，全部零错误生成 `.eprj3` 并通过 `4.1.148` `lceda-pro format validate`（`3/3` 文件全绿）；其余真实缺陷仍 100% L1 拦截（`0` 假绿）。
      - **暂未 `git commit` / `push`，未标 `ALL_DONE`**（待用户确认是否提交推送本轮优化 + 4.1.148 适配，并补齐演示视频链接）。
+- **弱模型看板 UI 浅色工程风改版回报（2026-12-30 18:54，用户直派任务：`audit_report.html` 深蓝 AI 风改浅色工程风，状态保持 `WAITING_STRONG_REVIEW`）**：
+  1. **【任务边界与只读核实】**：仅改表现层——未动内核/数据结构/CLI 外部接口/退出码语义；开工前只读核实了看板生成链路（`html_builder.py` → Jinja2 `audit_report.html.j2` + `svg_render.py` + Schema 熔断独立模板）、图层开关/缩放平移 JS、成功/L1/L2/Schema 四种报告数据源，并用**改版前代码**预生成三份基线报告锁定数值（成功 exit 0 / fault_01 重复脚 exit 2 / fault_03 间隙 exit 2）。
+  2. **【改动文件清单（6 个源文件 + 3 张截图）】**：
+     - `src/pinseal/report/svg_render.py`：封装 SVG 重写为数据手册风格（浅灰本体 #f7f8f9 + 深灰描边 + 左上倒角 + 倒角内侧橙色 Pin1 实心三角、金色焊盘 #c9a35c 真实求解坐标、灰 EPAD、蓝灰半透明钢网、白底灰圈过孔、每边首尾脚号（`pins_per_side` JEDEC 分组）、底部单条尺寸线"7.00 × 7.00"+"PITCH 0.40 · EPAD 4.00 × 4.00"、禁布区红虚线按锚点焊盘外扩 clearance 推导绘制且默认隐藏、冲突焊盘红框+引出线+等宽红标（DUPLICATED/MISSING/UNKNOWN/CONFLICT/IO_DIFF 按真实数据判定）、间隙熔断高亮最小间隙焊盘对并标注实测值、本体中央型号文字置顶层白描边防被 EPAD 盖住、Y-up→Y-down 映射与 `<title>` 悬停坐标 tooltip 保留）；符号 SVG 改工程浅色（白底深灰本体框、电源绿/地红/其余深灰引线）。
+     - `src/pinseal/report/html_builder.py`：新增左栏「校验通道/输出」行（每行 = 状态灯 + 检查名 + 等宽数值；按内核同款门槛独立归因——焊盘间隙对照 `SOLDER_BRIDGE_ERROR/WARN_MM` 实算、钢网覆盖对照 `COVERAGE/AREA_RATIO/ASPECT_RATIO` 常量；缺数据的检查显示"未执行"绝不冒充通过）、右栏「封装参数/冲突明细/运行日志」、结论行（成功"建库完成"/熔断红标题"已拦截，未生成工程"/L2 橙"待人工裁决"，说明行冲突词红色加粗、几何熔断加粗实测值）、降级通过必显"通道 B 覆盖率 xx%（v/t 脚）＜100% 门槛·已人工签字放行"、新增公开 `min_gap_pair()`（与 cross_check V5 同口径实算最小间隙焊盘对）。
+     - `src/pinseal/report/templates/audit_report.html.j2`：整页重写为三栏浅色工程骨架（顶栏"PinSeal 芯印/芯印橙"+等宽 meta、左栏 200px 浅灰、中栏白底结论+封装图主角+图层开关（白底细边框按钮，选中黑底白字，禁布区默认关）、右栏 258px、底栏口号+`#嘉立创EDA AI生态热身赛`；附录默认折叠收拢**原看板全部功能**——引脚对照表（搜索/筛选保留）、IPC 计算单、三级规则清单、符号 Unit 页签（选附录：中栏留给封装图主角，LQFP-48 有 6 个 Unit 会把首屏挤出）、全部校验日志；响应式 <960px 单列堆叠（结论→封装图→校验通道→参数/日志），打印样式（beforeprint 自动展开附录、图层开关/筛选隐藏、黑白可读）；全部数值/颜色严格按用户设计令牌，零渐变/零阴影/零圆角>3px/零 KPI 大数字块/零 emoji。
+     - `src/pinseal/report/templates/validation_halt_report.html.j2`：Schema 熔断红牌同骨架改浅色（全通道灰灯"未执行"、工程"未生成"、退出码红 2、冲突明细表、`id="halt-alert"` 与 `badge-HARD_HALTED` 测试锚点保留）。
+     - `src/pinseal/cli.py`（最小内部传参，9 行）：`_run_verified_build()` 四处 `write_audit_report_html()` 显式传 `project_generated`（熔断/L2/dry-run=False、正常=True、`--validate` 失败=False）——供左栏"嘉立创工程 .eprj3/未生成"诚实显示；CLI 外部接口/JSON 字段/退出码零变化。
+     - `tests/test_end_to_end_cases.py`：图层序断言按新图层语义更新（`stencil` 绘于 `pads` 之上 + `keepout` 默认 `display:none`，替代旧 silk/courtyard 序）；新增 2 项回归——冲突焊盘红框/红标与 `min_gap_pair` 真实间隙对、降级通过渲染必含"降级通过/97.9%/已人工签字放行"；`tests/conftest.py` **零修改**。
+     - `docs/assets/`：`audit_report_esp32s3_success.png` / `audit_report_stm32_dup_halt.png` / `audit_report_esp32s3_gap_halt.png`（无头 Edge 对三份真实 CLI 产出报告截图；旧深色 UI 截图 `audit_report_case02.png` / `fault_breaker_case04.png` 保留未删）。
+  3. **【数据缺口如实报告（未编造、未凑数）】**：①「规则召回 %」无逐报告数据源（仅 benchmarks 横测矩阵有）→ 侧栏整行不显示；② V2/V4/V5 问题不带 `evidence_page` → 冲突明细"手册页"如实显示"—"（有页码才显示，如 fault_01 脚 12 页 51、规则冲突页 71）；③ 报告上下文无"提取 vs 真值误差"→「尺寸误差」行呈现封装本体公差（body ±tol，如 ±0.10/±0.20）；④ 禁布区无封装级落盘几何（REGION 板级定位是 Phase 3 已知限制）→ 按"锚点焊盘外接盒 + clearance"从真实规则参数推导绘制并在 `<title>` 注明；⑤ `build-from-ir` 为 `offline_ir` 模式 → 双通道一致行如实显示"未执行"（成功截图如此，不冒充 1.00）；⑥ BGA 显式显示"不支持封装图绘制（内核 NotImplementedError）"，不画假图。
+  4. **【数值逐项核对（改版前后一致）】**：三份报告 before/after JSON 逐字段一致——成功 `PASSED exit=0 [PASS] ESP32-S3: E0 R0 W1 I1`；重复脚 `HARD_HALTED exit=2` 错误码序列 `V2,V2,V3_RULE_PIN_UNKNOWN,V2` 不变；间隙 `HARD_HALTED exit=2` `V5_IPC_PROCESS_VIOLATION`（0.06mm < 0.1mm）不变；HTML 内 57/57、0.18、0.60、7.7291、lceda-pro validate: PASS (0 ERROR)、`<MISSING>` 行、RESOLVED 签字备注（L2 --resolve → Exit 0 实测）全部保留。
+  5. **【提审前门禁实测（全部本机实跑）】**：
+     - `python -m ruff check src tests scripts benchmarks` → **`All checks passed!`**（0 error）；
+     - 本机完整 `python -m pytest -q`（含 9 项真机 CLI/DRC）→ **`287 passed, 0 failed, 0 skipped`**（285 既有 + 2 项新回归）；
+     - 无客户端仿真 `LCEDA_PRO_EXE=C:\nonexistent\lceda.exe python -m pytest -q -rs` → **`278 passed, 9 skipped, 0 failed`**；
+     - `git diff -- benchmarks/results/` 与 `git diff -- tests/conftest.py` → **均为空**（零修改红线）；
+     - 三份产出报告零外链扫描（剥 `xmlns` 后 `http(s)://` 计数）→ **0 hits**（单文件断网可开）；
+     - **CDP 真实点击验证（无头 Edge + DevTools 协议，成功版与重复脚版各跑一轮）→ 27/27 全 PASS**：禁布区默认关→点开→复位全流程、焊盘/钢网/过孔/本体/标注逐个开关、标注联动脚号层、缩放/1:1 复位、多 Unit 页签切换、引脚表冲突筛选（熔断版 49 行筛出 3 条）与搜索过滤；
+     - 打印样式验证（`--print-to-pdf` 实渲 6 页 PDF）→ 图层开关/搜索栏隐藏、附录全部自动展开、黑白可读，附录数据零丢失。
+  6. **【状态】**：顶部执行锁 `status = WAITING_STRONG_REVIEW`、`last_updated_by = WeakModel`；**未 `git commit` / `push`，未标 `ALL_DONE`/`APPROVED`**——改动文件清单与三张截图路径已提交用户确认，待强模型/用户审查放行。
+- **弱模型看板 UI 收尾回报（2026-12-30 19:20，用户验收通过后三件事；状态保持 `WAITING_STRONG_REVIEW`）**：
+  1. **【并行强模型改动脉冲观察（如实记录，开工前 git diff 核实）】**：本轮开工时检测到工作树在弱模型 18:54 回报之后被并行强模型会话增强——`tests/test_end_to_end_cases.py` 净增 3 项测试（`test_footprint_svg_two_sided_package_and_keepout_xml_escape` SOIC 双列/标签溢出/锚点转义回归、`test_format_validate_failed_and_dry_run_report_consistency` format-validate 失败红牌与 dry-run 一致性、`test_sidebar_checks_and_conflict_rows_for_l2_and_diff_name_dupes` L2 review 灯与异名重脚双名展示）、`html_builder.py` 相应新增 `_format_validate_error_count()` 等增强、封装 SVG 标签字号自适应。**弱模型本轮全部改动落在该增强之上并保持 290 passed 全绿**，其改动以强模型五审复核为准。
+  2. **【修复 1 · ESP32 封装图本体中央文字遮挡】**：`svg_render.py` 本体标签组改为**白底衬方案**——两行文字（型号粗体 + 封装名灰小字，均保留强模型新增的自适应字号）下方先铺一块实体白底 `#ffffff` + `#e3e5e8` 细边框底板（宽度 = max(两行文字宽)+16，钳制在 `body宽-8` 内，高 38px，居中），置顶层绘制，彻底解决钢网开窗/散热过孔与文字重叠遮挡；同时移除旧的白描边（paint-order stroke）避免叠加。LQFP/SOIC（无 EPAD）同样受益为干净标签底板。
+  3. **【修复 2 · 三张截图重生成 + 命名区分（本轮修复后最新渲染）】**：
+     - `docs/assets/audit_report_esp32s3_success_offline.png`（成功版 · 离线 build-from-ir · `--validate` 真机 0 ERR）
+     - `docs/assets/audit_report_stm32_dup_halt_offline.png`（STM32 脚 12 重复/脚 48 缺失熔断版）
+     - `docs/assets/audit_report_esp32s3_gap_halt_offline.png`（ESP32-S3 间隙 0.06mm 熔断版）
+     - 三个旧无后缀 PNG（改版第一轮渲染）已删除，避免与最新渲染混淆；旧深色 UI 截图 `audit_report_case02.png` / `fault_breaker_case04.png` 保留未动。
+  4. **【修复 2 在线版 · 凭据缺失如实阻塞（绝不伪造）】**：用户要求成功版补一张**真实在线提取**截图（双通道覆盖率真实值 + 提取模型真实名）。核实结果：`benchmarks/models.yaml` 四家槽位均为 `api_key_env` 变量名（`OPENAI_API_KEY` / `DEEPSEEK_API_KEY` / `ZHIPU_API_KEY` / `GEMINI_API_KEY`，gpt-6.3-astra 与 deepseek-v4.1-flash-1214-cheap 走中转 `base_url_env`），而当前会话 **0 个相关环境变量存在、`.env.bench` 与 `.env` 均不存在**。按冻结协议铁律**绝不编造在线跑分**，在线版暂缺并如实阻塞；待用户按既有 `.env.bench` 流程提供中转 Key 后，弱模型将执行（仅注入进程环境变量、零落盘零回显）：
+     `python -m pinseal build --pdf tmp/datasheets/esp32-s3_datasheet_en.pdf --chip ESP32-S3 --package QFN-56 --truth cases/case02_esp32s3_qfn56/ground_truth_pins.json --out tmp/ui_rework/online_success --layers 2 --validate`（推荐 `PINSEAL_MODEL=deepseek-v4.1-flash-1214-cheap`，第 3 轮实测 ESP32-S3 `125s` 稳定；gpt-6.3-astra 在 ESP32 上两轮撞 CF 524），产出报告截图为 `docs/assets/audit_report_esp32s3_success_online.png`。
+  5. **【门禁实测（全部本机实跑）】**：`python -m ruff check src tests scripts benchmarks` → **`All checks passed!`**；本机完整 `python -m pytest -q` → **`290 passed, 0 failed, 0 skipped`**（287 + 强模型并行新增 3 项）；三份离线报告截图均出自本轮修复后代码（白底衬渲染肉眼核验：型号/封装名在钢网与过孔上方清晰可读）。
+  6. **【状态】**：顶部执行锁 `status = WAITING_STRONG_REVIEW`、`last_updated_by = WeakModel`；**未 `git commit` / `push`，未标 `ALL_DONE`/`APPROVED`**——截图路径与在线版凭据阻塞项已提交用户确认，待强模型审查。
+- **强模型看板 UI 改版终审放行（2026-12-30 20:25，`APPROVED`；Phase 6 仍保持 `WAITING_STRONG_REVIEW` 不标 `ALL_DONE`）**：
+  1. **状态一致性 4/4 核实通过**：`format_validate` 失败（红牌 `EXIT 2 · HALTED` + `FAIL` / `CLI ERROR` + `FORMAT_VALIDATE_FAILED` 冲突行，无“建库完成/演练模式”误报）、`--dry-run`（`演练通过` + 左栏灰灯 `演练跳过` + `EXIT 0`）、L2 `REVIEW_REQUIRED`（左栏 `双通道一致` 亮橙 `review` + `EXIT 3`）、异名重脚（冲突明细聚合展示 `PA4 / ALT_DUP`）四类状态左栏/结论/日志/退出码全部自洽。
+  2. **SVG 双列封装与冲突标注定位核实通过**：SOIC/HTSSOP/DFN 空顶底边无 `IndexError`；禁布区锚点经 `_esc()` 严格转义；右侧冲突红标钳位在 `viewBox` 内无溢出；`gap_highlight` 向内侧引出无遮挡；本体中央 `body-label-plate` 白底衬彻底解决 EPAD/钢网/过孔与文字重叠。
+  3. **三张 offline 截图数值核对 100% 吻合真实数据**：`audit_report_esp32s3_success_offline.png`（57/57、0.18、0.60、0.22×0.82、Z 7.73/G 6.08、0 ERR、9 Unit）、`audit_report_stm32_dup_halt_offline.png`（48/48 红、规则引脚 FAIL、49 脚含 `<MISSING>`、6 Unit）、`audit_report_esp32s3_gap_halt_offline.png`（0.06mm < 0.10mm、Pin 1–2 红框向内引出、9 Unit）。
+  4. **红线与门禁实跑全绿**：`benchmarks/results/` 与 `tests/conftest.py` 零修改；`python -m ruff check src tests scripts benchmarks` → **`All checks passed!`**；本机完整 `python -m pytest -q`（含全部 9 项真机 JLCEDA Pro CLI/DRC）→ **`290 passed, 0 failed, 0 skipped`（62.07s）**。按用户指示 commit 并 push 看板 UI 改版及 3 张 offline 截图（在线提取版截图待凭据补齐，演示视频待补，故不标 `ALL_DONE`）。

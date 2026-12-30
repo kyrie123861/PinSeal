@@ -433,6 +433,7 @@ def _run_verified_build(
             channel_b_mode=channel_b_mode,
             board_layers=board_layers,
             ingest_metrics=ingest_metrics,
+            project_generated=False,
         )
         typer.echo(json.dumps({
             "status": "HARD_HALTED",
@@ -463,6 +464,7 @@ def _run_verified_build(
             channel_b_mode=channel_b_mode,
             board_layers=board_layers,
             ingest_metrics=ingest_metrics,
+            project_generated=False,
         )
         typer.echo(json.dumps({
             "status": "REVIEW_REQUIRED",
@@ -498,6 +500,8 @@ def _run_verified_build(
             channel_b_mode=channel_b_mode,
             board_layers=board_layers,
             ingest_metrics=ingest_metrics,
+            project_generated=False,
+            dry_run=True,
         )
         typer.echo(json.dumps({
             "status": "DRY_RUN_PASSED",
@@ -524,6 +528,9 @@ def _run_verified_build(
             [build_res.paths.esch2, build_res.paths.ecfg, build_res.paths.epcb2],
         )
 
+    validate_failed = validate_summary is not None and validate_summary.get("passed") is False
+    validate_skipped = validate_summary is not None and bool(validate_summary.get("skipped"))
+
     audit_html = write_audit_report_html(
         out_dir / "audit_report.html",
         final_chip,
@@ -536,10 +543,9 @@ def _run_verified_build(
         channel_b_mode=channel_b_mode,
         board_layers=board_layers,
         ingest_metrics=ingest_metrics,
+        project_generated=not validate_failed,
     )
 
-    validate_failed = validate_summary is not None and validate_summary.get("passed") is False
-    validate_skipped = validate_summary is not None and bool(validate_summary.get("skipped"))
     if validate_failed:
         # 三审 H2b + 四审 #6：Exit-2 零脏文件契约——清除本次生成与历史遗留的全部
         # EDA 工程残件，仅保留 audit_report.html / verification_report.json 等报告类产物供排障。

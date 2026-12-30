@@ -1,22 +1,34 @@
-"""单文件零外链交互式 HTML 审查报告生成器（Phase 5）。
+"""单文件零外链交互式 HTML 审查报告生成器（浅色工程风改版）。
 
-特性（PROJECT_STATE Phase 5）：
+特性（PROJECT_STATE Phase 5 + 2026-12-30 表现层改版）：
 - 100% 单文件自包含，零外部 CDN/字体/CSS/JS 引用，断网离线打开零报错；
-- 支持 **PASSED / REVIEW_REQUIRED / HARD_HALTED** 全状态渲染（L1/L2 熔断时同样产出红牌/黄牌报告，
-  同时严守不落盘脏 `.eprj3` 红线）；
+- 支持 **PASSED / REVIEW_REQUIRED / HARD_HALTED** 全状态渲染（L1/L2 熔断时同样产出
+  红牌/黄牌报告，同时严守不落盘脏 ``.eprj3`` 红线）；
+- 三栏工程骨架（校验通道 / 结论+封装图 / 参数+冲突明细+日志）的数据全部由真实
+  IR / VerificationReport / FootprintGeom / format_validate 摘要派生，缺数据的项
+  显示"未执行"或直接不显示，绝不编造；
 - 使用 Jinja2 ``autoescape=True`` 防止特殊字符破坏 DOM/SVG。
 """
 
 from __future__ import annotations
 
+import math
+import re
 from pathlib import Path
 from typing import Any
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
-from markupsafe import Markup
+from markupsafe import Markup, escape
 
 from pinseal.models import ChipSpecIR, FootprintGeom, SymbolGeom, VerificationReport
 from pinseal.report.svg_render import render_footprint_svg, render_symbol_svgs
+from pinseal.solvers.stencil_thermal import (
+    AREA_RATIO_MIN,
+    ASPECT_RATIO_MIN,
+    COVERAGE_MAX,
+    COVERAGE_MIN,
+)
+from pinseal.verifier.cross_check import SOLDER_BRIDGE_ERROR_MM, SOLDER_BRIDGE_WARN_MM
 from pinseal.verifier.truth_adapters import TruthTable
 
 _TEMPLATE_DIR = Path(__file__).parent / "templates"
@@ -187,6 +199,572 @@ def _rules_sections(chip: ChipSpecIR, manifest: dict | None, footprint: Footprin
     }
 
 
+# ---------------------------------------------------------------- 浅色工程风上下文派生
+
+
+def _err_codes(report: VerificationReport, *prefixes: str) -> set[str]:
+    """收集指定前缀的 ERROR 问题码。"""
+    return {
+        i.code for i in report.issues
+        if i.severity == "ERROR" and i.code.startswith(tuple(prefixes))
+    }
+
+
+def min_gap_pair(fp: FootprintGeom) -> tuple[tuple[str, str], float] | None:
+    """实算外围焊盘同排（中心同行/同列）相邻对的边到边最小间隙（与 cross_check V5 同口径）。
+
+    仅比较中心严格同行/同列的焊盘对（跨侧对角对为矩形近似伪影，排除）。
+    返回 ``(("脚号1", "脚号2"), 间隙mm)``；不足 2 颗时返回 None。
+    """
+    outer = [p for p in fp.pads if not p.is_exposed_pad]
+    if len(outer) < 2:
+        return None
+    best = (float("inf"), None, None)
+    for i in range(len(outer)):
+        a = outer[i]
+        for j in range(i + 1, len(outer)):
+            b = outer[j]
+            dx_c = abs(b.center_x_mm - a.center_x_mm)
+            dy_c = abs(b.center_y_mm - a.center_y_mm)
+            if dx_c > 1e-6 and dy_c > 1e-6:
+                continue
+            dx = max(0.0, dx_c - (a.width_mm + b.width_mm) / 2)
+            dy = max(0.0, dy_c - (a.height_mm + b.height_mm) / 2)
+            gap = math.hypot(dx, dy)
+            if gap < best[0]:
+                best = (gap, a.number.strip(), b.number.strip())
+    if best[1] is None:
+        return None
+    return ((best[1], best[2]), round(best[0], 4))
+
+
+def _sidebar_checks(
+    chip: ChipSpecIR,
+    report: VerificationReport,
+    footprint: FootprintGeom | None,
+    truth: TruthTable | None,
+) -> list[dict[str, str]]:
+    """左栏「校验通道」行：状态灯 + 检查名 + 等宽数值。缺数据的检查显示"未执行"，绝不冒充通过。"""
+    checks: list[dict[str, str]] = []
+    v1v2_err = _err_codes(report, "V1_", "V2_")
+
+    # 引脚完整性
+    expected_total = chip.package.pin_count + (1 if chip.package.has_exposed_pad else 0)
+    checks.append({
+        "label": "引脚完整性",
+        "value": f"{len(chip.pin_table.pins)}/{expected_total}",
+        "status": "fail" if v1v2_err else "ok",
+    })
+
+    # 双通道一致（覆盖率 / L2 普通 IO 拼写差异；offline_ir 豁免模式无差异时显示"未执行"）
+    io_diff_reviews = [
+        i for i in report.issues
+        if i.code == "V3_IO_NAME_DIFF" and i.severity == "REVIEW_REQUIRED"
+    ]
+    if report.channel_b_coverage is not None:
+        cov = report.channel_b_coverage
+        degraded_issue = any(
+            i.code == "V3_CHANNEL_B_DEGRADED" and i.severity == "REVIEW_REQUIRED"
+            for i in report.issues
+        )
+        if degraded_issue or io_diff_reviews:
+            status = "review"
+        elif report.channel_b_degraded:
+            status = "warn"
+        else:
+            status = "ok"
+        checks.append({
+            "label": "双通道一致",
+            "value": f"{cov:.2f}",
+            "status": status,
+        })
+    elif io_diff_reviews:
+        checks.append({
+            "label": "双通道一致",
+            "value": f"{len(io_diff_reviews)} DIFF",
+            "status": "review",
+        })
+    elif report.channel_b_mode == "vlm_coarse":
+        checks.append({"label": "双通道一致", "value": "粗检", "status": "off"})
+    else:
+        checks.append({"label": "双通道一致", "value": "未执行", "status": "off"})
+
+    # 电源极性（V3 电源/真值冲突核对仅在提供真值表时执行）
+    v3_err = _err_codes(report, "V3_")
+    if truth is not None:
+        power_err = "V3_POWER_OR_TRUTH_CONFLICT" in v3_err
+        checks.append({
+            "label": "电源极性",
+            "value": "FAIL" if power_err else "PASS",
+            "status": "fail" if power_err else "ok",
+        })
+    else:
+        checks.append({"label": "电源极性", "value": "未执行", "status": "off"})
+
+    # 焊盘间隙（IPC 求解后实算，与 cross_check V5 同口径取最保守值；几何未求解 = 未执行）
+    if footprint is not None:
+        reported_gap = footprint.calc_trace.get("pad_gap_mm")
+        pair_res = min_gap_pair(footprint)
+        measured_gap = pair_res[1] if pair_res is not None else None
+        gap_candidates = [
+            g for g in (reported_gap, measured_gap)
+            if isinstance(g, (int, float)) and not isinstance(g, bool)
+        ]
+        if gap_candidates:
+            actual_gap = min(gap_candidates)
+            if actual_gap < SOLDER_BRIDGE_ERROR_MM:
+                status = "fail"
+            elif actual_gap <= SOLDER_BRIDGE_WARN_MM:
+                status = "warn"
+            else:
+                status = "ok"
+            checks.append({"label": "焊盘间隙", "value": f"{actual_gap:.2f}", "status": status})
+        else:
+            checks.append({"label": "焊盘间隙", "value": "—", "status": "ok"})
+    else:
+        checks.append({"label": "焊盘间隙", "value": "未执行", "status": "off"})
+
+    # 钢网覆盖（无散热盘封装无钢网，整行不显示；按 IPC-7525 门槛独立归因）
+    if footprint is not None:
+        cov = footprint.stencil_summary.get("coverage_actual")
+        if isinstance(cov, (int, float)):
+            stencil_fail = not (COVERAGE_MIN <= cov <= COVERAGE_MAX) or any(
+                (ap.area_ratio is not None and ap.area_ratio < AREA_RATIO_MIN)
+                or (ap.aspect_ratio is not None and ap.aspect_ratio < ASPECT_RATIO_MIN)
+                for ap in footprint.stencil_apertures
+            )
+            checks.append({
+                "label": "钢网覆盖",
+                "value": f"{cov:.2f}",
+                "status": "fail" if stencil_fail else "ok",
+            })
+
+    # 其余 L1 专项拦截：仅在触发时追加，避免正常通过时冗余，同时杜绝“左侧全绿但整页红牌”
+    if "V3_RULE_PIN_UNKNOWN" in v3_err:
+        checks.append({"label": "规则引脚", "value": "FAIL", "status": "fail"})
+    if _err_codes(report, "V4_"):
+        checks.append({"label": "封装自洽", "value": "FAIL", "status": "fail"})
+    if any(
+        i.severity == "ERROR" and i.code == "V5_IPC_PROCESS_VIOLATION"
+        and any(k in (i.message or "") for k in ("G_min", "树脂塞孔", "resin_plugged_6l"))
+        for i in report.issues
+    ):
+        checks.append({"label": "工艺约束", "value": "FAIL", "status": "fail"})
+    # 「规则召回」：报告上下文无逐报告数据源（仅 benchmarks 横测矩阵有），诚实不显示。
+    return checks
+
+
+def _format_validate_error_count(format_validate: dict) -> int:
+    return sum(
+        int((f.get("summary") or {}).get("error") or 0)
+        for f in format_validate.get("files", [])
+    )
+
+
+def _sidebar_outputs(
+    report: VerificationReport,
+    format_validate: dict | None,
+    project_generated: bool,
+    *,
+    dry_run: bool = False,
+    validate_failed: bool = False,
+) -> list[dict[str, str]]:
+    """左栏「输出」行：嘉立创工程 / 真机校验 / 退出码。"""
+    if project_generated:
+        proj_val, proj_status = ".eprj3", "ok"
+    elif dry_run and not (report.hard_halted or report.needs_review or validate_failed):
+        proj_val, proj_status = "演练跳过", "off"
+    else:
+        proj_val, proj_status = "未生成", "fail"
+    outputs: list[dict[str, str]] = [{
+        "label": "嘉立创工程",
+        "value": proj_val,
+        "status": proj_status,
+    }]
+    if format_validate is None or not format_validate.get("cli_available"):
+        outputs.append({"label": "真机校验", "value": "未执行", "status": "off"})
+    elif format_validate.get("passed"):
+        outputs.append({"label": "真机校验", "value": "0 ERR", "status": "ok"})
+    else:
+        n_err = _format_validate_error_count(format_validate)
+        outputs.append({
+            "label": "真机校验",
+            "value": f"{n_err} ERR" if n_err > 0 else "FAIL",
+            "status": "fail",
+        })
+    code = 2 if (report.hard_halted or validate_failed) else report.exit_code
+    outputs.append({
+        "label": "退出码",
+        "value": str(code),
+        "status": "ok" if code == 0 else ("review" if code == 3 else "fail"),
+    })
+    return outputs
+
+
+def _param_rows(
+    chip: ChipSpecIR,
+    footprint: FootprintGeom | None,
+    ingest_metrics: dict | None,
+) -> list[dict[str, str]]:
+    """右栏「封装参数」键值行（全部来自真实 IR / 求解结果）。"""
+    pkg = chip.package
+    rows: list[dict[str, str]] = [
+        {"label": "封装", "value": pkg.package_name},
+        {"label": "脚距", "value": f"{pkg.pitch_mm:.2f} mm"},
+    ]
+    if footprint is not None:
+        x_max = footprint.calc_trace.get("X_max_mm")
+        pad_len = footprint.calc_trace.get("pad_len_mm")
+        if isinstance(x_max, (int, float)) and isinstance(pad_len, (int, float)):
+            rows.append({"label": "焊盘", "value": f"{x_max:.2f} × {pad_len:.2f} mm"})
+    if pkg.has_exposed_pad and pkg.epad_x is not None and pkg.epad_y is not None:
+        rows.append({
+            "label": "EPAD",
+            "value": f"{pkg.epad_x.nom_mm:.2f} × {pkg.epad_y.nom_mm:.2f} mm",
+        })
+    tol_x = pkg.body_x.tolerance_mm / 2.0
+    tol_y = pkg.body_y.tolerance_mm / 2.0
+    tol_txt = f"±{tol_x:.2f} mm" if abs(tol_x - tol_y) < 1e-9 else f"X ±{tol_x:.2f} / Y ±{tol_y:.2f}"
+    rows.append({"label": "尺寸误差", "value": tol_txt})
+    models = (ingest_metrics or {}).get("models") or []
+    rows.append({
+        "label": "提取模型",
+        "value": ", ".join(str(m) for m in models) if models else "离线 IR（未走 LLM 提取）",
+    })
+    return rows
+
+
+def _conflict_rows(
+    chip: ChipSpecIR,
+    report: VerificationReport,
+    truth: TruthTable | None,
+    footprint: FootprintGeom | None,
+    *,
+    format_validate: dict | None = None,
+    validate_failed: bool = False,
+) -> list[dict[str, str]]:
+    """右栏「冲突明细」行：冲突引脚 / 通道A值 / 手册真值 / 手册页 / 熔断级别。"""
+    pins_by_num: dict[str, list] = {}
+    for p in chip.pin_table.pins:
+        pins_by_num.setdefault(p.number.strip(), []).append(p)
+    gap_pair = min_gap_pair(footprint) if footprint is not None else None
+    expected_total = chip.package.pin_count + (1 if chip.package.has_exposed_pad else 0)
+
+    rows: list[dict[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    blocking = [i for i in report.issues if i.severity in ("ERROR", "REVIEW_REQUIRED")]
+    for issue in blocking:
+        subjects = [t.strip() for t in (issue.subject or "").split(",") if t.strip()]
+        level_short = "L1" if issue.severity == "ERROR" else "L2"
+        code = issue.code
+        is_gap_issue = code == "V5_IPC_PROCESS_VIOLATION" and (
+            "间隙" in (issue.message or "") or "阻焊桥" in (issue.message or "")
+        )
+        pin_subjects = [s for s in subjects if s.isdigit() or s in pins_by_num]
+        if pin_subjects:
+            for subj in pin_subjects:
+                key = (subj, issue.code)
+                if key in seen:
+                    continue
+                seen.add(key)
+                pin_list = pins_by_num.get(subj, [])
+                first_pin = pin_list[0] if pin_list else None
+                if issue.code == "V2_PIN_MISSING_OR_DUPLICATE" and len(pin_list) > 1:
+                    uniq_names = list(dict.fromkeys(p.name for p in pin_list))
+                    a_value = (
+                        f"{uniq_names[0]} ×{len(pin_list)}"
+                        if len(uniq_names) == 1
+                        else " / ".join(uniq_names)
+                    )
+                elif pin_list:
+                    a_value = first_pin.name if first_pin else subj
+                elif issue.code == "V3_RULE_PIN_UNKNOWN":
+                    a_value = "规则引用"
+                else:
+                    a_value = "缺失"
+                truth_pin = truth.get(subj) if truth else None
+                rows.append({
+                    "pin": subj,
+                    "a_value": a_value,
+                    "truth": truth_pin.name if truth_pin is not None else "—",
+                    "page": str(
+                        issue.evidence_page or (first_pin.evidence_page if first_pin else "") or "—"
+                    ),
+                    "level": level_short,
+                    "code": code,
+                    "title": issue.message,
+                })
+        elif is_gap_issue and gap_pair is not None:
+            rows.append({
+                "pin": "–".join(gap_pair[0]),
+                "a_value": f"{gap_pair[1]:.2f} mm",
+                "truth": f"≥ {SOLDER_BRIDGE_ERROR_MM:.2f} mm",
+                "page": str(issue.evidence_page or "—"),
+                "level": level_short,
+                "code": code,
+                "title": issue.message,
+            })
+        elif code == "V3_CHANNEL_B_DEGRADED":
+            cov = report.channel_b_coverage
+            rows.append({
+                "pin": "通道B",
+                "a_value": f"{cov * 100:.1f}%" if cov is not None else "缺失",
+                "truth": "100%",
+                "page": str(issue.evidence_page or "—"),
+                "level": level_short,
+                "code": code,
+                "title": issue.message,
+            })
+        elif code == "V1_PIN_COUNT_MISMATCH":
+            rows.append({
+                "pin": "总脚数",
+                "a_value": str(len(chip.pin_table.pins)),
+                "truth": str(expected_total),
+                "page": str(issue.evidence_page or "—"),
+                "level": level_short,
+                "code": code,
+                "title": issue.message,
+            })
+        else:
+            rows.append({
+                "pin": (issue.subject or issue.category or "—")[:12],
+                "a_value": issue.category or "—",
+                "truth": "—",
+                "page": str(issue.evidence_page or "—"),
+                "level": level_short,
+                "code": code,
+                "title": issue.message,
+            })
+    if validate_failed and format_validate is not None:
+        n_err = _format_validate_error_count(format_validate)
+        rows.append({
+            "pin": "真机校验",
+            "a_value": f"{n_err} ERR" if n_err > 0 else "FAIL",
+            "truth": "0 ERR",
+            "page": "—",
+            "level": "L1",
+            "code": "FORMAT_VALIDATE_FAILED",
+            "title": "lceda-pro format validate 未通过，已清理脏工程并退出",
+        })
+    return rows
+
+
+def _log_lines(
+    chip: ChipSpecIR,
+    report: VerificationReport,
+    footprint: FootprintGeom | None,
+    format_validate: dict | None,
+    project_generated: bool,
+    *,
+    ingest_metrics: dict | None = None,
+    dry_run: bool = False,
+    validate_failed: bool = False,
+) -> list[dict[str, str]]:
+    """右栏「运行日志」：等宽小字，[OK] 绿 / [!!] 红（警告橙）。全部来自真实运行数据。"""
+    logs: list[dict[str, str]] = []
+    pkg = chip.package
+    logs.append({"cls": "ok", "text": f"IR 解析 · {chip.part_number}（{pkg.family} · {pkg.density_level}）"})
+    models = (ingest_metrics or {}).get("models") or []
+    if models:
+        logs.append({"cls": "ok", "text": f"提取模型 · {', '.join(str(m) for m in models)}"})
+    logs.append({
+        "cls": "ok",
+        "text": f"引脚 {len(chip.pin_table.pins)} 脚 · 封装标称 "
+                f"{pkg.pin_count}{' +EPAD' if pkg.has_exposed_pad else ''}",
+    })
+    if footprint is not None:
+        ct = footprint.calc_trace
+        z, g, x = ct.get("Z_max_mm"), ct.get("G_min_mm"), ct.get("X_max_mm")
+        gap = ct.get("pad_gap_mm")
+        if all(isinstance(v, (int, float)) for v in (z, g, x, gap)):
+            logs.append({
+                "cls": "ok",
+                "text": f"IPC-7351B 求解 · Z {z:.2f} / G {g:.2f} / X {x:.2f} / gap {gap:.2f}",
+            })
+        cov = footprint.stencil_summary.get("coverage_actual")
+        if isinstance(cov, (int, float)):
+            nx, ny = footprint.stencil_summary.get("Nx"), footprint.stencil_summary.get("Ny")
+            grid = f"{nx}×{ny}" if nx and ny else ""
+            logs.append({
+                "cls": "ok",
+                "text": f"钢网 {grid + ' · ' if grid else ''}覆盖 {cov:.2f} · "
+                        f"过孔 {len(footprint.thermal_vias)}",
+            })
+    for issue in report.issues:
+        if issue.severity == "INFO":
+            logs.append({"cls": "ok", "text": f"{issue.code} {issue.message}"})
+        elif issue.severity == "ERROR":
+            logs.append({"cls": "err", "text": f"{issue.code} {issue.message}"})
+        else:
+            logs.append({"cls": "warn", "text": f"{issue.code} {issue.message}"})
+    if format_validate is not None and format_validate.get("cli_available"):
+        if format_validate.get("passed"):
+            logs.append({"cls": "ok", "text": "lceda-pro validate: PASS (0 ERROR)"})
+        else:
+            n_err = _format_validate_error_count(format_validate)
+            detail = f"{n_err} ERROR" if n_err > 0 else "CLI ERROR"
+            logs.append({"cls": "err", "text": f"lceda-pro validate: FAIL ({detail})"})
+    code = 2 if (report.hard_halted or validate_failed) else report.exit_code
+    if code == 0:
+        if dry_run or not project_generated:
+            logs.append({"cls": "ok", "text": "EXIT 0 · 演练模式（--dry-run）"})
+        else:
+            logs.append({"cls": "ok", "text": "EXIT 0 · 工程已生成"})
+    elif code == 3:
+        logs.append({"cls": "warn", "text": "EXIT 3 · 已暂停，待人工裁决"})
+    elif validate_failed and not report.hard_halted:
+        logs.append({"cls": "err", "text": "EXIT 2 · 真机校验失败，工程已清理"})
+    else:
+        logs.append({"cls": "err", "text": "EXIT 2 · 已拦截，未生成工程"})
+    return logs
+
+
+def _svg_conflicts(
+    chip: ChipSpecIR,
+    report: VerificationReport,
+    footprint: FootprintGeom | None,
+) -> tuple[list[dict[str, str]], dict | None]:
+    """封装图冲突高亮数据：``[{"number", "tag"}]`` + 间隙焊盘对。仅高亮真实存在的焊盘。
+
+    标签取值（全部由真实数据判定）：引脚表重复 → DUPLICATED；焊盘存在但引脚表缺失 →
+    MISSING；规则引用未知脚 → UNKNOWN；电源/真值冲突 → CONFLICT。
+    """
+    if footprint is None:
+        return [], None
+    tag_map = {
+        "V3_POWER_OR_TRUTH_CONFLICT": "CONFLICT",
+        "V3_RULE_PIN_UNKNOWN": "UNKNOWN",
+        "V3_IO_NAME_DIFF": "IO_DIFF",
+    }
+    present = {p.number.strip() for p in footprint.pads}
+    pin_counts: dict[str, int] = {}
+    for p in chip.pin_table.pins:
+        n = p.number.strip()
+        pin_counts[n] = pin_counts.get(n, 0) + 1
+
+    def _tag(num: str, code: str) -> str:
+        if pin_counts.get(num, 0) > 1:
+            return "DUPLICATED"
+        if num not in pin_counts:
+            return "UNKNOWN" if code == "V3_RULE_PIN_UNKNOWN" else "MISSING"
+        return tag_map.get(code, "CONFLICT")
+
+    conflicts: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for issue in report.issues:
+        if issue.severity not in ("ERROR", "REVIEW_REQUIRED") or not issue.subject:
+            continue
+        for tok in issue.subject.split(","):
+            t = tok.strip()
+            if t and t in present and t not in seen:
+                seen.add(t)
+                conflicts.append({"number": t, "tag": _tag(t, issue.code)})
+    gap_pair = min_gap_pair(footprint)
+    gap_hl: dict | None = None
+    v5_gap_err = any(
+        i.severity == "ERROR" and i.code == "V5_IPC_PROCESS_VIOLATION"
+        and ("间隙" in (i.message or "") or "阻焊桥" in (i.message or ""))
+        for i in report.issues
+    )
+    if v5_gap_err and gap_pair is not None:
+        gap_hl = {"pair": gap_pair[0], "value_mm": gap_pair[1]}
+    return conflicts, gap_hl
+
+
+def _conclusion(
+    chip: ChipSpecIR,
+    report: VerificationReport,
+    gate_state: str,
+    footprint: FootprintGeom | None,
+    truth: TruthTable | None,
+    *,
+    dry_run: bool = False,
+    validate_failed: bool = False,
+) -> dict[str, Any]:
+    """结论行：状态灯 + 大标题 + 等宽状态码 + 一行说明（冲突词红色加粗）。"""
+    pkg = chip.package
+    expected_total = pkg.pin_count + (1 if pkg.has_exposed_pad else 0)
+    degraded: Markup | None = None
+    if report.channel_b_degraded and report.channel_b_coverage is not None:
+        cov_pct = report.channel_b_coverage * 100
+        resolved = gate_state == "PASSED"
+        tail = " · 已人工签字放行，降级标注保留" if resolved else " · 双通道未达标，待人工签字"
+        degraded = Markup(
+            f"降级通过：通道 B 覆盖率 {cov_pct:.1f}%"
+            f"（{int(report.channel_b_verified_pins or 0)}/{int(report.channel_b_total_pins or 0)} 脚）"
+            f"＜ 100% 门槛{escape(tail)}"
+        )
+    elif report.channel_b_degraded:
+        degraded = Markup("降级：通道 B 逐脚覆盖率数据缺失 · 双通道未达标")
+
+    if gate_state == "PASSED":
+        title = f"{chip.part_number} 演练通过" if dry_run else f"{chip.part_number} 建库完成"
+        suffix = " · 演练模式（未落盘工程）" if dry_run else ""
+        return {
+            "state": "ok",
+            "title": title,
+            "code": "EXIT 0 · PASSED",
+            "note": Markup(
+                "引脚 {n}/{m} 零冲突 · IPC 求解通过{suf}"
+            ).format(
+                n=escape(str(len(chip.pin_table.pins))),
+                m=escape(str(expected_total)),
+                suf=escape(suffix),
+            ),
+            "degraded": degraded,
+        }
+
+    blocking = [i for i in report.issues if i.severity in ("ERROR", "REVIEW_REQUIRED")]
+    pin_map = {p.number.strip(): p for p in chip.pin_table.pins}
+    _MEASURED_RE = re.compile(r"\d+(?:\.\d+)?mm")
+    pieces: list[Markup] = []
+    for issue in blocking[:2]:
+        subj = (issue.subject or "").split(",")[0].strip()
+        msg = issue.message
+        if "：" in msg:
+            head, _tail = msg.split("：", 1)
+            short = head if len(head) >= 4 else msg
+        else:
+            short = msg
+        if len(short) > 46:
+            short = short[:44] + "…"
+        if subj and (subj in pin_map or subj.isdigit()):
+            pieces.append(Markup("脚 {s} {m}").format(
+                s=Markup(f"<strong class=\"hl-err\">{escape(subj)}</strong>"),
+                m=escape(short),
+            ))
+        else:
+            # 非引脚主体（几何/工艺类）：加粗消息中的实测数值（如 0.06mm），不加粗主体名
+            segs = _MEASURED_RE.split(short)
+            matches = _MEASURED_RE.findall(short)
+            buf: Markup = escape(segs[0]) if segs else Markup("")
+            for mval, seg in zip(matches, segs[1:]):
+                buf += Markup(f"<strong class=\"hl-err\">{escape(mval)}</strong>")
+                buf += escape(seg)
+            pieces.append(buf)
+    if len(blocking) > 2:
+        pieces.append(Markup("等 {k} 条拦截").format(k=escape(str(len(blocking)))))
+    if gate_state == "HARD_HALTED":
+        if validate_failed and not pieces:
+            note = Markup("lceda-pro format validate 真机校验未通过，已清理脏工程")
+        else:
+            note = Markup(" · ").join(pieces) if pieces else Markup("L1 硬熔断")
+        return {
+            "state": "fail",
+            "title": "已拦截，未生成工程",
+            "code": "EXIT 2 · HALTED",
+            "note": note,
+            "degraded": degraded,
+        }
+    return {
+        "state": "review",
+        "title": "待人工裁决",
+        "code": "EXIT 3 · REVIEW",
+        "note": Markup(" · ").join(pieces) if pieces else Markup("L2 软熔断"),
+        "degraded": degraded,
+    }
+
+
 def render_audit_report_html(
     chip: ChipSpecIR,
     report: VerificationReport,
@@ -199,48 +777,70 @@ def render_audit_report_html(
     channel_b_mode: str = "offline_ir",
     board_layers: int = 4,
     ingest_metrics: dict | None = None,
+    project_generated: bool | None = None,
+    dry_run: bool = False,
 ) -> str:
-    """渲染单文件自包含交互式 HTML 审查报告字符串（零外链）。"""
-    fp_svg = Markup(render_footprint_svg(footprint)) if footprint is not None else None
+    """渲染单文件自包含交互式 HTML 审查报告字符串（零外链，浅色工程风）。"""
+    validate_failed = (
+        format_validate_summary is not None and format_validate_summary.get("passed") is False
+    )
+    if project_generated is None:
+        # 未显式声明时按熔断/校验/演练状态保守推断：熔断路径绝不落盘工程
+        project_generated = not (
+            report.hard_halted or report.needs_review or validate_failed or dry_run
+        )
+
+    conflicts, gap_hl = _svg_conflicts(chip, report, footprint)
+    fp_svg = Markup(render_footprint_svg(
+        footprint,
+        package=chip.package,
+        part_number=chip.part_number,
+        conflicts=conflicts,
+        gap_highlight=gap_hl,
+        chip_rules=chip.rules,
+    )) if footprint is not None else None
     sym_units = (
         [{**item, "svg": Markup(item["svg"])} for item in render_symbol_svgs(symbol)]
         if symbol is not None
         else []
     )
 
-    if report.hard_halted:
+    if report.hard_halted or validate_failed:
         gate_state = "HARD_HALTED"
-        gate_label = "L1 硬熔断 · 禁止落盘 .eprj3 (Exit Code 2)"
     elif report.needs_review:
         gate_state = "REVIEW_REQUIRED"
-        gate_label = "L2 软熔断 · 待人工签字裁决 (Exit Code 3)"
     else:
         gate_state = "PASSED"
-        gate_label = "零容错校验通过 · 工程已放行 (Exit Code 0)"
-
-    counts = {
-        "ERROR": sum(1 for i in report.issues if i.severity == "ERROR"),
-        "REVIEW_REQUIRED": sum(1 for i in report.issues if i.severity == "REVIEW_REQUIRED"),
-        "WARNING": sum(1 for i in report.issues if i.severity == "WARNING"),
-        "INFO": sum(1 for i in report.issues if i.severity == "INFO"),
-    }
 
     template = _ENV.get_template("audit_report.html.j2")
     return template.render(
         chip=chip,
         report=report,
         gate_state=gate_state,
-        gate_label=gate_label,
-        counts=counts,
         footprint=footprint,
         footprint_svg=fp_svg,
         symbol_units=sym_units,
         pin_rows=_pin_audit_rows(chip, report, truth),
         rules_sections=_rules_sections(chip, manifest, footprint),
-        format_validate=format_validate_summary,
-        channel_b_mode=channel_b_mode,
         board_layers=board_layers,
-        ingest_metrics=ingest_metrics,
+        conclusion=_conclusion(
+            chip, report, gate_state, footprint, truth,
+            dry_run=dry_run, validate_failed=validate_failed,
+        ),
+        checks=_sidebar_checks(chip, report, footprint, truth),
+        outputs=_sidebar_outputs(
+            report, format_validate_summary, project_generated,
+            dry_run=dry_run, validate_failed=validate_failed,
+        ),
+        params=_param_rows(chip, footprint, ingest_metrics),
+        conflicts=_conflict_rows(
+            chip, report, truth, footprint,
+            format_validate=format_validate_summary, validate_failed=validate_failed,
+        ),
+        logs=_log_lines(
+            chip, report, footprint, format_validate_summary, project_generated,
+            ingest_metrics=ingest_metrics, dry_run=dry_run, validate_failed=validate_failed,
+        ),
     )
 
 

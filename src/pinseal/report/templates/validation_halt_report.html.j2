@@ -6,81 +6,153 @@
 <title>PinSeal 芯印熔断报告 · {{ code }}</title>
 <style>
   :root {
-    --bg: #0f172a;
-    --surface: #1e293b;
-    --surface-2: #0b1120;
-    --border: #334155;
-    --text: #f1f5f9;
-    --muted: #94a3b8;
-    --err: #ef4444;
-    --mono: "JetBrains Mono", "Cascadia Code", ui-monospace, Consolas, monospace;
-    --sans: "Inter", "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+    --bg: #fbfbfc;
+    --surface: #ffffff;
+    --side: #f6f7f8;
+    --border: #e3e5e8;
+    --txt: #17191d;
+    --txt-2: #4a5058;
+    --txt-3: #8a9099;
+    --accent: #e8730c;
+    --ok: #1e9e57;
+    --err: #d64541;
+    --err-text: #b3261e;
+    --err-bg: #fdf1f0;
+    --mono: ui-monospace, Consolas, "Courier New", monospace;
+    --sans: system-ui, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
   }
   * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
   body {
-    margin: 0; padding: 24px; background: var(--bg); color: var(--text);
-    font-family: var(--sans); line-height: 1.5; font-size: 14px;
+    background: var(--bg); color: var(--txt);
+    font-family: var(--sans); font-size: 13px; line-height: 1.55;
   }
-  .container { max-width: 1080px; margin: 0 auto; display: flex; flex-direction: column; gap: 20px; }
-  .hero {
-    background: linear-gradient(135deg, #1e293b 0%, #0f172a 100%);
-    border: 1px solid var(--border); border-radius: 12px; padding: 20px 24px;
-    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 16px;
+  .mono { font-family: var(--mono); }
+  .topbar {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 0 20px; height: 46px;
+    background: var(--surface); border-bottom: 1px solid var(--border);
   }
-  .hero h1 { margin: 0 0 6px 0; font-size: 22px; }
-  .hero .subtitle { color: var(--muted); font-family: var(--mono); font-size: 13px; }
-  .badge {
-    display: inline-flex; align-items: center; gap: 6px; padding: 6px 14px;
-    border-radius: 999px; font-weight: 700; font-size: 13px; font-family: var(--mono);
+  .brand { font-weight: 700; font-size: 15px; }
+  .brand .brand-cn { color: var(--accent); }
+  .topbar-meta { color: var(--txt-3); font-size: 11.5px; font-family: var(--mono); }
+  .layout {
+    display: grid; grid-template-columns: 200px minmax(0, 1fr);
+    max-width: 1180px; margin: 0 auto; align-items: stretch;
   }
-  .badge-HARD_HALTED { background: rgba(239,68,68,0.2); color: #f87171; border: 1px solid #ef4444; }
-  .halt-banner {
-    border-radius: 10px; padding: 16px 20px;
-    background: rgba(239,68,68,0.12); border: 1px solid #ef4444;
+  .side-left { background: var(--side); padding: 14px 12px 20px; border-right: 1px solid var(--border); }
+  .center { background: var(--surface); padding: 18px 22px 24px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+  .side-title { font-size: 10px; letter-spacing: 0.3em; color: var(--txt-3); margin: 14px 0 8px; font-weight: 600; }
+  .side-group:first-child .side-title { margin-top: 0; }
+  .check-row { display: flex; align-items: center; gap: 7px; padding: 5px 8px; border-radius: 3px; margin-bottom: 2px; }
+  .check-row.is-fail { background: var(--err-bg); }
+  .check-name { flex: 1; color: var(--txt-2); }
+  .check-val { font-family: var(--mono); font-size: 12px; color: var(--txt); }
+  .check-row.st-fail .check-val { color: var(--err-text); font-weight: 700; }
+  .check-row.st-off .check-val, .check-row.st-off .check-name { color: var(--txt-3); }
+  .lamp { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--txt-3); }
+  .lamp-ok { background: var(--ok); }
+  .lamp-fail { background: var(--err); }
+  .lamp-off { background: #cfd3d8; }
+  .conclusion { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .lamp-big { width: 12px; height: 12px; }
+  .concl-title { margin: 0; font-size: 21px; font-weight: 700; color: var(--err-text); }
+  .concl-code {
+    font-family: var(--mono); font-size: 12px; font-weight: 700;
+    padding: 3px 10px; border: 1px solid var(--border); border-radius: 3px; color: var(--err-text);
   }
-  .card {
-    background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 18px 20px;
+  .concl-code.badge-HARD_HALTED { color: var(--err-text); border-color: var(--err); }
+  .concl-note { margin: 0; color: var(--txt-2); }
+  .halt-block { border: 1px solid var(--err); border-radius: 3px; background: var(--err-bg); padding: 12px 14px; }
+  .halt-block strong { color: var(--err-text); }
+  .conflicts { width: 100%; border-collapse: collapse; font-size: 12px; }
+  .conflicts th {
+    text-align: left; color: var(--txt-3); font-weight: 600; font-size: 10px;
+    letter-spacing: 0.08em; padding: 4px 6px; border-bottom: 1px solid var(--border);
   }
-  .card h2 {
-    margin: 0 0 12px 0; font-size: 16px; border-bottom: 1px solid var(--border); padding-bottom: 8px;
+  .conflicts td { padding: 6px; border-bottom: 1px solid var(--border); font-family: var(--mono); vertical-align: top; }
+  .conflicts td.lv { color: var(--err-text); font-weight: 700; font-size: 10.5px; }
+  .conflicts td.msg { white-space: pre-wrap; word-break: break-word; }
+  .kv { width: 100%; border-collapse: collapse; }
+  .kv td { padding: 6px 2px; border-bottom: 1px solid var(--border); font-size: 12px; vertical-align: top; }
+  .kv td.k { color: var(--txt-3); width: 64px; white-space: nowrap; }
+  .kv td.v { font-family: var(--mono); color: var(--txt); word-break: break-all; }
+  .footbar {
+    display: flex; justify-content: space-between; align-items: center;
+    max-width: 1180px; margin: 0 auto; padding: 10px 20px;
+    border-top: 1px solid var(--border); color: var(--txt-3); font-size: 12px; background: var(--surface);
   }
-  .pill-ERROR {
-    display: inline-block; padding: 2px 7px; border-radius: 999px; font-size: 11px;
-    font-family: var(--mono); font-weight: 700; background: rgba(239,68,68,0.22); color: #fca5a5;
+  .foot-right { font-family: var(--mono); font-size: 11.5px; }
+  @media (max-width: 760px) {
+    .layout { display: flex; flex-direction: column; }
+    .side-left { order: 2; border-right: none; border-top: 1px solid var(--border); }
+    .center { order: 1; }
   }
-  pre {
-    margin: 8px 0 0 0; padding: 12px; background: var(--surface-2); border: 1px solid var(--border);
-    border-radius: 8px; font-family: var(--mono); font-size: 12px; white-space: pre-wrap; word-break: break-word;
+  @media print {
+    body { background: #ffffff; color: #000000; }
+    .side-left { background: #ffffff !important; }
+    .concl-code, .halt-block { border: 1px solid #999; }
   }
-  footer { text-align: center; color: var(--muted); font-size: 12px; padding: 8px 0; }
 </style>
 </head>
 <body>
-<div class="container">
-  <section class="hero">
-    <div>
-      <h1>PinSeal 芯印 · 零容错熔断审查报告</h1>
-      <div class="subtitle">Subject: {{ report.subject }} | Rule Code: {{ code }}</div>
+
+<header class="topbar">
+  <div class="brand">PinSeal <span class="brand-cn">芯印</span></div>
+  <div class="topbar-meta mono">audit_report · 熔断 · {{ report.subject or code }}</div>
+</header>
+
+<main class="layout">
+  <aside class="side-left">
+    <div class="side-group">
+      <div class="side-title">校验通道</div>
+      <div class="check-row st-off"><span class="lamp lamp-off"></span><span class="check-name">引脚完整性</span><span class="check-val">未执行</span></div>
+      <div class="check-row st-off"><span class="lamp lamp-off"></span><span class="check-name">双通道一致</span><span class="check-val">未执行</span></div>
+      <div class="check-row st-off"><span class="lamp lamp-off"></span><span class="check-name">电源极性</span><span class="check-val">未执行</span></div>
+      <div class="check-row st-off"><span class="lamp lamp-off"></span><span class="check-name">焊盘间隙</span><span class="check-val">未执行</span></div>
+      <div class="check-row st-off"><span class="lamp lamp-off"></span><span class="check-name">钢网覆盖</span><span class="check-val">未执行</span></div>
     </div>
-    <span class="badge badge-HARD_HALTED">{{ gate_label }}</span>
-  </section>
+    <div class="side-group">
+      <div class="side-title">输出</div>
+      <div class="check-row is-fail st-fail"><span class="lamp lamp-fail"></span><span class="check-name">嘉立创工程</span><span class="check-val">未生成</span></div>
+      <div class="check-row st-off"><span class="lamp lamp-off"></span><span class="check-name">真机校验</span><span class="check-val">未执行</span></div>
+      <div class="check-row is-fail st-fail"><span class="lamp lamp-fail"></span><span class="check-name">退出码</span><span class="check-val">2</span></div>
+    </div>
+  </aside>
 
-  <section class="halt-banner" id="halt-alert">
-    <strong>⛔ L1 硬熔断已触发（Exit Code 2）：输入 IR / 提取数据未通过确定性 Schema 校验，严禁生成任何 .eprj3 / .esch2 / .epcb2 工程文件！</strong>
-  </section>
+  <section class="center">
+    <div class="conclusion">
+      <span class="lamp lamp-big lamp-fail"></span>
+      <h1 class="concl-title">已拦截，未生成工程</h1>
+      <span class="concl-code badge-HARD_HALTED">EXIT 2 · HALTED</span>
+    </div>
+    <p class="concl-note">{% if report.subject %}主体：<span class="mono">{{ report.subject }}</span> · {% endif %}输入 IR / 提取数据未通过确定性 Schema 校验，流水线在任何几何求解与工程写出前即熔断。</p>
 
-  <section class="card">
-    <h2>拦截明细（{{ report.issues|length }} 条）</h2>
-    {% for issue in report.issues %}
-      <div style="margin-bottom:14px;">
-        <span class="pill-ERROR">{{ issue.code }}</span>
-        <span style="color:var(--muted);font-family:var(--mono);font-size:12px;margin-left:6px;">{{ issue.category }}</span>
-        <pre>{{ issue.message }}</pre>
-      </div>
-    {% endfor %}
-  </section>
+    <section class="halt-block" id="halt-alert">
+      <strong>L1 硬熔断（Exit Code 2）：目标目录严禁生成任何 .eprj3 / .esch2 / .epcb2 工程文件！</strong>
+    </section>
 
-  <footer>PinSeal（芯印） · 嘉立创 EDA 4.1.140 零容错建库与规则提取工厂 · 单文件离线审查报告</footer>
-</div>
+    <div>
+      <div class="side-title">冲突明细</div>
+      <table class="conflicts">
+        <thead><tr><th>规则码</th><th>分类</th><th>明细</th></tr></thead>
+        <tbody>
+          {% for issue in report.issues %}
+          <tr>
+            <td class="lv">{{ issue.code }}</td>
+            <td>{{ issue.category or "—" }}</td>
+            <td class="msg">{{ issue.message }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+</main>
+
+<footer class="footbar">
+  <span class="slogan">宁可不建，不可建错。</span>
+  <span class="foot-right">PinSeal · #嘉立创EDA AI生态热身赛</span>
+</footer>
 </body>
 </html>
