@@ -10,9 +10,9 @@
 | 字段 | 当前值 | 说明 |
 |---|---|---|
 | **current_phase** | `Phase 6` | 当前唯一允许执行的阶段（严禁跨阶段执行） |
-| **status** | `EPAD L2 闭环已通过独立审查（377 测试），下一步为演示视频` | 取值：`READY_FOR_WEAK_MODEL` / `WAITING_STRONG_REVIEW` / `FIX_REQUIRED` / `ALL_DONE`（待演示视频完成后再标 `ALL_DONE`） |
+| **status** | `90 秒分享版演示视频已发布抖音并回填 README，主赛完整版制作中` | 取值：`READY_FOR_WEAK_MODEL` / `WAITING_STRONG_REVIEW` / `FIX_REQUIRED` / `ALL_DONE`（待主赛完整版视频收口后再标 `ALL_DONE`） |
 | **last_updated_by** | `StrongModel` | 最后更新角色（`StrongModel` / `WeakModel`） |
-| **last_updated_at** | `2027-01-01 13:48` | 最后更新时间（独立终端四审两项打回复测全过、EPAD L2 闭环放行提交推送，下一步为演示视频） |
+| **last_updated_at** | `2027-01-01 22:22` | 最后更新时间（90 秒分享版演示视频已发布抖音 `https://v.douyin.com/5RbnYfRMEVw/` 并回填 README） |
 | **workspace_root** | `D:\Projects\HardwareAgent` | 唯一合法工作区（严禁在外部新建项目目录） |
 
 ---
@@ -28,7 +28,7 @@
 | **Phase 3** | 嘉立创 EDA 4.1.140 原生格式发射器、规则注入与真机 CLI 校验 | `APPROVED` | `48a98c1` | 2026-12-29 10:00 |
 | **Phase 4** | PDF 定向定位 + 双通道 LLM 提取引擎 + 完整端到端 CLI | `APPROVED` | `1a5b61d` | 2026-12-29 12:25 |
 | **Phase 5** | 单文件交互式 SVG/HTML 审查看板 + 4 大公开测试案例 + `SKILL.md` | `APPROVED` | `c28d2ea` | 2026-12-29 16:08 |
-| **Phase 6** | 多厂商大模型横向实测矩阵、文档终稿与赛事打包交付 | EPAD L2 闭环已通过独立审查（四轮对抗审查全过，`377` 测试全绿；此前已完成第二轮优化 1–4、嘉立创 EDA `4.1.148` 兼容适配与浅色工程风看板改版）；下一步为演示视频，暂不标 `ALL_DONE` | `7ce1bd5` + 本次 EPAD 闭环提交 | 2027-01-01 13:48（EPAD L2 闭环放行） |
+| **Phase 6** | 多厂商大模型横向实测矩阵、文档终稿与赛事打包交付 | EPAD L2 闭环已通过独立审查（`377` 测试全绿）；**90 秒分享版演示视频已发布抖音**（`https://v.douyin.com/5RbnYfRMEVw/`）并回填 README，主赛完整版制作中 | `7ce1bd5` + EPAD 闭环 + 演示视频回填 | 2027-01-01 22:22（90 秒分享版视频发布并回填） |
 
 ---
 
@@ -1132,3 +1132,6 @@
      - `python -m ruff check src tests scripts benchmarks` → **`All checks passed!`**；`.\cases\case04_fault_injection\run.ps1` → **`All Case 04 assertions PASSED!`**；`git diff -- benchmarks/results/ tests/conftest.py` → **为空**；离线 ESP32-S3 L2 暂停（Exit `3`）→ `--resolve` 补填 `4.0×4.0`（Exit `0`）正向抽测通过；`lceda-pro session list --json` → **`non_closed=0`**。
      - **全量 `pytest`（377 项）**：首轮在 JLCEDA Pro 零会话冷启动状态下跑出 `376 passed, 1 failed`（`tests/test_lceda_cli_validate.py::TestRealCli::test_headless_drc_case2_rules_readback` 遇 `openDocument` 60s `REQUEST_TIMEOUT`）；随即单跑该用例复测 **`1 passed in 41.64s`**，确认为冷启动偶发超时而非代码回归，377 项测试全部通过。
   3. **收口动作**：完成 22 个改动文件提交前敏感信息扫描（密钥/个人路径/邮箱明文 0 泄露）后提交并推送至 `origin/main`；下一步为演示视频录制与交付。
+- **90 秒分享版演示视频发布与 README 回填（2027-01-01 22:22）**：
+  - **发布链接（抖音）**：`https://v.douyin.com/5RbnYfRMEVw/`（90 秒分享版，主赛完整版制作中；话题 `#嘉立创EDA AI生态热身赛`）。
+  - **仓库更新**：新增红屏拦截封面图 `docs/assets/demo_video_cover_red_halt.png`，回填 `README.md` §九.1 封面跳转链接与说明，更新 `PROJECT_STATE.md`；零修改源码、`benchmarks/results/` 与 `tests/`。
