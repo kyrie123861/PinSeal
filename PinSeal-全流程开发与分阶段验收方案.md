@@ -159,7 +159,7 @@ dev = [
     ├─ 规则 V4：机械尺寸物理自洽性校验（min ≤ nom ≤ max；(N_side - 1) * pitch < body_size；EPAD < body_size - 2*lead）
     ├─ 规则 V5：IPC-7351B & IPC-7525 工艺边界校验（阻焊桥 < 0.10mm 或钢网面积比 < 0.66 / 宽高比 < 1.5 → L1 ERROR）
     └─ ★ 三级分级熔断决策：
-        ├─ L1 硬熔断（ERROR，Exit Code 2，不可绕过）：立即阻断落盘，输出冲突报告！
+        ├─ L1 硬熔断（ERROR，Exit Code 2，禁止落盘，不支持 `--resolve` 放行）：立即阻断落盘，输出冲突报告！
         ├─ L2 软熔断（REVIEW_REQUIRED，Exit Code 3）：暂停并导出待裁决清单，允许用户确认后传 `--resolve adjudications.json` 签字放行！
         └─ L3 提示（WARNING，Exit Code 0）：仅记录告警（如 0.10–0.15mm 阻焊桥警戒、2/4 层盘中孔成本提醒），正常落盘。
     │
@@ -491,7 +491,7 @@ python -m pytest tests/test_models.py -v
    - 当引脚数 > 36（如 48/56/64/100 脚）时：自动拆分为多个语义 Unit（`Unit 1: Power & System`、`Unit 2: Port A / Comm`、`Unit 3: Port B / IO`...），每个引脚坐标严格对齐 10-unit 网格，绝不重叠、绝不漏脚。
 4. 实现 `src/pinseal/verifier/truth_adapters.py` 与 `src/pinseal/verifier/cross_check.py`：
    - 完整实现 **V1~V5 校验 + 三级分级熔断 + `--resolve` 人工裁决放行**：
-     - **L1 硬熔断（`ERROR`，不可绕过，禁止落盘 `.eprj3`）**：
+     - **L1 硬熔断（`ERROR`，禁止落盘 `.eprj3`，不支持 `--resolve` 放行）**：
        - `V1_PIN_COUNT_MISMATCH`（总数不符）
        - `V2_PIN_MISSING_OR_DUPLICATE`（缺脚或重脚）
        - `V3_POWER_OR_TRUTH_CONFLICT`（电源/地脚极性冲突，或与原厂真值 XML/JSON 冲突）

@@ -13,7 +13,17 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    StrictFloat,
+    StrictInt,
+    model_validator,
+)
+
+StrictNumber = StrictFloat | StrictInt
 
 # ---------------------------------------------------------------- 基础范围
 
@@ -31,9 +41,9 @@ class DimensionRange(BaseModel):
 
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
-    min_mm: float = Field(ge=0, description="最小值（mm）")
-    nom_mm: float = Field(description="标称值（mm）")
-    max_mm: float = Field(description="最大值（mm）")
+    min_mm: StrictNumber = Field(ge=0, description="最小值（mm）")
+    nom_mm: StrictNumber = Field(description="标称值（mm）")
+    max_mm: StrictNumber = Field(description="最大值（mm）")
 
     @model_validator(mode="after")
     def _check_order(self) -> DimensionRange:
@@ -47,7 +57,7 @@ class DimensionRange(BaseModel):
     @property
     def tolerance_mm(self) -> float:
         """总公差带宽（max - min，mm；只读派生）。"""
-        return self.max_mm - self.min_mm
+        return float(self.max_mm - self.min_mm)
 
 
 class PinSpec(BaseModel):
@@ -108,8 +118,8 @@ class PackageDimsIR(BaseModel):
                 raise ValueError(
                     f"pins_per_side 四边之和 {total} 必须等于 pin_count {self.pin_count}")
         if self.has_exposed_pad:
-            if self.epad_x is None or self.epad_y is None:
-                raise ValueError("has_exposed_pad=True 时 epad_x / epad_y 必须提供（mm）")
+            # 阶段一 B 方案：拆开“有没有 EPAD”与“尺寸是否已知”——允许 epad_x / epad_y
+            # 为 None 合法进入 cross_check 触发 L2 V4_EPAD_DIMS_MISSING（绝不逼模型改填 false）。
             if self.epad_pin_number is None:
                 # 合理默认：EPAD 编号 = 外围引脚数 + 1（如 QFN-56 -> "57"）
                 object.__setattr__(
@@ -280,6 +290,58 @@ class PinTableIR(BaseModel):
         return len(self.pins) - self.pin_count_total
 
 
+class ManualEpadFillAudit(BaseModel):
+    """L2 EPAD 人工补填审计留痕（嵌入 IR 审计段并纳入上下文哈希，防伪造签字人/来源）。"""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    epad_x_mm: StrictNumber = Field(gt=0, description="人工补填 EPAD 宽（mm）")
+    epad_y_mm: StrictNumber = Field(gt=0, description="人工补填 EPAD 长（mm）")
+    reviewer: str = Field(description="人工裁决签字人")
+    source: str = Field(description="数据来源说明")
+    reviewer_note: str = Field(default="", description="补充备注")
+
+
+class IngestMetricsAudit(BaseModel):
+    """在线 PDF 提取审计摘要（嵌入 IR 审计段并纳入上下文哈希，防伪造模型名/vector-only 页码）。"""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    models: list[str] = Field(default_factory=list, description="本次提取使用的模型名列表（已排序）")
+    vector_only_package_pages: list[StrictInt] = Field(
+        default_factory=list, description="检测到的无文字层高矢量机械页码")
+    pinout_pages: list[StrictInt] = Field(default_factory=list, description="定位到的引脚定义页码")
+    package_pages: list[StrictInt] = Field(default_factory=list, description="定位到的封装机械页码")
+    rule_pages: list[StrictInt] = Field(default_factory=list, description="定位到的设计规则页码")
+    llm_calls: StrictInt | None = Field(default=None, ge=0, description="LLM 调用次数")
+    prompt_tokens: StrictInt | None = Field(default=None, ge=0, description="输入 Token 数")
+    completion_tokens: StrictInt | None = Field(default=None, ge=0, description="输出 Token 数")
+    total_tokens: StrictInt | None = Field(default=None, ge=0, description="总 Token 数")
+
+
+class AuditContextIR(BaseModel):
+    """L2 暂停/落盘时嵌入 ChipSpecIR 的审计上下文锚点（三审 P1-3 上下文锚点嵌入 IR + P2-1）。"""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    board_layers: Literal[2, 4, 6] = Field(description="暂停/构建时生效的目标板层数（2/4/6）")
+    channel_b_mode: str = Field(description="通道 B 校验模式")
+    channel_b_verified_pins: StrictInt | None = Field(
+        default=None, ge=0, description="通道 B 覆盖引脚数")
+    channel_b_total_pins: StrictInt | None = Field(
+        default=None, ge=0, description="通道 A 引脚总数")
+    channel_b_coverage: StrictNumber | None = Field(
+        default=None, ge=0.0, le=1.0, description="通道 B 覆盖率")
+    channel_b_degraded: StrictBool = Field(
+        default=False, description="通道 B 覆盖率是否处于降级状态")
+    truth_table_sha256: str | None = Field(
+        default=None, description="绑定的真值表快照 SHA-256（无真值表时为 None）")
+    ingest_summary: IngestMetricsAudit | None = Field(
+        default=None, description="在线提取审计摘要（离线模式为 None）")
+    manual_epad_fill: ManualEpadFillAudit | None = Field(
+        default=None, description="前序或本轮人工补填 EPAD 审计留痕")
+
+
 class ChipSpecIR(BaseModel):
     """一颗芯片的完整 IR 聚合（端到端流水线的顶层契约）。"""
 
@@ -291,3 +353,7 @@ class ChipSpecIR(BaseModel):
     package: PackageDimsIR
     pin_table: PinTableIR
     rules: DesignRulesIR = Field(default_factory=DesignRulesIR)
+    audit_context: AuditContextIR | None = Field(
+        default=None,
+        description="L2 暂停或落盘时嵌入的审计上下文锚点（缺省 None，与既有离线 IR 兼容）",
+    )

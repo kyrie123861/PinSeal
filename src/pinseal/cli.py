@@ -14,12 +14,14 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
 import re
 import sys
 import tempfile
+from dataclasses import dataclass
 from importlib import metadata
 from pathlib import Path
 from typing import Annotated, Literal
@@ -48,13 +50,17 @@ from pinseal.ingest import (
     VlmCoarsePinCheck,
     extract_chip_spec_from_pdf,
     load_ground_truth,
+    normalize_chip_pin_conventions,
     normalize_rule_pin_refs,
 )
 from pinseal.models import (
     AdjudicationItem,
+    AuditContextIR,
     CheckIssue,
     ChipSpecIR,
     FootprintGeom,
+    IngestMetricsAudit,
+    ManualEpadFillAudit,
     VerificationReport,
 )
 from pinseal.models.ir import DensityLevel
@@ -67,8 +73,13 @@ from pinseal.solvers.stencil_thermal import (
     solve_thermal_vias,
 )
 from pinseal.solvers.symbol_partition import build_symbol_layout
-from pinseal.verifier.cross_check import apply_adjudications, cross_check
-from pinseal.verifier.truth_adapters import TruthTable
+from pinseal.verifier.cross_check import (
+    apply_adjudications,
+    cross_check,
+    is_epad_adjudication_item,
+    validate_epad_adjudication,
+)
+from pinseal.verifier.truth_adapters import TruthPin, TruthTable
 
 app = typer.Typer(
     help="PinSeal 芯印：芯片手册零容错建库与规则 Agent",
@@ -110,30 +121,645 @@ def _parse_density(density: str) -> DensityLevel:
     return val  # type: ignore[return-value]
 
 
-def _load_adjudications(path: Path | None) -> list[AdjudicationItem]:
+_SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+def compute_chip_ir_sha256(chip: ChipSpecIR) -> str:
+    """计算规范化工程核心 ChipSpecIR（不含 audit_context 审计锚点）JSON 字节的 SHA-256。"""
+    dump = chip.model_dump(mode="json")
+    dump.pop("audit_context", None)
+    canonical = json.dumps(
+        dump,
+        sort_keys=True,
+        ensure_ascii=False,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return hashlib.sha256(canonical).hexdigest()
+
+
+def extract_ingest_audit(ingest_metrics: dict | None) -> IngestMetricsAudit | None:
+    """从 ingest_metrics 提取确定性审计摘要（排除墙钟 elapsed_ms，覆盖模型名/页码/Token）。"""
+    if ingest_metrics is None:
+        return None
+    if not isinstance(ingest_metrics, dict):
+        raise TypeError("ingest_metrics 必须为 JSON 对象")
+    located = ingest_metrics.get("located")
+    if located is not None and not isinstance(located, dict):
+        raise TypeError("ingest_metrics.located 必须为 JSON 对象")
+    loc = located or {}
+    raw_models = ingest_metrics.get("models")
+    if raw_models is None:
+        models: list[str] = []
+    elif isinstance(raw_models, list) and all(isinstance(m, str) for m in raw_models):
+        models = sorted(raw_models)
+    else:
+        raise TypeError("ingest_metrics.models 必须为字符串数组")
+
+    def _int_list(key: str) -> list[int]:
+        raw_vals = loc.get(key)
+        if raw_vals is None:
+            return []
+        if not isinstance(raw_vals, list) or any(
+            isinstance(v, bool) or not isinstance(v, int) for v in raw_vals
+        ):
+            raise TypeError(f"ingest_metrics.located.{key} 必须为整数数组")
+        return list(raw_vals)
+
+    return IngestMetricsAudit(
+        models=models,
+        vector_only_package_pages=_int_list("vector_only_package_pages"),
+        pinout_pages=_int_list("pinout_pages"),
+        package_pages=_int_list("package_pages"),
+        rule_pages=_int_list("rule_pages"),
+        llm_calls=ingest_metrics.get("llm_calls"),
+        prompt_tokens=ingest_metrics.get("prompt_tokens"),
+        completion_tokens=ingest_metrics.get("completion_tokens"),
+        total_tokens=ingest_metrics.get("total_tokens"),
+    )
+
+
+def extract_manual_epad_audit(manual_epad_info: dict | None) -> ManualEpadFillAudit | None:
+    """从 manual_epad_fill 字典提取并严格校验人工补填审计结构。"""
+    if manual_epad_info is None:
+        return None
+    if not isinstance(manual_epad_info, dict):
+        raise TypeError("manual_epad_fill 必须为 JSON 对象")
+    return ManualEpadFillAudit.model_validate(manual_epad_info)
+
+
+def compute_ingest_audit_sha256(ingest_audit: IngestMetricsAudit | None) -> str | None:
+    """计算规范化 IngestMetricsAudit 的 SHA-256（无在线提取摘要时返回 None）。"""
+    if ingest_audit is None:
+        return None
+    canonical = json.dumps(
+        ingest_audit.model_dump(mode="json"),
+        sort_keys=True,
+        ensure_ascii=False,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return hashlib.sha256(canonical).hexdigest()
+
+
+def compute_manual_epad_sha256(manual_audit: ManualEpadFillAudit | None) -> str | None:
+    """计算规范化 ManualEpadFillAudit 的 SHA-256（无人工补填留痕时返回 None）。"""
+    if manual_audit is None:
+        return None
+    canonical = json.dumps(
+        manual_audit.model_dump(mode="json"),
+        sort_keys=True,
+        ensure_ascii=False,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return hashlib.sha256(canonical).hexdigest()
+
+
+def _sidecar_meta_path(ir_path: Path) -> Path:
+    return Path(ir_path).with_suffix(".meta.json")
+
+
+def _truth_snapshot_path(ir_path: Path) -> Path:
+    return Path(ir_path).with_suffix(".truth.json")
+
+
+def _serialize_truth_table(truth: TruthTable) -> dict:
+    """将 TruthTable 规范化为确定性只读快照结构（按引脚号排序、复用功能排序）。"""
+    pins = [
+        {
+            "number": pin.number.strip(),
+            "name": pin.name.strip(),
+            "alt_functions": sorted(a.strip() for a in pin.alt_functions if a.strip()),
+        }
+        for _, pin in sorted(truth.items(), key=lambda kv: kv[0].strip())
+    ]
+    return {"pins": pins}
+
+
+def _deserialize_truth_table(raw: dict) -> TruthTable:
+    if not isinstance(raw, dict) or not isinstance(raw.get("pins"), list):
+        raise TypeError("truth_table 快照旁车缺少合法 pins 数组")
+    table: TruthTable = {}
+    for entry in raw["pins"]:
+        if not isinstance(entry, dict):
+            raise TypeError("truth_table 快照引脚项必须为对象")
+        number = str(entry.get("number", "")).strip()
+        if not number:
+            continue
+        alts = entry.get("alt_functions") or []
+        if not isinstance(alts, list):
+            raise TypeError("truth_table 快照 alt_functions 必须为数组")
+        table[number] = TruthPin(
+            number=number,
+            name=str(entry.get("name", "")).strip(),
+            alt_functions=frozenset(str(a).strip() for a in alts if str(a).strip()),
+        )
+    return table
+
+
+def compute_truth_table_sha256(truth: TruthTable | None) -> str | None:
+    """计算规范化 TruthTable 的 SHA-256（空表或 None 返回 None）。"""
+    if not truth:
+        return None
+    canonical = json.dumps(
+        _serialize_truth_table(truth),
+        sort_keys=True,
+        ensure_ascii=False,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return hashlib.sha256(canonical).hexdigest()
+
+
+@dataclass(frozen=True)
+class ResolveContext:
+    """pending_review.json、旁车与 IR 审计段统一绑定的完整上下文摘要（三审 P1/P2-1）。"""
+
+    board_layers: BoardLayerOption
+    channel_b_mode: str
+    channel_b_verified_pins: int | None
+    channel_b_total_pins: int | None
+    channel_b_coverage: float | None
+    channel_b_degraded: bool
+    truth_table_sha256: str | None
+    sidecar_required: bool
+    ingest_metrics_sha256: str | None = None
+    manual_epad_fill_sha256: str | None = None
+
+    def to_dict(self) -> dict:
+        return {
+            "board_layers": int(self.board_layers),
+            "channel_b_mode": self.channel_b_mode,
+            "channel_b_verified_pins": self.channel_b_verified_pins,
+            "channel_b_total_pins": self.channel_b_total_pins,
+            "channel_b_coverage": (
+                float(self.channel_b_coverage)
+                if self.channel_b_coverage is not None
+                else None
+            ),
+            "channel_b_degraded": bool(self.channel_b_degraded),
+            "truth_table_sha256": self.truth_table_sha256,
+            "sidecar_required": bool(self.sidecar_required),
+            "ingest_metrics_sha256": self.ingest_metrics_sha256,
+            "manual_epad_fill_sha256": self.manual_epad_fill_sha256,
+        }
+
+
+def compute_context_sha256(ir_sha256: str, ctx: ResolveContext) -> str:
+    """计算 (ir_sha256 + 完整上下文摘要) 的规范化 SHA-256。"""
+    payload = {"ir_sha256": ir_sha256, **ctx.to_dict()}
+    canonical = json.dumps(
+        payload,
+        sort_keys=True,
+        ensure_ascii=False,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return hashlib.sha256(canonical).hexdigest()
+
+
+def _should_write_sidecar(
+    *,
+    channel_b_mode: str,
+    ingest_metrics: dict | None,
+    manual_epad_info: dict | None,
+) -> bool:
+    return (
+        channel_b_mode not in ("offline_ir", "none", "")
+        or ingest_metrics is not None
+        or manual_epad_info is not None
+    )
+
+
+def _write_truth_snapshot(ir_path: Path, truth: TruthTable) -> tuple[Path, str]:
+    """落盘只读 truth_table 快照旁车并返回 (路径, SHA-256)。"""
+    snap_path = _truth_snapshot_path(ir_path)
+    truth_sha256 = compute_truth_table_sha256(truth)
+    assert truth_sha256 is not None
+    payload = {
+        "schema": "pinseal.truth_snapshot.v1",
+        "readonly": True,
+        "truth_table_sha256": truth_sha256,
+        **_serialize_truth_table(truth),
+    }
+    snap_path.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+        newline="\n",
+    )
+    return snap_path, truth_sha256
+
+
+def _load_truth_snapshot(ir_path: Path) -> tuple[TruthTable | None, str | None]:
+    """读取只读 truth_table 旁车快照，返回 (TruthTable, 错误信息)。"""
+    snap_path = _truth_snapshot_path(ir_path)
+    if not snap_path.is_file():
+        return None, f"旁车真值快照缺失：{snap_path.name}"
+    try:
+        raw = json.loads(snap_path.read_text(encoding="utf-8"))
+        table = _deserialize_truth_table(raw)
+        return table, None
+    except (OSError, json.JSONDecodeError, ValueError, TypeError) as exc:
+        return None, f"旁车真值快照损坏或格式非法（{snap_path.name}）：{exc}"
+
+
+def _write_ir_sidecar(
+    ir_path: Path,
+    chip: ChipSpecIR,
+    *,
+    ctx: ResolveContext,
+    truth: TruthTable | None,
+    ingest_metrics: dict | None,
+    manual_epad_info: dict | None,
+) -> Path | None:
+    """随 chip_spec_ir.json 持久化完整旁车审计元数据与只读 truth_table 快照（复审 P1 + P2#6 + P3#8）。"""
+    meta_path = _sidecar_meta_path(ir_path)
+    snap_path = _truth_snapshot_path(ir_path)
+    if not ctx.sidecar_required:
+        # 纯离线无旁车场景清理目标目录中可能遗留的旧旁车，防止跨次污染
+        for stale in (meta_path, snap_path):
+            if stale.is_file():
+                try:
+                    stale.unlink()
+                except OSError:
+                    pass
+        return None
+
+    ir_sha256 = compute_chip_ir_sha256(chip)
+    truth_snapshot_name: str | None = None
+    if truth:
+        written_snap, _ = _write_truth_snapshot(ir_path, truth)
+        truth_snapshot_name = written_snap.name
+    elif snap_path.is_file():
+        try:
+            snap_path.unlink()
+        except OSError:
+            pass
+
+    payload: dict = {
+        "ir_sha256": ir_sha256,
+        **ctx.to_dict(),
+        "context_sha256": compute_context_sha256(ir_sha256, ctx),
+    }
+    if truth_snapshot_name is not None:
+        payload["truth_snapshot_file"] = truth_snapshot_name
+    if ingest_metrics is not None:
+        payload["ingest_metrics"] = ingest_metrics
+    if manual_epad_info is not None:
+        payload["manual_epad_fill"] = manual_epad_info
+    meta_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8", newline="\n")
+    return meta_path
+
+
+def _load_ir_sidecar(ir_path: Path) -> tuple[dict | None, str | None]:
+    """加载旁车元数据；文件不存在返回 (None, None)，文件损坏返回 (None, error)。"""
+    meta_path = _sidecar_meta_path(ir_path)
+    if not meta_path.is_file():
+        return None, None
+    try:
+        raw = json.loads(meta_path.read_text(encoding="utf-8"))
+        if not isinstance(raw, dict):
+            return None, f"旁车元数据格式非法（需为 JSON 对象）：{meta_path.name}"
+        return raw, None
+    except (OSError, json.JSONDecodeError) as exc:
+        return None, f"旁车元数据损坏或无法解析（{meta_path.name}）：{exc}"
+
+
+def _parse_optional_sha256(raw_val: object, field_name: str) -> tuple[str | None, str | None]:
+    if raw_val is None:
+        return None, None
+    if isinstance(raw_val, str) and _SHA256_HEX_RE.match(raw_val.strip().lower()):
+        return raw_val.strip().lower(), None
+    return None, f"{field_name} 非法（需为 null 或 64 位小写 hex）：{raw_val!r}"
+
+
+def _parse_resolve_context(raw_ctx: object) -> tuple[ResolveContext | None, str | None]:
+    if not isinstance(raw_ctx, dict):
+        return None, "缺少完整上下文对象 context"
+    bl = raw_ctx.get("board_layers")
+    if isinstance(bl, bool) or bl not in (2, 4, 6):
+        return None, f"context.board_layers 非法（需为 2/4/6）：{bl!r}"
+    mode = raw_ctx.get("channel_b_mode")
+    if not isinstance(mode, str) or not mode.strip():
+        return None, f"context.channel_b_mode 非法：{mode!r}"
+    vp = raw_ctx.get("channel_b_verified_pins")
+    if vp is not None and (isinstance(vp, bool) or not isinstance(vp, int) or vp < 0):
+        return None, f"context.channel_b_verified_pins 非法：{vp!r}"
+    tp = raw_ctx.get("channel_b_total_pins")
+    if tp is not None and (isinstance(tp, bool) or not isinstance(tp, int) or tp < 0):
+        return None, f"context.channel_b_total_pins 非法：{tp!r}"
+    cov_raw = raw_ctx.get("channel_b_coverage")
+    cov: float | None
+    if cov_raw is None:
+        cov = None
+    elif (
+        isinstance(cov_raw, bool)
+        or not isinstance(cov_raw, (int, float))
+        or not math.isfinite(float(cov_raw))
+        or not (0.0 <= float(cov_raw) <= 1.0)
+    ):
+        return None, f"context.channel_b_coverage 非法：{cov_raw!r}"
+    else:
+        cov = float(cov_raw)
+    deg = raw_ctx.get("channel_b_degraded")
+    if not isinstance(deg, bool):
+        return None, f"context.channel_b_degraded 非法（需为布尔值）：{deg!r}"
+    t_hash, t_err = _parse_optional_sha256(raw_ctx.get("truth_table_sha256"), "context.truth_table_sha256")
+    if t_err is not None:
+        return None, t_err
+    sc_req = raw_ctx.get("sidecar_required")
+    if not isinstance(sc_req, bool):
+        return None, f"context.sidecar_required 非法（需为布尔值）：{sc_req!r}"
+    if "ingest_metrics_sha256" not in raw_ctx:
+        return None, "缺少 context.ingest_metrics_sha256 字段"
+    ing_hash, ing_err = _parse_optional_sha256(
+        raw_ctx.get("ingest_metrics_sha256"), "context.ingest_metrics_sha256",
+    )
+    if ing_err is not None:
+        return None, ing_err
+    if "manual_epad_fill_sha256" not in raw_ctx:
+        return None, "缺少 context.manual_epad_fill_sha256 字段"
+    man_hash, man_err = _parse_optional_sha256(
+        raw_ctx.get("manual_epad_fill_sha256"), "context.manual_epad_fill_sha256",
+    )
+    if man_err is not None:
+        return None, man_err
+    return (
+        ResolveContext(
+            board_layers=bl,  # type: ignore[arg-type]
+            channel_b_mode=mode.strip(),
+            channel_b_verified_pins=vp,
+            channel_b_total_pins=tp,
+            channel_b_coverage=cov,
+            channel_b_degraded=deg,
+            truth_table_sha256=t_hash,
+            sidecar_required=sc_req,
+            ingest_metrics_sha256=ing_hash,
+            manual_epad_fill_sha256=man_hash,
+        ),
+        None,
+    )
+
+
+def _float_opt_eq(a: object, b: float | None) -> bool:
+    if a is None and b is None:
+        return True
+    if a is None or b is None or isinstance(a, bool) or not isinstance(a, (int, float)):
+        return False
+    return math.isclose(float(a), float(b), rel_tol=0.0, abs_tol=1e-6)
+
+
+def _audit_context_requires_sidecar(audit_ctx: AuditContextIR) -> bool:
+    return (
+        audit_ctx.channel_b_mode not in ("offline_ir", "none", "")
+        or audit_ctx.ingest_summary is not None
+        or audit_ctx.manual_epad_fill is not None
+    )
+
+
+def _verify_embedded_audit_against_context(
+    embedded: AuditContextIR,
+    expected_ctx: ResolveContext,
+    *,
+    label: str = "裁决上下文",
+) -> str | None:
+    """逐项核对 IR 内嵌 audit_context 锚点与目标上下文（pending / 旁车）完全一致（三审 P1-3 + P2-1）。"""
+    if embedded.board_layers != expected_ctx.board_layers:
+        return (
+            f"IR 内嵌 audit_context.board_layers({embedded.board_layers}) 与{label}"
+            f"({expected_ctx.board_layers})不一致"
+        )
+    if embedded.channel_b_mode != expected_ctx.channel_b_mode:
+        return (
+            f"IR 内嵌 audit_context.channel_b_mode({embedded.channel_b_mode!r}) 与{label}"
+            f"({expected_ctx.channel_b_mode!r})不一致"
+        )
+    if embedded.channel_b_verified_pins != expected_ctx.channel_b_verified_pins:
+        return (
+            f"IR 内嵌 audit_context.channel_b_verified_pins({embedded.channel_b_verified_pins}) "
+            f"与{label}({expected_ctx.channel_b_verified_pins})不一致"
+        )
+    if embedded.channel_b_total_pins != expected_ctx.channel_b_total_pins:
+        return (
+            f"IR 内嵌 audit_context.channel_b_total_pins({embedded.channel_b_total_pins}) "
+            f"与{label}({expected_ctx.channel_b_total_pins})不一致"
+        )
+    if not _float_opt_eq(embedded.channel_b_coverage, expected_ctx.channel_b_coverage):
+        return (
+            f"IR 内嵌 audit_context.channel_b_coverage({embedded.channel_b_coverage}) "
+            f"与{label}({expected_ctx.channel_b_coverage})不一致"
+        )
+    if embedded.channel_b_degraded is not expected_ctx.channel_b_degraded:
+        return (
+            f"IR 内嵌 audit_context.channel_b_degraded({embedded.channel_b_degraded}) "
+            f"与{label}({expected_ctx.channel_b_degraded})不一致"
+        )
+    if embedded.truth_table_sha256 != expected_ctx.truth_table_sha256:
+        return (
+            f"IR 内嵌 audit_context.truth_table_sha256({embedded.truth_table_sha256!r}) "
+            f"与{label}({expected_ctx.truth_table_sha256!r})不一致"
+        )
+    emb_ing_hash = compute_ingest_audit_sha256(embedded.ingest_summary)
+    if emb_ing_hash != expected_ctx.ingest_metrics_sha256:
+        return (
+            f"IR 内嵌 audit_context.ingest_summary 哈希({emb_ing_hash!r}) "
+            f"与{label} ingest_metrics_sha256({expected_ctx.ingest_metrics_sha256!r})不一致"
+        )
+    emb_man_hash = compute_manual_epad_sha256(embedded.manual_epad_fill)
+    if emb_man_hash != expected_ctx.manual_epad_fill_sha256:
+        return (
+            f"IR 内嵌 audit_context.manual_epad_fill 哈希({emb_man_hash!r}) "
+            f"与{label} manual_epad_fill_sha256({expected_ctx.manual_epad_fill_sha256!r})不一致"
+        )
+    return None
+
+
+def _verify_sidecar_self_and_context(
+    sidecar: dict,
+    *,
+    expected_ir_sha256: str,
+    bound_ctx: ResolveContext | None,
+    embedded_audit: AuditContextIR | None,
+) -> tuple[ResolveContext | None, str | None]:
+    """统一完整校验旁车 .meta.json 的自洽性、与 IR 内嵌锚点及 pending 上下文的一致性（三审 P1-1 / P1-3 / P2-1）。"""
+    if sidecar.get("ir_sha256") != expected_ir_sha256:
+        return None, (
+            f"旁车元数据 ir_sha256 不匹配（sidecar={sidecar.get('ir_sha256')!r} "
+            f"vs expected={expected_ir_sha256!r}）"
+        )
+    sc_ctx, parse_err = _parse_resolve_context(sidecar)
+    if parse_err is not None or sc_ctx is None:
+        return None, f"旁车元数据上下文结构不完整或非法：{parse_err}"
+    expected_ctx_hash = compute_context_sha256(expected_ir_sha256, sc_ctx)
+    if sidecar.get("context_sha256") != expected_ctx_hash:
+        return None, (
+            f"旁车元数据 context_sha256 校验失败（sidecar={sidecar.get('context_sha256')!r} "
+            f"vs expected={expected_ctx_hash!r}）"
+        )
+
+    # P2-1：校验旁车内 ingest_metrics 与 manual_epad_fill 载荷严格匹配其绑定的 SHA-256（拦截伪造模型名/签字人）
+    raw_ingest = sidecar.get("ingest_metrics")
+    try:
+        sc_ingest_audit = extract_ingest_audit(raw_ingest)
+    except (ValidationError, TypeError, ValueError) as exc:
+        return None, f"旁车元数据 ingest_metrics 格式非法：{exc}"
+    actual_ing_hash = compute_ingest_audit_sha256(sc_ingest_audit)
+    if actual_ing_hash != sc_ctx.ingest_metrics_sha256:
+        return None, (
+            "旁车元数据 ingest_metrics 与 ingest_metrics_sha256 不匹配"
+            "（模型名/页码/Token 摘要可能被篡改）"
+        )
+    if (
+        isinstance(raw_ingest, dict)
+        and "channel_b_mode" in raw_ingest
+        and raw_ingest.get("channel_b_mode") != sc_ctx.channel_b_mode
+    ):
+        return None, (
+            f"旁车元数据 ingest_metrics.channel_b_mode({raw_ingest.get('channel_b_mode')!r}) "
+            f"与 channel_b_mode({sc_ctx.channel_b_mode!r}) 不一致"
+        )
+
+    raw_manual = sidecar.get("manual_epad_fill")
+    try:
+        sc_manual_audit = extract_manual_epad_audit(raw_manual)
+    except (ValidationError, TypeError, ValueError) as exc:
+        return None, f"旁车元数据 manual_epad_fill 格式非法：{exc}"
+    actual_man_hash = compute_manual_epad_sha256(sc_manual_audit)
+    if actual_man_hash != sc_ctx.manual_epad_fill_sha256:
+        return None, (
+            "旁车元数据 manual_epad_fill 与 manual_epad_fill_sha256 不匹配"
+            "（人工补填签字人/来源/尺寸可能被篡改）"
+        )
+
+    # 四审拦截伪造旁车：只要 .meta.json 存在，必须同时满足 sidecar_required is True、
+    # 与 _should_write_sidecar(...) 一致、且 IR 存在内嵌 audit_context 并与旁车逐项匹配
+    if not sc_ctx.sidecar_required:
+        return None, "旁车元数据（.meta.json）存在但声明 sidecar_required=False，疑似伪造旁车"
+    expected_sidecar_req = _should_write_sidecar(
+        channel_b_mode=sc_ctx.channel_b_mode,
+        ingest_metrics=raw_ingest if isinstance(raw_ingest, dict) else None,
+        manual_epad_info=raw_manual if isinstance(raw_manual, dict) else None,
+    )
+    if not expected_sidecar_req or sc_ctx.sidecar_required is not expected_sidecar_req:
+        return None, (
+            "旁车元数据 sidecar_required 与 _should_write_sidecar(...) 判定不一致"
+            f"（sidecar_required={sc_ctx.sidecar_required}, expected={expected_sidecar_req}），疑似伪造旁车"
+        )
+
+    # 与 pending_review.json 绑定上下文逐项核对
+    if bound_ctx is not None and sc_ctx != bound_ctx:
+        return None, (
+            f"旁车元数据上下文与 pending_review.json 不一致"
+            f"（sidecar.mode={sc_ctx.channel_b_mode!r} vs pending.mode={bound_ctx.channel_b_mode!r}，"
+            f"禁止静默回退 offline_ir）"
+        )
+
+    # 与 IR 内嵌 audit_context 锚点逐项核对（只要存在旁车，IR 必须内嵌 audit_context）
+    if embedded_audit is None:
+        return None, "旁车元数据存在但当前 IR 缺少内嵌 audit_context 锚点（疑似伪造旁车或剥离审计锚点）"
+    emb_err = _verify_embedded_audit_against_context(embedded_audit, sc_ctx, label="旁车元数据")
+    if emb_err is not None:
+        return None, emb_err
+
+    return sc_ctx, None
+
+
+@dataclass
+class AdjudicationBundle:
+    """裁决文件解析结果（含 P1#3 ir_sha256 + 复审 P1 完整上下文摘要与 context_sha256 绑定）。"""
+
+    items: list[AdjudicationItem]
+    ir_sha256: str | None = None
+    context: ResolveContext | None = None
+    context_sha256: str | None = None
+    missing_hash_reason: str | None = None
+
+
+def _load_adjudications(path: Path | None) -> AdjudicationBundle | None:
     if path is None:
-        return []
+        return None
     raw = json.loads(Path(path).read_text(encoding="utf-8"))
-    items = raw.get("adjudications", raw) if isinstance(raw, dict) else raw
-    if not isinstance(items, list):
-        raise TypeError(f"裁决文件格式非法（需为 JSON 数组或含 adjudications 字段）: {path}")
+    ctx: ResolveContext | None = None
+    ctx_hash: str | None = None
+    if isinstance(raw, list):
+        # P1#3：旧格式裸数组无 ir_sha256，明确拒绝，不许静默兼容
+        items_raw = raw
+        ir_sha256: str | None = None
+        missing_reason: str | None = (
+            "裁决文件为旧格式（JSON 数组，缺少必需的 ir_sha256 与上下文绑定哈希），"
+            "已明确拒绝且禁止静默兼容；请使用本次 L2 暂停导出的 pending_review.json 填写后重试"
+        )
+    elif isinstance(raw, dict):
+        items_raw = raw.get("adjudications")
+        if not isinstance(items_raw, list):
+            raise TypeError(f"裁决文件格式非法（需含 adjudications 数组）: {path}")
+        raw_hash = raw.get("ir_sha256")
+        if isinstance(raw_hash, str) and _SHA256_HEX_RE.match(raw_hash.strip().lower()):
+            ir_sha256 = raw_hash.strip().lower()
+            missing_reason = None
+        else:
+            ir_sha256 = None
+            missing_reason = (
+                "裁决文件缺少有效的 64 位 ir_sha256 绑定哈希（旧格式无哈希文件已明确拒绝，禁止静默兼容）；"
+                "请使用本次 L2 暂停导出的 pending_review.json 填写后重试"
+            )
+        if missing_reason is None and ir_sha256 is not None:
+            parsed_ctx, ctx_err = _parse_resolve_context(raw.get("context"))
+            raw_ctx_hash = raw.get("context_sha256")
+            if ctx_err is not None or parsed_ctx is None:
+                missing_reason = (
+                    f"裁决文件为旧格式或上下文不完整（{ctx_err}），已明确拒绝且禁止静默兼容；"
+                    "请使用本次 L2 暂停导出的 pending_review.json 填写后重试"
+                )
+            elif not (isinstance(raw_ctx_hash, str) and _SHA256_HEX_RE.match(raw_ctx_hash.strip().lower())):
+                missing_reason = (
+                    "裁决文件缺少有效的 64 位 context_sha256 上下文绑定哈希（旧格式或已被剥离，禁止静默兼容）；"
+                    "请使用本次 L2 暂停导出的 pending_review.json 填写后重试"
+                )
+            else:
+                ctx_hash = raw_ctx_hash.strip().lower()
+                expected_ctx_hash = compute_context_sha256(ir_sha256, parsed_ctx)
+                if ctx_hash != expected_ctx_hash:
+                    missing_reason = (
+                        "裁决文件 context_sha256 与上下文摘要不匹配"
+                        "（pending_review.json 上下文可能已被篡改），已硬熔断拦截"
+                    )
+                else:
+                    ctx = parsed_ctx
+    else:
+        raise TypeError(f"裁决文件格式非法（需为含 ir_sha256 与 adjudications 的 JSON 对象）: {path}")
+
     result: list[AdjudicationItem] = []
-    for entry in items:
+    for entry in items_raw:
         if not isinstance(entry, dict):
             raise TypeError(f"裁决项必须为对象: {entry}")
-        # 兼容直接编辑 pending_review.json（忽略辅助提示字段 message/suggestion/candidates）
+        # 兼容直接编辑 pending_review.json（忽略辅助提示字段 message/suggestion/candidates/code）
         cleaned = {
             k: entry[k]
-            for k in ("pin_or_field", "chosen_value", "reviewer_note", "allow_custom")
+            for k in (
+                "pin_or_field", "chosen_value", "reviewer_note", "allow_custom",
+                "epad_x", "epad_y", "reviewer", "source",
+            )
             if k in entry
         }
         result.append(AdjudicationItem.model_validate(cleaned))
-    return result
+    return AdjudicationBundle(
+        items=result,
+        ir_sha256=ir_sha256,
+        context=ctx,
+        context_sha256=ctx_hash,
+        missing_hash_reason=missing_reason,
+    )
 
 
-def _write_pending_review(path: Path, report: VerificationReport) -> Path:
-    items = [
-        {
+def _write_pending_review(
+    path: Path,
+    report: VerificationReport,
+    *,
+    ir_sha256: str,
+    ctx: ResolveContext,
+) -> Path:
+    items: list[dict] = []
+    for issue in report.issues:
+        if issue.severity != "REVIEW_REQUIRED":
+            continue
+        entry: dict = {
             "pin_or_field": issue.subject or "",
             "chosen_value": "",
             "reviewer_note": "",
@@ -143,9 +769,12 @@ def _write_pending_review(path: Path, report: VerificationReport) -> Path:
             "message": issue.message,
             "suggestion": issue.suggestion or "",
         }
-        for issue in report.issues
-        if issue.severity == "REVIEW_REQUIRED"
-    ]
+        if issue.code == "V4_EPAD_DIMS_MISSING":
+            entry["epad_x"] = None
+            entry["epad_y"] = None
+            entry["reviewer"] = ""
+            entry["source"] = ""
+        items.append(entry)
     ack_note = ""
     if any(i["code"] == "V3_CHANNEL_B_DEGRADED" for i in items):
         # 四审 #7（用户拍板）：通道 B 覆盖率降级项的签字值必须精确为固定字符串
@@ -154,15 +783,29 @@ def _write_pending_review(path: Path, report: VerificationReport) -> Path:
             "\"ACK_CHANNEL_B_DEGRADED\"——其他任何值一律拒绝，且该项不允许 "
             "allow_custom 自定义第三值；签字放行后报告仍永久保留 degraded 标注与覆盖率数值。"
         )
+    epad_note = ""
+    if any(i["code"] == "V4_EPAD_DIMS_MISSING" for i in items):
+        epad_note = (
+            "EPAD 尺寸缺失项（EPAD_DIMS）须填写 epad_x、epad_y（mm，> 0 且 max_mm 严格小于封装本体 min_mm）、"
+            "reviewer（签字人，≤40 字符，不含控制符）与 source（数据来源说明，≤200 字符，如 \"查 Figure 7-1 人工量取\"），"
+            "缺一或越界一律拒绝；放行后系统将全量重跑几何求解与 V1–V5 校验。"
+        )
+    context_sha256 = compute_context_sha256(ir_sha256, ctx)
     payload = {
         "part_number": report.subject,
+        "ir_sha256": ir_sha256,
+        "context": ctx.to_dict(),
+        "context_sha256": context_sha256,
         "instructions": (
             "填写每条记录的 chosen_value 与 reviewer_note 后，使用 "
             "`--resolve pending_review.json` 重新运行即可签字放行 L2 软熔断。"
+            "请保留顶层 ir_sha256、context、context_sha256 及同目录旁车文件（.meta.json / .truth.json）不变"
+            "（--resolve 时强制做双向完整性校验，篡改 IR、旁车或上下文将硬熔断拦截；续跑时省略 --layers 将自动沿用原板层）。"
             "chosen_value 必须从 candidates 候选值白名单中选取；若双通道皆错需自定义第三值，"
             "须同时置 \"allow_custom\": true 并填写非空 reviewer_note"
             "（禁止电源/地保留名与非法字符，裁决后系统会重跑交叉校验复验）。"
             + ack_note
+            + epad_note
         ),
         "adjudications": items,
     }
@@ -182,7 +825,9 @@ def _apply_resolved_pin_names(
     by_pin = {
         a.pin_or_field.strip(): a.chosen_value.strip()
         for a in adjudications
-        if a.pin_or_field.strip() and a.chosen_value.strip()
+        if not is_epad_adjudication_item(a)
+        and a.pin_or_field.strip()
+        and a.chosen_value.strip()
     }
     if not by_pin:
         return chip
@@ -192,6 +837,29 @@ def _apply_resolved_pin_names(
     ]
     new_table = chip.pin_table.model_copy(update={"pins": new_pins})
     return chip.model_copy(update={"pin_table": new_table})
+
+
+def _apply_resolved_epad_dims(
+    chip: ChipSpecIR,
+    adjudications: list[AdjudicationItem],
+) -> tuple[ChipSpecIR, dict | None]:
+    """将白名单/边界校验放行的 L2 EPAD 人工补填尺寸回写到工作副本，并返回看板审计元数据。"""
+    epad_hit = next((a for a in adjudications if is_epad_adjudication_item(a)), None)
+    if epad_hit is None:
+        return chip, None
+    rx, ry, err = validate_epad_adjudication(epad_hit, chip.package)
+    if err is not None or rx is None or ry is None:
+        return chip, None
+    updated_pkg = chip.package.model_copy(update={"epad_x": rx, "epad_y": ry})
+    updated_chip = chip.model_copy(update={"package": updated_pkg})
+    meta = {
+        "epad_x_mm": rx.nom_mm,
+        "epad_y_mm": ry.nom_mm,
+        "reviewer": epad_hit.reviewer.strip(),
+        "source": epad_hit.source.strip(),
+        "reviewer_note": epad_hit.reviewer_note.strip(),
+    }
+    return updated_chip, meta
 
 
 def _sync_layer_policy(chip: ChipSpecIR, board_layers: BoardLayerOption) -> ChipSpecIR:
@@ -335,50 +1003,414 @@ def _run_verified_build(
     chip: ChipSpecIR,
     out_dir: Path,
     *,
-    board_layers: BoardLayerOption = 4,
+    layers_override: BoardLayerOption | None = None,
     density_level: DensityLevel | None = None,
     truth: TruthTable | None = None,
-    adjudications: list[AdjudicationItem] | None = None,
+    adjudication_bundle: AdjudicationBundle | None = None,
     dry_run: bool = False,
     validate: bool = False,
     channel_b_mode: str = "none",
     ingest_metrics: dict | None = None,
     vlm_coarse: VlmCoarsePinCheck | None = None,
+    ir_source_path: Path | None = None,
+    from_live_ingest: bool = False,
 ) -> None:
-    """共享确定性构建管线：规则引脚归一化 → 求解 → V1~V5 交叉校验 → 三级分级熔断 → .eprj3 落盘。"""
+    """共享确定性构建管线：EPAD 别名归一 → 规则引脚归一 → 上下文/哈希完整性校验 → 求解 → V1~V5 → 三级熔断 → .eprj3。"""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
+    # P1#2：唯一 EPAD 别名归一贯穿 build 与 build-from-ir（57+EP 共存保持原样交 cross_check 触发 L1）
+    chip = normalize_chip_pin_conventions(chip)
     chip = normalize_rule_pin_refs(chip)
-    if density_level is not None and chip.package.density_level != density_level:
-        chip = chip.model_copy(
-            update={"package": chip.package.model_copy(update={"density_level": density_level})},
-        )
-    chip = _sync_layer_policy(chip, board_layers)
 
-    footprint, solver_issues = _solve_geometry(chip, board_layers=board_layers)
-    # 四审 #8：先产出原始问题清单（V3_IO_NAME_DIFF 携带双通道候选值 candidates），
-    # 再对裁决文件执行候选值白名单校验并降级；只有实际放行的裁决项才会用于改名与复验。
-    # 四审 #7：channel_b_mode 驱动通道 B 覆盖率门禁（覆盖率由 cross_check 实算落报告）。
-    report = cross_check(chip, footprint=footprint, truth=truth,
-                         channel_b_mode=channel_b_mode)
-    accepted_adjudications: list[AdjudicationItem] = []
-    if adjudications:
-        accepted_adjudications = apply_adjudications(report, adjudications)
-    for issue in solver_issues:
-        report.add_issue(issue)
-    # 四审 #7：离线 build-from-ir 豁免覆盖率门禁，但必须显式标注"离线/未经提取验证"
-    if channel_b_mode == "offline_ir":
-        report.add_issue(CheckIssue(
-            severity="INFO",
-            code="CHANNEL_B_OFFLINE",
-            category="channel_b",
-            message="离线 build-from-ir 模式（离线/未经提取验证）：数据来自用户提供的 IR，"
-                    "未经真实 PDF 双通道提取，不适用通道 B 覆盖率门禁",
-            subject="CHANNEL_B_COVERAGE",
+    # 复审 P2：先对原始规范化 IR（任何 CLI --layers/--density 覆写之前）计算哈希；
+    # 在线 build 目标板层在未发生 --layers 冲突时按构建目标同步。
+    bound_ctx = adjudication_bundle.context if adjudication_bundle is not None else None
+    sidecar_meta, sidecar_corrupt_err = (
+        _load_ir_sidecar(ir_source_path) if ir_source_path is not None else (None, None)
+    )
+
+    param_mismatch_issues: list[CheckIssue] = []
+    if layers_override is not None:
+        if bound_ctx is not None and layers_override != bound_ctx.board_layers:
+            param_mismatch_issues.append(CheckIssue(
+                severity="ERROR",
+                code="RESOLVE_LAYERS_MISMATCH",
+                category="adjudication",
+                message=(
+                    f"--resolve 续跑不支持显式更改 --layers（L2 暂停绑定为 {bound_ctx.board_layers} 层板，"
+                    f"本次显式传入 {layers_override} 层板）；请省略 --layers 沿用原板层，"
+                    "或去掉 --resolve 按新板层重新建库"
+                ),
+                subject="BOARD_LAYERS",
+                detail=f"bound.board_layers={bound_ctx.board_layers} vs cli.layers={layers_override}",
+            ))
+        effective_layers: BoardLayerOption = layers_override
+    else:
+        if chip.rules.thermal_via_rule is not None:
+            effective_layers = chip.rules.thermal_via_rule.board_layers
+        elif bound_ctx is not None:
+            effective_layers = bound_ctx.board_layers
+        elif chip.audit_context is not None:
+            effective_layers = chip.audit_context.board_layers
+        else:
+            effective_layers = 4
+
+    if (
+        not from_live_ingest
+        and adjudication_bundle is not None
+        and density_level is not None
+        and density_level != chip.package.density_level
+    ):
+        param_mismatch_issues.append(CheckIssue(
+            severity="ERROR",
+            code="RESOLVE_PARAM_MISMATCH",
+            category="adjudication",
+            message=(
+                f"--resolve 续跑不支持显式更改 --density（原 IR 为 {chip.package.density_level} 档，"
+                f"本次显式传入 {density_level} 档）；请省略 --density 沿用原配置，或去掉 --resolve 重新建库"
+            ),
+            subject="DENSITY_LEVEL",
+            detail=f"ir.density_level={chip.package.density_level} vs cli.density={density_level}",
         ))
 
-    # 若启用了 VLM 粗粒度核对，追加总脚数核对（不比对普通 IO 拼写防误杀）
+    if from_live_ingest and not param_mismatch_issues:
+        if density_level is not None and chip.package.density_level != density_level:
+            chip = chip.model_copy(
+                update={"package": chip.package.model_copy(update={"density_level": density_level})},
+            )
+        chip = _sync_layer_policy(chip, effective_layers)
+
+    # 原始规范化 IR 哈希（build-from-ir 严格在任何 --layers/--density 覆写前计算！）
+    raw_ir_sha256 = compute_chip_ir_sha256(chip)
+
+    # 三审 P1-1 / P1-2 / P1-3 / P2-1：三方一致性校验（IR 内嵌 audit_context ↔ pending ↔ 旁车 .meta.json）
+    integrity_issues: list[CheckIssue] = []
+    carried_manual_epad_info: dict | None = None
+    embedded_audit = chip.audit_context
+
+    if adjudication_bundle is not None:
+        if adjudication_bundle.missing_hash_reason is not None:
+            integrity_issues.append(CheckIssue(
+                severity="ERROR",
+                code="IR_INTEGRITY_MISMATCH",
+                category="integrity",
+                message=adjudication_bundle.missing_hash_reason,
+                subject="IR_SHA256",
+                detail=f"当前规范化 IR SHA-256={raw_ir_sha256}",
+            ))
+        elif (
+            not (from_live_ingest and param_mismatch_issues)
+            and adjudication_bundle.ir_sha256 != raw_ir_sha256
+        ):
+            integrity_issues.append(CheckIssue(
+                severity="ERROR",
+                code="IR_INTEGRITY_MISMATCH",
+                category="integrity",
+                message=(
+                    "裁决文件绑定的 ir_sha256 与当前待构建 ChipSpecIR 不匹配"
+                    "（IR 可能已被篡改本体/删规则/改引脚名或版本漂移），已硬熔断拦截"
+                ),
+                subject="IR_SHA256",
+                detail=(
+                    f"resolve.ir_sha256={adjudication_bundle.ir_sha256} vs "
+                    f"current.ir_sha256={raw_ir_sha256}"
+                ),
+            ))
+        elif bound_ctx is not None and not param_mismatch_issues:
+            # P1-2：无论是否传 --layers，--resolve 时强制核对 bound_ctx.board_layers == IR thermal_via_rule.board_layers
+            if (
+                chip.rules.thermal_via_rule is not None
+                and chip.rules.thermal_via_rule.board_layers != bound_ctx.board_layers
+            ):
+                integrity_issues.append(CheckIssue(
+                    severity="ERROR",
+                    code="IR_INTEGRITY_MISMATCH",
+                    category="integrity",
+                    message=(
+                        f"裁决上下文绑定的 board_layers({bound_ctx.board_layers}) 与 IR "
+                        f"thermal_via_rule.board_layers({chip.rules.thermal_via_rule.board_layers}) 不一致，已硬熔断拦截"
+                    ),
+                    subject="BOARD_LAYERS",
+                ))
+
+            # 三审上下文锚点：若 IR 内嵌了 audit_context，必须与 pending.context 逐项一致（拦截只改 pending 重算哈希！）
+            if embedded_audit is not None:
+                emb_err = _verify_embedded_audit_against_context(
+                    embedded_audit, bound_ctx, label="pending_review.json 上下文",
+                )
+                if emb_err is not None:
+                    integrity_issues.append(CheckIssue(
+                        severity="ERROR",
+                        code="IR_INTEGRITY_MISMATCH",
+                        category="integrity",
+                        message=f"IR 内嵌审计锚点与裁决上下文不一致（疑似单文件篡改），已硬熔断拦截：{emb_err}",
+                        subject="IR_AUDIT_CONTEXT",
+                    ))
+            elif not from_live_ingest and (
+                bound_ctx.sidecar_required
+                or bound_ctx.channel_b_mode not in ("offline_ir", "none", "")
+            ):
+                integrity_issues.append(CheckIssue(
+                    severity="ERROR",
+                    code="IR_INTEGRITY_MISMATCH",
+                    category="integrity",
+                    message=(
+                        "裁决上下文要求 IR 内嵌 audit_context 审计锚点，但当前 IR 缺少 audit_context"
+                        "（疑似剥离审计锚点或替换 IR 文件），已硬熔断拦截"
+                    ),
+                    subject="IR_AUDIT_CONTEXT",
+                ))
+
+            if sidecar_corrupt_err is not None:
+                integrity_issues.append(CheckIssue(
+                    severity="ERROR",
+                    code="IR_INTEGRITY_MISMATCH",
+                    category="integrity",
+                    message=f"旁车元数据损坏，无法完成上下文完整性校验：{sidecar_corrupt_err}",
+                    subject="SIDECAR_CONTEXT",
+                ))
+            elif not from_live_ingest and not integrity_issues:
+                needs_sidecar = (
+                    bound_ctx.sidecar_required
+                    or (bound_ctx.channel_b_mode not in ("offline_ir", "none", ""))
+                    or (embedded_audit is not None and _audit_context_requires_sidecar(embedded_audit))
+                )
+                if needs_sidecar:
+                    if sidecar_meta is None:
+                        integrity_issues.append(CheckIssue(
+                            severity="ERROR",
+                            code="IR_INTEGRITY_MISMATCH",
+                            category="integrity",
+                            message=(
+                                "裁决上下文要求旁车元数据（chip_spec_ir.meta.json），但旁车缺失"
+                                "（可能已被删除或仅复制了 IR 与 pending_review.json 到他处）；"
+                                "禁止静默回退 offline_ir，已硬熔断拦截"
+                            ),
+                            subject="SIDECAR_CONTEXT",
+                            detail=f"bound.channel_b_mode={bound_ctx.channel_b_mode}, sidecar_required=True",
+                        ))
+                    else:
+                        _, sc_err = _verify_sidecar_self_and_context(
+                            sidecar_meta,
+                            expected_ir_sha256=raw_ir_sha256,
+                            bound_ctx=bound_ctx,
+                            embedded_audit=embedded_audit,
+                        )
+                        if sc_err is not None:
+                            integrity_issues.append(CheckIssue(
+                                severity="ERROR",
+                                code="IR_INTEGRITY_MISMATCH",
+                                category="integrity",
+                                message=f"旁车元数据与裁决上下文不一致，已硬熔断拦截：{sc_err}",
+                                subject="SIDECAR_CONTEXT",
+                            ))
+                        else:
+                            channel_b_mode = bound_ctx.channel_b_mode
+                            if ingest_metrics is None and isinstance(sidecar_meta.get("ingest_metrics"), dict):
+                                ingest_metrics = sidecar_meta["ingest_metrics"]
+                            if isinstance(sidecar_meta.get("manual_epad_fill"), dict):
+                                carried_manual_epad_info = sidecar_meta["manual_epad_fill"]
+                elif sidecar_meta is not None:
+                    # 即使 pending 声称 offline_ir/无需旁车，若同目录存在旁车仍须做完整自洽与三方核对，防伪造降级
+                    _, sc_err = _verify_sidecar_self_and_context(
+                        sidecar_meta,
+                        expected_ir_sha256=raw_ir_sha256,
+                        bound_ctx=bound_ctx,
+                        embedded_audit=embedded_audit,
+                    )
+                    if sc_err is not None:
+                        integrity_issues.append(CheckIssue(
+                            severity="ERROR",
+                            code="IR_INTEGRITY_MISMATCH",
+                            category="integrity",
+                            message=f"旁车元数据与裁决上下文不一致，已硬熔断拦截：{sc_err}",
+                            subject="SIDECAR_CONTEXT",
+                        ))
+                    elif isinstance(sidecar_meta.get("manual_epad_fill"), dict):
+                        carried_manual_epad_info = sidecar_meta["manual_epad_fill"]
+            elif from_live_ingest and not integrity_issues:
+                # 在线 build --resolve：校验实时提取模式与 ingest_metrics 摘要未漂移
+                if channel_b_mode != bound_ctx.channel_b_mode:
+                    integrity_issues.append(CheckIssue(
+                        severity="ERROR",
+                        code="IR_INTEGRITY_MISMATCH",
+                        category="integrity",
+                        message=(
+                            f"实时通道 B 模式（{channel_b_mode}）与裁决上下文绑定模式"
+                            f"（{bound_ctx.channel_b_mode}）不一致，已硬熔断拦截"
+                        ),
+                        subject="SIDECAR_CONTEXT",
+                    ))
+                live_ing_hash = compute_ingest_audit_sha256(extract_ingest_audit(ingest_metrics))
+                if live_ing_hash != bound_ctx.ingest_metrics_sha256:
+                    integrity_issues.append(CheckIssue(
+                        severity="ERROR",
+                        code="IR_INTEGRITY_MISMATCH",
+                        category="integrity",
+                        message=(
+                            "实时提取摘要（ingest_metrics）与裁决上下文绑定的 ingest_metrics_sha256 不匹配，"
+                            "已硬熔断拦截"
+                        ),
+                        subject="SIDECAR_CONTEXT",
+                    ))
+
+            # truth_table 快照校验与无损恢复（deterministic_table / cross_model / ground_truth 无 --truth 续跑）
+            if not integrity_issues:
+                if truth:
+                    actual_truth_hash = compute_truth_table_sha256(truth)
+                    if actual_truth_hash != bound_ctx.truth_table_sha256:
+                        integrity_issues.append(CheckIssue(
+                            severity="ERROR",
+                            code="IR_INTEGRITY_MISMATCH",
+                            category="integrity",
+                            message=(
+                                "本次传入的真值表哈希与裁决上下文绑定的 truth_table_sha256 不匹配"
+                                "（真值文件可能已被替换或篡改），已硬熔断拦截"
+                            ),
+                            subject="TRUTH_SNAPSHOT",
+                            detail=(
+                                f"bound.truth_table_sha256={bound_ctx.truth_table_sha256} vs "
+                                f"actual={actual_truth_hash}"
+                            ),
+                        ))
+                elif bound_ctx.truth_table_sha256 is not None:
+                    if ir_source_path is None:
+                        integrity_issues.append(CheckIssue(
+                            severity="ERROR",
+                            code="IR_INTEGRITY_MISMATCH",
+                            category="integrity",
+                            message="裁决上下文绑定了 truth_table 快照，但本次运行无真值表输入，已硬熔断拦截",
+                            subject="TRUTH_SNAPSHOT",
+                        ))
+                    else:
+                        restored_truth, snap_err = _load_truth_snapshot(ir_source_path)
+                        if snap_err is not None or not restored_truth:
+                            integrity_issues.append(CheckIssue(
+                                severity="ERROR",
+                                code="IR_INTEGRITY_MISMATCH",
+                                category="integrity",
+                                message=(
+                                    f"裁决上下文绑定了 truth_table 快照但未提供 --truth，"
+                                    f"且无法加载旁车真值快照（{snap_err or '空表'}）；"
+                                    "禁止降级续跑，已硬熔断拦截"
+                                ),
+                                subject="TRUTH_SNAPSHOT",
+                            ))
+                        else:
+                            snap_hash = compute_truth_table_sha256(restored_truth)
+                            if snap_hash != bound_ctx.truth_table_sha256:
+                                integrity_issues.append(CheckIssue(
+                                    severity="ERROR",
+                                    code="IR_INTEGRITY_MISMATCH",
+                                    category="integrity",
+                                    message=(
+                                        "旁车真值快照（chip_spec_ir.truth.json）SHA-256 与裁决上下文不匹配"
+                                        "（快照可能已被篡改），已硬熔断拦截"
+                                    ),
+                                    subject="TRUTH_SNAPSHOT",
+                                    detail=(
+                                        f"bound.truth_table_sha256={bound_ctx.truth_table_sha256} vs "
+                                        f"snapshot={snap_hash}"
+                                    ),
+                                ))
+                            else:
+                                truth = restored_truth
+    else:
+        # 三审 P1-1：无 --resolve 路径若存在 .meta.json，必须完整校验 context_sha256/ir_sha256/channel_b_mode/
+        # ingest_metrics_sha256/manual_epad_fill_sha256 及与 IR 内嵌 audit_context 的一致性；
+        # 失败一律 IR_INTEGRITY_MISMATCH Exit 2 清脏，绝不采信损坏旁车的 ingest_metrics！
+        if sidecar_corrupt_err is not None:
+            integrity_issues.append(CheckIssue(
+                severity="ERROR",
+                code="IR_INTEGRITY_MISMATCH",
+                category="integrity",
+                message=f"旁车元数据损坏（绝不采信损坏旁车）：{sidecar_corrupt_err}",
+                subject="SIDECAR_CONTEXT",
+            ))
+        elif sidecar_meta is not None:
+            sc_ctx, sc_err = _verify_sidecar_self_and_context(
+                sidecar_meta,
+                expected_ir_sha256=raw_ir_sha256,
+                bound_ctx=None,
+                embedded_audit=embedded_audit,
+            )
+            if sc_err is not None or sc_ctx is None:
+                integrity_issues.append(CheckIssue(
+                    severity="ERROR",
+                    code="IR_INTEGRITY_MISMATCH",
+                    category="integrity",
+                    message=f"旁车元数据完整性校验失败（绝不采信损坏旁车）：{sc_err}",
+                    subject="SIDECAR_CONTEXT",
+                ))
+            else:
+                if ingest_metrics is None and isinstance(sidecar_meta.get("ingest_metrics"), dict):
+                    ingest_metrics = sidecar_meta["ingest_metrics"]
+                if channel_b_mode == "offline_ir" and sc_ctx.channel_b_mode not in ("offline_ir", "none", ""):
+                    channel_b_mode = sc_ctx.channel_b_mode
+                if isinstance(sidecar_meta.get("manual_epad_fill"), dict):
+                    carried_manual_epad_info = sidecar_meta["manual_epad_fill"]
+                if sc_ctx.truth_table_sha256 is not None:
+                    if truth:
+                        if compute_truth_table_sha256(truth) != sc_ctx.truth_table_sha256:
+                            integrity_issues.append(CheckIssue(
+                                severity="ERROR",
+                                code="IR_INTEGRITY_MISMATCH",
+                                category="integrity",
+                                message="本次传入的真值表哈希与旁车元数据绑定的 truth_table_sha256 不匹配",
+                                subject="TRUTH_SNAPSHOT",
+                            ))
+                    elif ir_source_path is not None:
+                        restored_truth, snap_err = _load_truth_snapshot(ir_source_path)
+                        if snap_err is not None or not restored_truth:
+                            integrity_issues.append(CheckIssue(
+                                severity="ERROR",
+                                code="IR_INTEGRITY_MISMATCH",
+                                category="integrity",
+                                message=f"旁车元数据声明了 truth_table 快照但快照不可用（{snap_err or '空表'}）",
+                                subject="TRUTH_SNAPSHOT",
+                            ))
+                        elif compute_truth_table_sha256(restored_truth) != sc_ctx.truth_table_sha256:
+                            integrity_issues.append(CheckIssue(
+                                severity="ERROR",
+                                code="IR_INTEGRITY_MISMATCH",
+                                category="integrity",
+                                message="旁车真值快照 SHA-256 与旁车元数据不匹配（快照可能已被篡改）",
+                                subject="TRUTH_SNAPSHOT",
+                            ))
+                        else:
+                            truth = restored_truth
+        elif not from_live_ingest and embedded_audit is not None and _audit_context_requires_sidecar(embedded_audit):
+            # IR 内嵌审计锚点表明存在在线上下文/人工补填旁车，但旁车已被删除 → 拒绝静默回退 offline_ir
+            integrity_issues.append(CheckIssue(
+                severity="ERROR",
+                code="IR_INTEGRITY_MISMATCH",
+                category="integrity",
+                message=(
+                    "IR 内嵌 audit_context 要求同目录旁车元数据（chip_spec_ir.meta.json），"
+                    "但旁车缺失（禁止静默回退 offline_ir），已硬熔断拦截"
+                ),
+                subject="SIDECAR_CONTEXT",
+            ))
+
+    # 仅在未触发参数冲突或完整性错误时应用 CLI 覆写
+    if not from_live_ingest and not param_mismatch_issues and not integrity_issues:
+        if density_level is not None and chip.package.density_level != density_level:
+            chip = chip.model_copy(
+                update={"package": chip.package.model_copy(update={"density_level": density_level})},
+            )
+        chip = _sync_layer_policy(chip, effective_layers)
+
+    footprint, solver_issues = _solve_geometry(chip, board_layers=effective_layers)
+    # 四审 #8：先产出原始问题清单（V3_IO_NAME_DIFF 携带双通道候选值 candidates），
+    # 再前置所有 L1 错误（solver_issues / vlm_coarse / 参数冲突 / P1 完整性校验），
+    # 最后执行原子批裁决 apply_adjudications。
+    report = cross_check(chip, footprint=footprint, truth=truth,
+                         channel_b_mode=channel_b_mode)
+    for issue in solver_issues:
+        report.add_issue(issue)
+
+    # P2#6：vlm_coarse 总脚数 L1 判定必须前置到 apply_adjudications 之前，防止 L1 态下仍放行裁决
     if (
         vlm_coarse is not None
         and vlm_coarse.total_pin_count > 0
@@ -395,27 +1427,170 @@ def _run_verified_build(
             subject=chip.part_number,
         ))
 
-    # 四审 #8：签字改名后必须重跑一轮 cross_check 复验——防止裁决把普通 IO 改坏
-    # 或撞上电源/地命名（如自定义为 "VDDX" 会触发 V3_POWER_OR_TRUTH_CONFLICT L1）。
-    # 复验新引入的 ERROR 并入主报告（hard_halted 由派生状态自动翻转为 Exit 2）。
+    # 复审 P1：复核当前计算出的通道 B 覆盖结果与裁决上下文绑定值一致
+    if bound_ctx is not None and not integrity_issues and not param_mismatch_issues:
+        cov_mismatches: list[str] = []
+        if report.channel_b_mode != bound_ctx.channel_b_mode:
+            cov_mismatches.append(f"mode({report.channel_b_mode}!={bound_ctx.channel_b_mode})")
+        if report.channel_b_verified_pins != bound_ctx.channel_b_verified_pins:
+            cov_mismatches.append(
+                f"verified({report.channel_b_verified_pins}!={bound_ctx.channel_b_verified_pins})"
+            )
+        if report.channel_b_total_pins != bound_ctx.channel_b_total_pins:
+            cov_mismatches.append(
+                f"total({report.channel_b_total_pins}!={bound_ctx.channel_b_total_pins})"
+            )
+        if not _float_opt_eq(report.channel_b_coverage, bound_ctx.channel_b_coverage):
+            cov_mismatches.append(
+                f"coverage({report.channel_b_coverage}!={bound_ctx.channel_b_coverage})"
+            )
+        if report.channel_b_degraded != bound_ctx.channel_b_degraded:
+            cov_mismatches.append(
+                f"degraded({report.channel_b_degraded}!={bound_ctx.channel_b_degraded})"
+            )
+        if cov_mismatches:
+            integrity_issues.append(CheckIssue(
+                severity="ERROR",
+                code="IR_INTEGRITY_MISMATCH",
+                category="integrity",
+                message=(
+                    "通道 B 覆盖结果与裁决上下文绑定摘要不一致，已硬熔断拦截："
+                    + ", ".join(cov_mismatches)
+                ),
+                subject="CHANNEL_B_COVERAGE",
+            ))
+
+    for issue in param_mismatch_issues:
+        report.add_issue(issue)
+    for issue in integrity_issues:
+        report.add_issue(issue)
+
+    blocked_before_adjudication = bool(param_mismatch_issues) or bool(integrity_issues)
+    accepted_adjudications: list[AdjudicationItem] = []
+    if adjudication_bundle is not None and not blocked_before_adjudication:
+        if adjudication_bundle.items:
+            accepted_adjudications = apply_adjudications(
+                report, adjudication_bundle.items, package=chip.package,
+            )
+        # 三审 P1-2：--resolve 零有效命中（空 adjudications 或全 UNUSED / 无待裁决项）时拒绝 Exit 2，禁止静默 Exit 0
+        has_reject_or_incomplete = any(
+            i.code in ("ADJUDICATION_REJECTED", "ADJUDICATION_INCOMPLETE", "ADJUDICATION_NON_L2_REJECTED")
+            for i in report.issues
+        )
+        if (
+            not accepted_adjudications
+            and not report.hard_halted
+            and (not adjudication_bundle.items or not has_reject_or_incomplete or not report.needs_review)
+        ):
+            report.add_issue(CheckIssue(
+                severity="ERROR",
+                code="ADJUDICATION_NO_EFFECTIVE_MATCH",
+                category="adjudication",
+                message=(
+                    "--resolve 裁决文件零有效命中（adjudications 为空或全部未命中待裁决项 UNUSED），"
+                    "已拒绝且禁止静默 Exit 0 放行"
+                ),
+                subject="ADJUDICATION_RESOLVE",
+            ))
+
+    # 四审 #7：离线 build-from-ir 豁免覆盖率门禁，但必须显式标注"离线/未经提取验证"
+    if channel_b_mode == "offline_ir":
+        report.add_issue(CheckIssue(
+            severity="INFO",
+            code="CHANNEL_B_OFFLINE",
+            category="channel_b",
+            message="离线 build-from-ir 模式（离线/未经提取验证）：数据来自用户提供的 IR，"
+                    "未经真实 PDF 双通道提取，不适用通道 B 覆盖率门禁",
+            subject="CHANNEL_B_COVERAGE",
+        ))
+    # 阶段一 B 方案：若定位到无文字层高矢量机械图页（如 ESP32-S3 P77/78、BQ25895 P62–64），在报告中显式标注
+    vec_pkg_pages = (ingest_metrics or {}).get("located", {}).get("vector_only_package_pages") or []
+    if vec_pkg_pages:
+        pages_str = ", ".join(str(p) for p in vec_pkg_pages)
+        first_page = int(vec_pkg_pages[0]) if str(vec_pkg_pages[0]).isdigit() else None
+        report.add_issue(CheckIssue(
+            severity="INFO",
+            code="INGEST_VECTOR_ONLY_PACKAGE_PAGES",
+            category="package",
+            message=(
+                f"检测到无文字层高矢量机械图页（vector-only）：p.{pages_str}；"
+                "纯文本提取无法读取图中尺寸数值，建议启用 --use-vlm 或人工查图补填"
+            ),
+            subject="VECTOR_PACKAGE_PAGES",
+            evidence_page=first_page,
+        ))
+    # P2#6：分步裁决携带的 EPAD 人工补填审计信息落入本次校验日志，永不丢失
+    if carried_manual_epad_info is not None and not any(
+        i.code == "V4_EPAD_DIMS_MISSING" for i in report.issues
+    ):
+        c_rev = str(carried_manual_epad_info.get("reviewer") or "").strip()
+        c_src = str(carried_manual_epad_info.get("source") or "").strip()
+        c_x = carried_manual_epad_info.get("epad_x_mm")
+        c_y = carried_manual_epad_info.get("epad_y_mm")
+        dim_txt = (
+            f"{float(c_x):.2f} × {float(c_y):.2f} mm"
+            if isinstance(c_x, (int, float)) and isinstance(c_y, (int, float))
+            else "已补填"
+        )
+        report.add_issue(CheckIssue(
+            severity="INFO",
+            code="V4_EPAD_MANUAL_FILL_CARRIED",
+            category="package",
+            message=(
+                f"EPAD 尺寸来自前序 L2 人工补填（{dim_txt}；签字：{c_rev or '—'}；"
+                f"来源：{c_src or '—'}）"
+            ),
+            subject="EPAD_DIMS",
+            detail=f"［已人工补填放行 → EPAD {dim_txt}；签字：{c_rev}；来源：{c_src}］",
+        ))
+
+    # 四审 #8 + 阶段二：签字改名或人工补填 EPAD 尺寸后，必须全量重跑几何求解与交叉校验复验——
+    # 绝不因人工签字跳过任何 V1–V5 校验（如补填 6.0×6.0 仍会撞 V4 EPAD 间隙 < 0.20mm / 钢网违规 → L1 Exit 2）。
+    resolved_chip = chip
+    manual_epad_info: dict | None = carried_manual_epad_info
     if accepted_adjudications:
-        renamed_chip = _apply_resolved_pin_names(chip, accepted_adjudications)
+        resolved_chip = _apply_resolved_pin_names(resolved_chip, accepted_adjudications)
+        resolved_chip, new_epad_info = _apply_resolved_epad_dims(
+            resolved_chip, accepted_adjudications,
+        )
+        if new_epad_info is not None:
+            manual_epad_info = new_epad_info
+        non_epad_adjudications = [
+            a for a in accepted_adjudications if not is_epad_adjudication_item(a)
+        ]
+        if new_epad_info is not None:
+            footprint, re_solver_issues = _solve_geometry(
+                resolved_chip, board_layers=effective_layers,
+            )
+            for issue in re_solver_issues:
+                report.add_issue(issue)
         recheck = cross_check(
-            renamed_chip, footprint=footprint, truth=truth,
-            adjudications=accepted_adjudications,
+            resolved_chip, footprint=footprint, truth=truth,
+            adjudications=non_epad_adjudications,
             channel_b_mode=channel_b_mode,
         )
+        existing_sigs = {(i.severity, i.code, i.subject, i.message) for i in report.issues}
         for i in recheck.issues:
-            if i.severity == "ERROR":
+            sig = (i.severity, i.code, i.subject, i.message)
+            keep_issue = (
+                i.severity in ("ERROR", "REVIEW_REQUIRED")
+                or (
+                    new_epad_info is not None
+                    and i.severity in ("WARNING", "INFO")
+                    and i.code != "ADJUDICATION_UNUSED"
+                )
+            )
+            if keep_issue and sig not in existing_sigs:
                 report.add_issue(i)
+                existing_sigs.add(sig)
 
     report_path = out_dir / "verification_report.json"
     report_path.write_text(report.model_dump_json(indent=2), encoding="utf-8", newline="\n")
 
-    # 无论通过或 L1/L2 熔断，均尝试生成符号预览以产出交互式审查看板（严禁落盘任何 .eprj3）
+    # P3#9：无论通过或 L1/L2 熔断，预览符号一律基于 resolved_chip.pin_table 生成
     preview_symbol = (
-        build_symbol_layout(chip.pin_table, chip.part_number)
-        if chip.pin_table.pins
+        build_symbol_layout(resolved_chip.pin_table, resolved_chip.part_number)
+        if resolved_chip.pin_table.pins
         else None
     )
 
@@ -425,14 +1600,15 @@ def _run_verified_build(
         _purge_stale_eda_files(out_dir)
         audit_html = write_audit_report_html(
             out_dir / "audit_report.html",
-            chip,
+            resolved_chip,
             report,
             footprint=footprint,
             symbol=preview_symbol,
             truth=truth,
             channel_b_mode=channel_b_mode,
-            board_layers=board_layers,
+            board_layers=effective_layers,
             ingest_metrics=ingest_metrics,
+            manual_epad_info=manual_epad_info,
             project_generated=False,
         )
         typer.echo(json.dumps({
@@ -445,48 +1621,110 @@ def _run_verified_build(
             "report_path": str(report_path).replace("\\", "/"),
             "audit_report": str(audit_html).replace("\\", "/"),
             "errors": [i.model_dump() for i in report.issues if i.severity == "ERROR"],
+            **({"manual_epad_fill": manual_epad_info} if manual_epad_info else {}),
             **({"ingest": ingest_metrics} if ingest_metrics else {}),
         }, ensure_ascii=False, indent=2))
         raise typer.Exit(code=2)
 
-    # ★ L2 软熔断：Exit Code 3，导出 pending_review.json 与黄牌审查报告，暂停落盘 .eprj3
+    out_ingest_audit = extract_ingest_audit(ingest_metrics)
+    out_manual_audit = extract_manual_epad_audit(manual_epad_info)
+    out_truth_sha256 = compute_truth_table_sha256(truth)
+    out_ctx = ResolveContext(
+        board_layers=effective_layers,
+        channel_b_mode=channel_b_mode,
+        channel_b_verified_pins=report.channel_b_verified_pins,
+        channel_b_total_pins=report.channel_b_total_pins,
+        channel_b_coverage=report.channel_b_coverage,
+        channel_b_degraded=report.channel_b_degraded,
+        truth_table_sha256=out_truth_sha256,
+        sidecar_required=_should_write_sidecar(
+            channel_b_mode=channel_b_mode,
+            ingest_metrics=ingest_metrics,
+            manual_epad_info=manual_epad_info,
+        ),
+        ingest_metrics_sha256=compute_ingest_audit_sha256(out_ingest_audit),
+        manual_epad_fill_sha256=compute_manual_epad_sha256(out_manual_audit),
+    )
+    out_audit_anchor = AuditContextIR(
+        board_layers=effective_layers,
+        channel_b_mode=channel_b_mode,
+        channel_b_verified_pins=report.channel_b_verified_pins,
+        channel_b_total_pins=report.channel_b_total_pins,
+        channel_b_coverage=report.channel_b_coverage,
+        channel_b_degraded=report.channel_b_degraded,
+        truth_table_sha256=out_truth_sha256,
+        ingest_summary=out_ingest_audit,
+        manual_epad_fill=out_manual_audit,
+    )
+
+    # ★ L2 软熔断：Exit Code 3，导出带内嵌审计锚点的 chip_spec_ir.json、pending_review.json、旁车审计与黄牌报告
     if report.needs_review:
         # 四审 #6：L2 暂停同样清空输出目录中历史遗留的 EDA 工程文件（--resolve 放行后重写）
         _purge_stale_eda_files(out_dir)
-        pending_path = _write_pending_review(out_dir / "pending_review.json", report)
+        paused_chip = resolved_chip.model_copy(update={"audit_context": out_audit_anchor})
+        ir_out = out_dir / "chip_spec_ir.json"
+        ir_out.write_text(paused_chip.model_dump_json(indent=2), encoding="utf-8", newline="\n")
+        resolved_ir_sha256 = compute_chip_ir_sha256(paused_chip)
+        _write_ir_sidecar(
+            ir_out,
+            paused_chip,
+            ctx=out_ctx,
+            truth=truth,
+            ingest_metrics=ingest_metrics,
+            manual_epad_info=manual_epad_info,
+        )
+        pending_path = _write_pending_review(
+            out_dir / "pending_review.json",
+            report,
+            ir_sha256=resolved_ir_sha256,
+            ctx=out_ctx,
+        )
         audit_html = write_audit_report_html(
             out_dir / "audit_report.html",
-            chip,
+            paused_chip,
             report,
             footprint=footprint,
             symbol=preview_symbol,
             truth=truth,
             channel_b_mode=channel_b_mode,
-            board_layers=board_layers,
+            board_layers=effective_layers,
             ingest_metrics=ingest_metrics,
+            manual_epad_info=manual_epad_info,
             project_generated=False,
         )
         typer.echo(json.dumps({
             "status": "REVIEW_REQUIRED",
             "exit_code": 3,
             "summary": report.summary(),
+            "ir_sha256": resolved_ir_sha256,
+            "context_sha256": compute_context_sha256(resolved_ir_sha256, out_ctx),
             "channel_b_mode": channel_b_mode,
             "channel_b_coverage": report.channel_b_coverage,
             "channel_b_degraded": report.channel_b_degraded,
             "report_path": str(report_path).replace("\\", "/"),
+            "ir_path": str(ir_out).replace("\\", "/"),
             "pending_review_path": str(pending_path).replace("\\", "/"),
             "audit_report": str(audit_html).replace("\\", "/"),
             "review_items": [
                 i.model_dump() for i in report.issues if i.severity == "REVIEW_REQUIRED"
             ],
+            **({"manual_epad_fill": manual_epad_info} if manual_epad_info else {}),
             **({"ingest": ingest_metrics} if ingest_metrics else {}),
         }, ensure_ascii=False, indent=2))
         raise typer.Exit(code=3)
 
-    # 通过闸门：仅应用**白名单放行**的 L2 裁决值（被拒绝项绝不改名）并落盘 IR 快照
-    final_chip = _apply_resolved_pin_names(chip, accepted_adjudications)
+    # 通过闸门：使用**白名单/边界校验放行**后的最终 IR（含引脚改名、人工补填 EPAD 尺寸与内嵌审计锚点）落盘快照与旁车审计
+    final_chip = resolved_chip.model_copy(update={"audit_context": out_audit_anchor})
     ir_out = out_dir / "chip_spec_ir.json"
     ir_out.write_text(final_chip.model_dump_json(indent=2), encoding="utf-8", newline="\n")
+    _write_ir_sidecar(
+        ir_out,
+        final_chip,
+        ctx=out_ctx,
+        truth=truth,
+        ingest_metrics=ingest_metrics,
+        manual_epad_info=manual_epad_info,
+    )
     symbol = build_symbol_layout(final_chip.pin_table, final_chip.part_number)
 
     if dry_run:
@@ -498,8 +1736,9 @@ def _run_verified_build(
             symbol=symbol,
             truth=truth,
             channel_b_mode=channel_b_mode,
-            board_layers=board_layers,
+            board_layers=effective_layers,
             ingest_metrics=ingest_metrics,
+            manual_epad_info=manual_epad_info,
             project_generated=False,
             dry_run=True,
         )
@@ -513,13 +1752,14 @@ def _run_verified_build(
             "report_path": str(report_path).replace("\\", "/"),
             "ir_path": str(ir_out).replace("\\", "/"),
             "audit_report": str(audit_html).replace("\\", "/"),
+            **({"manual_epad_fill": manual_epad_info} if manual_epad_info else {}),
             **({"ingest": ingest_metrics} if ingest_metrics else {}),
         }, ensure_ascii=False, indent=2))
         return
 
     assert footprint is not None
     build_res = build_project(
-        final_chip, footprint, symbol, out_dir, board_layers=board_layers,
+        final_chip, footprint, symbol, out_dir, board_layers=effective_layers,
     )
 
     validate_summary: dict | None = None
@@ -541,8 +1781,9 @@ def _run_verified_build(
         manifest=build_res.manifest,
         format_validate_summary=validate_summary,
         channel_b_mode=channel_b_mode,
-        board_layers=board_layers,
+        board_layers=effective_layers,
         ingest_metrics=ingest_metrics,
+        manual_epad_info=manual_epad_info,
         project_generated=not validate_failed,
     )
 
@@ -567,6 +1808,8 @@ def _run_verified_build(
         "eprj3": "" if validate_failed else str(build_res.paths.eprj3).replace("\\", "/"),
         "manifest": "" if validate_failed else str(build_res.paths.manifest).replace("\\", "/"),
     }
+    if manual_epad_info:
+        payload["manual_epad_fill"] = manual_epad_info
     if ingest_metrics:
         payload["ingest"] = ingest_metrics
     if validate_summary is not None:
@@ -924,34 +2167,39 @@ def build_from_ir(
     out: Annotated[Path, typer.Option("--out", help="输出工程目录")],
     truth: Annotated[Path | None, typer.Option("--truth", help="可选原厂真值 JSON / CubeMX XML")] = None,
     resolve: Annotated[Path | None, typer.Option("--resolve", help="L2 人工签字裁决文件 adjudications.json")] = None,
-    layers: Annotated[int, typer.Option("--layers", help="目标板层数（2 / 4 / 6）")] = 4,
+    layers: Annotated[
+        int | None,
+        typer.Option("--layers", help="目标板层数（2 / 4 / 6；缺省沿用 IR 自身 board_layers，无热过孔配置时默认 4）"),
+    ] = None,
     density: Annotated[str | None, typer.Option("--density", help="覆盖 IPC-7351B 密度等级（A / B / C）")] = None,
     dry_run: Annotated[bool, typer.Option("--dry-run", help="仅校验与求解，不生成 .eprj3 文件")] = False,
     validate: Annotated[bool, typer.Option("--validate", help="生成后自动调用 lceda-pro format validate")] = False,
 ) -> None:
     """离线零费用复现模式：从 ChipSpecIR JSON 直接求解、熔断并生成 .eprj3 工程。"""
-    board_layers = _parse_layers(layers)
+    layers_override = _parse_layers(layers) if layers is not None else None
     density_level = _parse_density(density) if density is not None else None
     try:
         chip = ChipSpecIR.model_validate_json(Path(ir).read_text(encoding="utf-8"))
         truth_table = load_ground_truth(truth) if truth is not None else None
-        adjudications = _load_adjudications(resolve)
+        adjudication_bundle = _load_adjudications(resolve)
     except (ValidationError, ValueError, TypeError, json.JSONDecodeError) as exc:
         _emit_validation_halt(out, f"输入 IR 或裁决文件校验失败：{_format_validation_error(exc)}")
         return
     _run_verified_build(
         chip,
         out,
-        board_layers=board_layers,
+        layers_override=layers_override,
         density_level=density_level,
         truth=truth_table,
-        adjudications=adjudications,
+        adjudication_bundle=adjudication_bundle,
         dry_run=dry_run,
         validate=validate,
         # 四审 #7（用户拍板）：离线 build-from-ir 一律豁免通道 B 覆盖率门禁，
-        # 并以 CHANNEL_B_OFFLINE INFO 标注"离线/未经提取验证"；--truth 的 V3
-        # 真值比对（含电源冲突 L1）不受影响，照常执行。
+        # 并以 CHANNEL_B_OFFLINE INFO 标注"离线/未经提取验证"；若旁车元数据与上下文
+        # 绑定了在线上下文，则经双向完整性校验后无损恢复（复审 P1）。
         channel_b_mode="offline_ir",
+        ir_source_path=Path(ir),
+        from_live_ingest=False,
     )
 
 
@@ -974,7 +2222,7 @@ def build(
     density_level = _parse_density(density)
 
     try:
-        adjudications = _load_adjudications(resolve)
+        adjudication_bundle = _load_adjudications(resolve)
     except (ValidationError, ValueError, TypeError, json.JSONDecodeError) as exc:
         _emit_validation_halt(out, f"裁决文件解析失败：{_format_validation_error(exc)}")
         return
@@ -1031,15 +2279,16 @@ def build(
     _run_verified_build(
         ingest_res.chip,
         out,
-        board_layers=board_layers,
+        layers_override=board_layers,
         density_level=density_level,
         truth=ingest_res.truth_table,
-        adjudications=adjudications,
+        adjudication_bundle=adjudication_bundle,
         dry_run=dry_run,
         validate=validate,
         channel_b_mode=ingest_res.channel_b_mode,
         ingest_metrics=ingest_res.metrics_summary(),
         vlm_coarse=ingest_res.vlm_coarse,
+        from_live_ingest=True,
     )
 
 

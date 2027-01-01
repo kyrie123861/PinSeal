@@ -21,8 +21,63 @@ from pinseal import cli as cli_mod
 from pinseal.cli import app
 from pinseal.eda import lceda_cli
 from pinseal.eda.units import mm_to_mil, round_mil
+from pinseal.models import ChipSpecIR
 
 runner = CliRunner()
+
+
+def _ir_hash_for(chip: ChipSpecIR, *, layers: int | None = None) -> str:
+    """按 CLI 规范化口径计算 ChipSpecIR 绑定 SHA-256（供 --resolve 测试夹具使用）。"""
+    normed = cli_mod.normalize_rule_pin_refs(cli_mod.normalize_chip_pin_conventions(chip))
+    if layers is not None:
+        normed = cli_mod._sync_layer_policy(normed, layers)
+    return cli_mod.compute_chip_ir_sha256(normed)
+
+
+def _resolve_payload_for(
+    chip: ChipSpecIR,
+    adjudications: list[dict],
+    *,
+    layers: int = 2,
+    channel_b_mode: str = "offline_ir",
+    truth_path: Path | None = None,
+    truth_table: dict | None = None,
+    verified_pins: int | None = None,
+    total_pins: int | None = None,
+    coverage: float | None = None,
+    degraded: bool = False,
+    sidecar_required: bool = False,
+    ingest_metrics: dict | None = None,
+    manual_epad_fill: dict | None = None,
+) -> dict:
+    """构造含完整三审 P1/P2-1 上下文摘要与 context_sha256 的 --resolve 夹具 JSON。"""
+    ir_hash = _ir_hash_for(chip, layers=layers)
+    if truth_table is not None:
+        truth_hash = cli_mod.compute_truth_table_sha256(truth_table)
+    elif truth_path is not None:
+        truth_hash = cli_mod.compute_truth_table_sha256(cli_mod.load_ground_truth(truth_path))
+    else:
+        truth_hash = None
+    ing_hash = cli_mod.compute_ingest_audit_sha256(cli_mod.extract_ingest_audit(ingest_metrics))
+    man_hash = cli_mod.compute_manual_epad_sha256(cli_mod.extract_manual_epad_audit(manual_epad_fill))
+    ctx = cli_mod.ResolveContext(
+        board_layers=layers,  # type: ignore[arg-type]
+        channel_b_mode=channel_b_mode,
+        channel_b_verified_pins=verified_pins,
+        channel_b_total_pins=total_pins,
+        channel_b_coverage=coverage,
+        channel_b_degraded=degraded,
+        truth_table_sha256=truth_hash,
+        sidecar_required=sidecar_required,
+        ingest_metrics_sha256=ing_hash,
+        manual_epad_fill_sha256=man_hash,
+    )
+    return {
+        "ir_sha256": ir_hash,
+        "context": ctx.to_dict(),
+        "context_sha256": cli_mod.compute_context_sha256(ir_hash, ctx),
+        "adjudications": adjudications,
+    }
 
 
 def _has_dirty_eda_files(out_dir: Path) -> list[Path]:
@@ -130,7 +185,7 @@ class TestBuildFromIrCli:
         out_ok = tmp_path / "resolved_out"
         res2 = runner.invoke(app, [
             "build-from-ir", "--ir", str(ir), "--out", str(out_ok),
-            "--truth", str(truth), "--resolve", str(resolved_file), "--layers", "2",
+            "--truth", str(truth), "--resolve", str(resolved_file),
         ])
         assert res2.exit_code == 0, res2.output
         data2 = json.loads(res2.output)
@@ -262,13 +317,16 @@ class TestBuildFromIrCli:
         assert res.exit_code == 3, res.output
 
         resolve_file = tmp_path / "bad_resolve.json"
-        resolve_file.write_text(json.dumps({
-            "adjudications": [{
+        resolve_file.write_text(json.dumps(_resolve_payload_for(
+            chip,
+            [{
                 "pin_or_field": "2",
                 "chosen_value": "GPIO_MADE_UP",
                 "reviewer_note": "任意填写一个不在候选值内的垃圾值",
             }],
-        }, ensure_ascii=False), encoding="utf-8")
+            layers=2,
+            truth_path=truth,
+        ), ensure_ascii=False), encoding="utf-8")
         out2 = tmp_path / "reject_release"
         res2 = runner.invoke(app, [
             "build-from-ir", "--ir", str(ir), "--out", str(out2),
@@ -293,14 +351,17 @@ class TestBuildFromIrCli:
         ir = _write_ir(tmp_path / "case1.json", chip)
         truth = write_truth_json(tmp_path / "truth.json", {"1": "VBAT", "2": "PA0_ALT"})
         resolve_file = tmp_path / "custom_no_note.json"
-        resolve_file.write_text(json.dumps({
-            "adjudications": [{
+        resolve_file.write_text(json.dumps(_resolve_payload_for(
+            chip,
+            [{
                 "pin_or_field": "2",
                 "chosen_value": "PA2_MANUAL",
                 "reviewer_note": "",
                 "allow_custom": True,
             }],
-        }, ensure_ascii=False), encoding="utf-8")
+            layers=2,
+            truth_path=truth,
+        ), ensure_ascii=False), encoding="utf-8")
         out = tmp_path / "custom_no_note_out"
         res = runner.invoke(app, [
             "build-from-ir", "--ir", str(ir), "--out", str(out),
@@ -316,14 +377,17 @@ class TestBuildFromIrCli:
         ir = _write_ir(tmp_path / "case1.json", chip)
         truth = write_truth_json(tmp_path / "truth.json", {"1": "VBAT", "2": "PA0_ALT"})
         resolve_file = tmp_path / "custom_ok.json"
-        resolve_file.write_text(json.dumps({
-            "adjudications": [{
+        resolve_file.write_text(json.dumps(_resolve_payload_for(
+            chip,
+            [{
                 "pin_or_field": "2",
                 "chosen_value": "PA2_BOARD_REV2",
                 "reviewer_note": "两通道皆错：实为板卡自定义网络 PA2_BOARD_REV2，工程师李四签字",
                 "allow_custom": True,
             }],
-        }, ensure_ascii=False), encoding="utf-8")
+            layers=2,
+            truth_path=truth,
+        ), ensure_ascii=False), encoding="utf-8")
         out = tmp_path / "custom_ok_out"
         res = runner.invoke(app, [
             "build-from-ir", "--ir", str(ir), "--out", str(out),
@@ -339,14 +403,17 @@ class TestBuildFromIrCli:
         ir = _write_ir(tmp_path / "case1.json", chip)
         truth = write_truth_json(tmp_path / "truth.json", {"1": "VBAT", "2": "PA0_ALT"})
         resolve_file = tmp_path / "custom_gnd.json"
-        resolve_file.write_text(json.dumps({
-            "adjudications": [{
+        resolve_file.write_text(json.dumps(_resolve_payload_for(
+            chip,
+            [{
                 "pin_or_field": "2",
                 "chosen_value": "gnd",
                 "reviewer_note": "试图把普通 IO 改成电源保留名，必须被拒绝",
                 "allow_custom": True,
             }],
-        }, ensure_ascii=False), encoding="utf-8")
+            layers=2,
+            truth_path=truth,
+        ), ensure_ascii=False), encoding="utf-8")
         out = tmp_path / "custom_gnd_out"
         res = runner.invoke(app, [
             "build-from-ir", "--ir", str(ir), "--out", str(out),
@@ -362,14 +429,17 @@ class TestBuildFromIrCli:
         ir = _write_ir(tmp_path / "case1.json", chip)
         truth = write_truth_json(tmp_path / "truth.json", {"1": "VBAT", "2": "PA0_ALT"})
         resolve_file = tmp_path / "custom_vddx.json"
-        resolve_file.write_text(json.dumps({
-            "adjudications": [{
+        resolve_file.write_text(json.dumps(_resolve_payload_for(
+            chip,
+            [{
                 "pin_or_field": "2",
                 "chosen_value": "VDDX",
                 "reviewer_note": "误把普通 IO 改成电源前缀命名，复验必须硬熔断拦截",
                 "allow_custom": True,
             }],
-        }, ensure_ascii=False), encoding="utf-8")
+            layers=2,
+            truth_path=truth,
+        ), ensure_ascii=False), encoding="utf-8")
         out = tmp_path / "custom_vddx_out"
         res = runner.invoke(app, [
             "build-from-ir", "--ir", str(ir), "--out", str(out),
@@ -394,7 +464,7 @@ class TestBuildFromIrCli:
         assert res0.exit_code == 0, res0.output
         # ② L2 暂停（清空旧工程并导出 pending_review）
         res = runner.invoke(app, [
-            "build-from-ir", "--ir", str(ir), "--out", str(out), "--truth", str(truth),
+            "build-from-ir", "--ir", str(ir), "--out", str(out), "--truth", str(truth), "--layers", "2",
         ])
         assert res.exit_code == 3, res.output
         # ③ 同目录 --resolve 白名单候选值放行
@@ -630,6 +700,9 @@ class TestBuildFromPdfCli:
         # 场景 1b：以固定字符串 ACK_CHANNEL_B_DEGRADED 签字 → Exit 0，但 degraded 标注与覆盖率保留
         ack_file = tmp_path / "ack_resolve.json"
         ack_file.write_text(json.dumps({
+            "ir_sha256": pending["ir_sha256"],
+            "context": pending["context"],
+            "context_sha256": pending["context_sha256"],
             "adjudications": [{
                 "pin_or_field": "CHANNEL_B_COVERAGE",
                 "chosen_value": "ACK_CHANNEL_B_DEGRADED",
@@ -660,6 +733,9 @@ class TestBuildFromPdfCli:
         # 场景 1c：签字值不是固定字符串 → 拒绝放行，保持 Exit 3
         bad_ack = tmp_path / "bad_ack.json"
         bad_ack.write_text(json.dumps({
+            "ir_sha256": pending["ir_sha256"],
+            "context": pending["context"],
+            "context_sha256": pending["context_sha256"],
             "adjudications": [{
                 "pin_or_field": "CHANNEL_B_COVERAGE",
                 "chosen_value": "yes",
@@ -970,3 +1046,1497 @@ class TestRealCliVerify:
         assert v_data["format_validate"]["cli_available"] is True
         assert v_data["format_validate"]["passed"] is True
         assert v_data["tier3_audit"]["passed"] is True
+
+
+class TestPhase2EpadResolvePipeline:
+    """阶段二：L2 EPAD 人工补填 --resolve 闭环（含全量重算重校验、看板标注与全套负向拒绝）。"""
+
+    def _make_qfn56_epad_null_ir(self, tmp_path: Path) -> Path:
+        chip = make_chip(make_qfn56(epad_x=None, epad_y=None))
+        chip = chip.model_copy(update={"rules": make_rules(thermal_via_rule=make_thermal_rule())})
+        return _write_ir(tmp_path / "esp32_epad_null.json", chip)
+
+    def test_epad_l2_pause_then_resolve_reruns_geometry_and_annotates_report(self, tmp_path):
+        ir = self._make_qfn56_epad_null_ir(tmp_path)
+        out_pause = tmp_path / "l2_pause"
+        res1 = runner.invoke(app, [
+            "build-from-ir", "--ir", str(ir), "--out", str(out_pause), "--layers", "2",
+        ])
+        assert res1.exit_code == 3, res1.output
+        d1 = json.loads(res1.output)
+        assert d1["status"] == "REVIEW_REQUIRED"
+        assert _has_dirty_eda_files(out_pause) == []
+
+        pending = json.loads((out_pause / "pending_review.json").read_text(encoding="utf-8"))
+        assert "epad_x" in pending["instructions"] and "source" in pending["instructions"]
+        epad_item = next(a for a in pending["adjudications"] if a["pin_or_field"] == "EPAD_DIMS")
+        assert epad_item["epad_x"] is None and epad_item["epad_y"] is None
+        assert epad_item["reviewer"] == "" and epad_item["source"] == ""
+
+        # 填合法 EPAD 4.0×4.0 + 签字 + 来源 → --resolve 放行，全量重算钢网/过孔并落盘 .eprj3
+        epad_item["epad_x"] = 4.0
+        epad_item["epad_y"] = 4.0
+        epad_item["reviewer"] = "Engineer_Li"
+        epad_item["source"] = "查 Figure 7-1 人工量取"
+        resolve_file = tmp_path / "epad_resolve.json"
+        resolve_file.write_text(json.dumps(pending, ensure_ascii=False, indent=2), encoding="utf-8")
+
+        out_ok = tmp_path / "l2_resolved"
+        res2 = runner.invoke(app, [
+            "build-from-ir", "--ir", str(ir), "--resolve", str(resolve_file),
+            "--out", str(out_ok), "--layers", "2",
+        ])
+        assert res2.exit_code == 0, res2.output
+        d2 = json.loads(res2.output)
+        assert d2["status"] == "PASSED"
+        assert Path(d2["eprj3"]).is_file()
+        assert d2["manual_epad_fill"]["reviewer"] == "Engineer_Li"
+        assert d2["manual_epad_fill"]["source"] == "查 Figure 7-1 人工量取"
+
+        # chip_spec_ir.json 与 rules_manifest.json 均反映重算后的 EPAD + 3×3 钢网 + 过孔
+        saved_ir = json.loads((out_ok / "chip_spec_ir.json").read_text(encoding="utf-8"))
+        assert saved_ir["package"]["epad_x"]["nom_mm"] == pytest.approx(4.0)
+        assert saved_ir["package"]["epad_y"]["nom_mm"] == pytest.approx(4.0)
+        manifest = json.loads((out_ok / "rules_manifest.json").read_text(encoding="utf-8"))
+        stencil_entry = next(t for t in manifest["tier2_geometry"] if t["kind"] == "STENCIL_APERTURES")
+        assert stencil_entry["count"] == 9  # 4×4 mm EPAD -> 3×3 分块钢网
+
+        # 看板明确标注“人工补填”及来源与签字，且绘制真实 57 号 EPAD 焊盘
+        html_text = Path(d2["audit_report"]).read_text(encoding="utf-8")
+        assert "人工补填" in html_text
+        assert "查 Figure 7-1 人工量取" in html_text
+        assert "Engineer_Li" in html_text
+        assert 'data-pad="57"' in html_text
+
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            {"pin_or_field": "EPAD_DIMS", "epad_x": 0, "epad_y": 4.0, "reviewer": "Li", "source": "查图"},
+            {"pin_or_field": "EPAD_DIMS", "epad_x": -2.0, "epad_y": 4.0, "reviewer": "Li", "source": "查图"},
+            {"pin_or_field": "EPAD_DIMS", "epad_x": 7.5, "epad_y": 4.0, "reviewer": "Li", "source": "查图"},
+            {"pin_or_field": "EPAD_DIMS", "epad_x": 4.0, "epad_y": 4.0, "reviewer": "", "source": "查图"},
+            {"pin_or_field": "EPAD_DIMS", "epad_x": 4.0, "epad_y": 4.0, "reviewer": "Li", "source": ""},
+        ],
+    )
+    def test_epad_resolve_negative_inputs_refused_zero_dirty_files(self, tmp_path, payload):
+        """CLI 负向测试：0/负数/超本体/缺签字/缺来源全部拒绝，维持 Exit 3 且零脏 .eprj3。"""
+        ir = self._make_qfn56_epad_null_ir(tmp_path)
+        chip = ChipSpecIR.model_validate_json(ir.read_text(encoding="utf-8"))
+        resolve_file = tmp_path / "bad_resolve.json"
+        resolve_file.write_text(json.dumps(_resolve_payload_for(
+            chip, [payload], layers=2,
+        ), ensure_ascii=False), encoding="utf-8")
+        out = tmp_path / "bad_out"
+        res = runner.invoke(app, [
+            "build-from-ir", "--ir", str(ir), "--resolve", str(resolve_file),
+            "--out", str(out), "--layers", "2",
+        ])
+        assert res.exit_code == 3, res.output
+        assert _has_dirty_eda_files(out) == []
+        rep = json.loads((out / "verification_report.json").read_text(encoding="utf-8"))
+        assert any(i["code"] == "ADJUDICATION_REJECTED" for i in rep["issues"])
+
+    def test_epad_resolve_recheck_still_halts_on_v4_clearance_violation(self, tmp_path):
+        """放行后全量重跑几何与 V1–V5 校验：6.0×6.0 < 7.0 本体但撞 V4 间隙 < 0.20mm → 仍 L1 Exit 2 拦截。"""
+        ir = self._make_qfn56_epad_null_ir(tmp_path)
+        chip = ChipSpecIR.model_validate_json(ir.read_text(encoding="utf-8"))
+        resolve_file = tmp_path / "too_close_resolve.json"
+        resolve_file.write_text(json.dumps(_resolve_payload_for(
+            chip,
+            [{
+                "pin_or_field": "EPAD_DIMS",
+                "epad_x": 6.0,
+                "epad_y": 6.0,
+                "reviewer": "Li",
+                "source": "刻意测试过大 EPAD 触发 V4 间隙检查",
+            }],
+            layers=2,
+        ), ensure_ascii=False), encoding="utf-8")
+        out = tmp_path / "recheck_halt"
+        res = runner.invoke(app, [
+            "build-from-ir", "--ir", str(ir), "--resolve", str(resolve_file),
+            "--out", str(out), "--layers", "2",
+        ])
+        assert res.exit_code == 2, res.output
+        assert _has_dirty_eda_files(out) == []
+        d = json.loads(res.output)
+        assert d["status"] == "HARD_HALTED"
+        assert any(e["code"] == "V4_PACKAGE_DIM_INCONSISTENT" for e in d["errors"])
+
+    def test_epad_resolve_forced_on_non_l2_projects_rejected(self, tmp_path):
+        """非 L2 状态（已通过工程 / L1 熔断工程）强行传 EPAD --resolve → Exit 2 拒绝且零脏文件。"""
+        # 1. 正常 PASSED 的 QFN-56 工程强行 --resolve → Exit 2 拒绝
+        chip_ok = make_chip(make_qfn56())
+        ir_ok = _write_ir(tmp_path / "ok_qfn.json", chip_ok)
+        resolve_ok = tmp_path / "forced_resolve_ok.json"
+        resolve_ok.write_text(json.dumps(_resolve_payload_for(
+            chip_ok,
+            [{
+                "pin_or_field": "EPAD_DIMS",
+                "epad_x": 4.0,
+                "epad_y": 4.0,
+                "reviewer": "Li",
+                "source": "尝试对非 L2 强行注入",
+            }],
+            layers=2,
+        ), ensure_ascii=False), encoding="utf-8")
+        out_ok = tmp_path / "non_l2_passed"
+        res_ok = runner.invoke(app, [
+            "build-from-ir", "--ir", str(ir_ok), "--resolve", str(resolve_ok),
+            "--out", str(out_ok), "--layers", "2",
+        ])
+        assert res_ok.exit_code == 2, res_ok.output
+        assert _has_dirty_eda_files(out_ok) == []
+        assert any(e["code"] == "ADJUDICATION_NON_L2_REJECTED" for e in json.loads(res_ok.output)["errors"])
+
+        # 2. L1 熔断（缺外围脚）工程强行 --resolve → Exit 2 拒绝
+        chip_l1 = make_chip(make_qfn56(epad_x=None, epad_y=None))
+        chip_l1 = chip_l1.model_copy(update={
+            "pin_table": chip_l1.pin_table.model_copy(
+                update={"pins": [p for p in chip_l1.pin_table.pins if p.number != "12"]}
+            ),
+        })
+        ir_l1 = _write_ir(tmp_path / "l1_qfn.json", chip_l1)
+        resolve_l1 = tmp_path / "forced_resolve_l1.json"
+        resolve_l1.write_text(json.dumps(_resolve_payload_for(
+            chip_l1,
+            [{
+                "pin_or_field": "EPAD_DIMS",
+                "epad_x": 4.0,
+                "epad_y": 4.0,
+                "reviewer": "Li",
+                "source": "尝试对 L1 强行注入",
+            }],
+            layers=2,
+        ), ensure_ascii=False), encoding="utf-8")
+        out_l1 = tmp_path / "non_l2_l1"
+        res_l1 = runner.invoke(app, [
+            "build-from-ir", "--ir", str(ir_l1), "--resolve", str(resolve_l1),
+            "--out", str(out_l1), "--layers", "2",
+        ])
+        assert res_l1.exit_code == 2, res_l1.output
+        assert _has_dirty_eda_files(out_l1) == []
+        assert any(e["code"] == "ADJUDICATION_NON_L2_REJECTED" for e in json.loads(res_l1.output)["errors"])
+
+    @requires_lceda
+    def test_epad_resolve_real_lceda_format_validate_passes(self, tmp_path):
+        """真机门禁：L2 EPAD 补填 4.0×4.0 放行生成 .eprj3 并通过 lceda-pro format validate（0 ERROR）。"""
+        ir = self._make_qfn56_epad_null_ir(tmp_path)
+        chip = ChipSpecIR.model_validate_json(ir.read_text(encoding="utf-8"))
+        resolve_file = tmp_path / "epad_real_resolve.json"
+        resolve_file.write_text(json.dumps(_resolve_payload_for(
+            chip,
+            [{
+                "pin_or_field": "EPAD_DIMS",
+                "epad_x": 4.0,
+                "epad_y": 4.0,
+                "reviewer": "Engineer_Li",
+                "source": "查 ESP32-S3 Datasheet v2.2 Figure 7-1 人工量取",
+            }],
+            layers=2,
+        ), ensure_ascii=False), encoding="utf-8")
+        out = tmp_path / "real_epad_resolved"
+        res = runner.invoke(app, [
+            "build-from-ir", "--ir", str(ir), "--resolve", str(resolve_file),
+            "--out", str(out), "--layers", "2", "--validate",
+        ])
+        assert res.exit_code == 0, res.output
+        data = json.loads(res.output)
+        assert data["format_validate"]["cli_available"] is True
+        assert data["format_validate"]["passed"] is True
+        assert "人工补填" in Path(data["audit_report"]).read_text(encoding="utf-8")
+
+    # ---- 独立审查 P1#1 / P1#2 / P1#3 / P2#6 / P3#8 / P3#9 回归测试 ----
+
+    @pytest.mark.parametrize(
+        "raw_resolve",
+        [
+            '{"ir_sha256":"' + "0" * 64 + '","adjudications":[{"pin_or_field":"EPAD_DIMS","epad_x":true,"epad_y":4.0,"reviewer":"Li","source":"S"}]}',
+            '{"ir_sha256":"' + "0" * 64 + '","adjudications":[{"pin_or_field":"EPAD_DIMS","epad_x":"4.0","epad_y":4.0,"reviewer":"Li","source":"S"}]}',
+        ],
+    )
+    def test_p1_1_cli_rejects_bool_and_string_epad_at_parse_time_exit_2(self, tmp_path, raw_resolve):
+        """P1#1：CLI 解析期拒绝 JSON true 与字符串数字 "4.0"，返回 Exit 2 且零脏文件。"""
+        ir = self._make_qfn56_epad_null_ir(tmp_path)
+        rf = tmp_path / "bad_type.json"
+        rf.write_text(raw_resolve, encoding="utf-8")
+        out = tmp_path / "bad_type_out"
+        res = runner.invoke(app, [
+            "build-from-ir", "--ir", str(ir), "--resolve", str(rf), "--out", str(out), "--layers", "2",
+        ])
+        assert res.exit_code == 2, res.output
+        assert _has_dirty_eda_files(out) == []
+
+    def test_p1_2_cli_ep_alias_full_l2_to_exit_0_and_coexistence_halts(self, tmp_path):
+        """P1#2：EP 别名 QFN-56 经 L2 暂停 → 合法补填 → Exit 0；57+EP 共存仍 L1 Exit 2。"""
+        chip = make_chip(make_qfn56(epad_x=None, epad_y=None))
+        chip = chip.model_copy(update={"rules": make_rules(thermal_via_rule=make_thermal_rule())})
+        ep_pins = [p.model_copy(update={"number": "EP"}) if p.number == "57" else p for p in chip.pin_table.pins]
+        chip_ep = chip.model_copy(update={"pin_table": chip.pin_table.model_copy(update={"pins": ep_pins})})
+        ir_ep = _write_ir(tmp_path / "ep_alias.json", chip_ep)
+
+        out_pause = tmp_path / "ep_pause"
+        r1 = runner.invoke(app, ["build-from-ir", "--ir", str(ir_ep), "--out", str(out_pause), "--layers", "2"])
+        assert r1.exit_code == 3, r1.output
+        pending = json.loads((out_pause / "pending_review.json").read_text(encoding="utf-8"))
+        pending["adjudications"][0].update({
+            "epad_x": 4.0, "epad_y": 4.0, "reviewer": "Li", "source": "查 Figure 7-1 人工量取",
+        })
+        rf = tmp_path / "ep_resolve.json"
+        rf.write_text(json.dumps(pending, ensure_ascii=False), encoding="utf-8")
+
+        out_ok = tmp_path / "ep_ok"
+        r2 = runner.invoke(app, [
+            "build-from-ir", "--ir", str(ir_ep), "--resolve", str(rf), "--out", str(out_ok), "--layers", "2",
+        ])
+        assert r2.exit_code == 0, r2.output
+        assert Path(json.loads(r2.output)["eprj3"]).is_file()
+
+        # 57 + EP 共存攻击组合 → L1 Exit 2
+        coexist_pins = [*chip.pin_table.pins, chip.pin_table.pins[-1].model_copy(update={"number": "EP"})]
+        chip_bad = chip.model_copy(update={"pin_table": chip.pin_table.model_copy(update={"pins": coexist_pins})})
+        ir_bad = _write_ir(tmp_path / "coexist.json", chip_bad)
+        out_bad = tmp_path / "coexist_out"
+        r_bad = runner.invoke(app, ["build-from-ir", "--ir", str(ir_bad), "--out", str(out_bad), "--layers", "2"])
+        assert r_bad.exit_code == 2, r_bad.output
+        assert _has_dirty_eda_files(out_bad) == []
+
+    def test_p1_3_ir_sha256_integrity_blocks_legacy_and_three_tamper_vectors(self, tmp_path):
+        """P1#3：无哈希旧格式明确拒绝；篡改本体/删规则/改引脚名三向量全部 IR_INTEGRITY_MISMATCH Exit 2 清脏。"""
+        ir = self._make_qfn56_epad_null_ir(tmp_path)
+        out_pause = tmp_path / "p1_3_pause"
+        r1 = runner.invoke(app, ["build-from-ir", "--ir", str(ir), "--out", str(out_pause), "--layers", "2"])
+        assert r1.exit_code == 3, r1.output
+        pending = json.loads((out_pause / "pending_review.json").read_text(encoding="utf-8"))
+        assert len(pending["ir_sha256"]) == 64
+        pending["adjudications"][0].update({
+            "epad_x": 4.0, "epad_y": 4.0, "reviewer": "Li", "source": "查 Figure 7-1 人工量取",
+        })
+        valid_resolve = tmp_path / "valid_resolve.json"
+        valid_resolve.write_text(json.dumps(pending, ensure_ascii=False), encoding="utf-8")
+
+        # 1a. 旧格式无哈希字典 + 1b. 旧格式裸数组 → 明确拒绝 Exit 2（预置脏 .eprj3 必须被清）
+        for idx, legacy_payload in enumerate([
+            {"adjudications": pending["adjudications"]},
+            pending["adjudications"],
+        ]):
+            legacy_file = tmp_path / f"legacy_{idx}.json"
+            legacy_file.write_text(json.dumps(legacy_payload, ensure_ascii=False), encoding="utf-8")
+            out_leg = tmp_path / f"legacy_out_{idx}"
+            out_leg.mkdir()
+            (out_leg / "stale.eprj3").write_text("stale", encoding="utf-8")
+            rl = runner.invoke(app, [
+                "build-from-ir", "--ir", str(ir), "--resolve", str(legacy_file), "--out", str(out_leg), "--layers", "2",
+            ])
+            assert rl.exit_code == 2, rl.output
+            dl = json.loads(rl.output)
+            assert any(e["code"] == "IR_INTEGRITY_MISMATCH" and "旧格式" in e["message"] for e in dl["errors"])
+            assert _has_dirty_eda_files(out_leg) == []
+
+        # 2. 三大篡改向量：篡改本体 / 删规则 / 改引脚名
+        base_dict = json.loads((out_pause / "chip_spec_ir.json").read_text(encoding="utf-8"))
+
+        tamper_body = json.loads(json.dumps(base_dict))
+        tamper_body["package"]["body_x"]["nom_mm"] = 7.05
+        tamper_body["package"]["body_x"]["max_mm"] = 7.15
+
+        tamper_rules = json.loads(json.dumps(base_dict))
+        tamper_rules["rules"]["diff_pair_rules"] = []
+
+        tamper_pin = json.loads(json.dumps(base_dict))
+        tamper_pin["pin_table"]["pins"][1]["name"] = "TAMPERED_IO"
+
+        for name, mutated in [("body", tamper_body), ("rules", tamper_rules), ("pin", tamper_pin)]:
+            t_ir = tmp_path / f"tamper_{name}.json"
+            t_ir.write_text(json.dumps(mutated, ensure_ascii=False), encoding="utf-8")
+            out_t = tmp_path / f"tamper_out_{name}"
+            out_t.mkdir()
+            (out_t / "stale.eprj3").write_text("stale", encoding="utf-8")
+            rt = runner.invoke(app, [
+                "build-from-ir", "--ir", str(t_ir), "--resolve", str(valid_resolve),
+                "--out", str(out_t), "--layers", "2",
+            ])
+            assert rt.exit_code == 2, f"{name}: {rt.output}"
+            dt = json.loads(rt.output)
+            assert any(e["code"] == "IR_INTEGRITY_MISMATCH" for e in dt["errors"])
+            assert _has_dirty_eda_files(out_t) == []
+
+    def test_p2_6_vlm_coarse_l1_precedes_adjudications(self, monkeypatch, tmp_path):
+        """P2#6：vlm_coarse 总脚数 L1 必须前置到 apply_adjudications 之前，阻止 L1 下放行 EPAD 补填。"""
+        pdf = make_synthetic_datasheet(tmp_path / "esp32_vlm.pdf", filler_pages=2)
+        monkeypatch.setenv("PINSEAL_API_KEY", "test-key")
+        monkeypatch.setenv("PINSEAL_MODEL", "mock-llm")
+        monkeypatch.setenv("PINSEAL_VLM_MODEL", "mock-vlm")
+
+        from pinseal.ingest.pdf_locator import locate_datasheet_pages
+        from pinseal.verifier.truth_adapters import TruthPin
+
+        located_summary = locate_datasheet_pages(pdf, package_hint="QFN-56").summary()
+        expected_ingest = {
+            "models": ["mock-llm", "mock-vlm"],
+            "located": located_summary,
+            "llm_calls": 4,
+            "prompt_tokens": 480,
+            "completion_tokens": 320,
+            "total_tokens": 800,
+        }
+        chip = make_chip(make_qfn56(epad_x=None, epad_y=None))
+        resolve_file = tmp_path / "vlm_l1_resolve.json"
+        resolve_file.write_text(json.dumps(_resolve_payload_for(
+            chip,
+            [{
+                "pin_or_field": "EPAD_DIMS", "epad_x": 4.0, "epad_y": 4.0,
+                "reviewer": "Li", "source": "查图",
+            }],
+            layers=2,
+            channel_b_mode="vlm_coarse",
+            truth_table={"1": TruthPin(number="1", name="VBAT", alt_functions=frozenset())},
+            sidecar_required=True,
+            ingest_metrics=expected_ingest,
+        ), ensure_ascii=False), encoding="utf-8")
+
+        mock_a, _ = _make_mock_client([
+            chip.pin_table.model_dump_json(),
+            chip.package.model_dump_json(),
+            chip.rules.model_dump_json(),
+        ], model="mock-llm")
+        # VLM 报总脚数 48 ≠ 57 → 必须先触发 L1 V1_PIN_COUNT_MISMATCH，从而拒绝 EPAD 裁决！
+        mock_vlm, _ = _make_mock_client([json.dumps({
+            "total_pin_count": 48, "pins_per_side": [12, 12, 12, 12],
+            "pin1_corner": "top-left", "power_gnd_pins": {"1": "VBAT"},
+        })], model="mock-vlm")
+        monkeypatch.setattr(
+            cli_mod, "OpenAICompatibleClient",
+            lambda cfg: mock_vlm if cfg.model == "mock-vlm" else mock_a,
+        )
+        out = tmp_path / "vlm_l1_out"
+        res = runner.invoke(app, [
+            "build", "--pdf", str(pdf), "--chip", "ESP32-S3", "--package", "QFN-56",
+            "--use-vlm", "--resolve", str(resolve_file), "--out", str(out), "--layers", "2",
+        ])
+        assert res.exit_code == 2, res.output
+        data = json.loads(res.output)
+        err_codes = {e["code"] for e in data["errors"]}
+        assert "V1_PIN_COUNT_MISMATCH" in err_codes
+        assert "ADJUDICATION_NON_L2_REJECTED" in err_codes
+        assert _has_dirty_eda_files(out) == []
+
+    def test_p2_6_and_p3_8_and_p3_9_multistep_sidecar_preserves_epad_online_context_and_symbol(
+        self, monkeypatch, tmp_path,
+    ):
+        """P2#6 + P3#8 + P3#9：分步裁决持久化 manual_epad_fill 与在线上下文，preview_symbol 反映 resolved_chip。"""
+        import fitz
+
+        pdf = tmp_path / "esp32_vec_online.pdf"
+        doc = fitz.open()
+        p1 = doc.new_page()
+        p1.insert_text((40, 40), "Pin definitions QFN-56\n1 VBAT Power\n2 P2 IO\n", fontsize=9)
+        p2 = doc.new_page()
+        prose = (
+            "7 Packaging\nRecommended land pattern for QFN-56 (7x7 mm) Package.\n"
+            "Figure 7-1. QFN56 (7x7 mm) Package outline.\n"
+        ) + ("Packaging mechanical outline notes without numeric values. " * 12)
+        p2.insert_text((40, 40), prose, fontsize=9)
+        for k in range(1050):
+            sh = p2.new_shape()
+            sh.draw_rect(fitz.Rect(40 + (k % 50) * 8, 280 + (k // 50) * 8, 45 + (k % 50) * 8, 285 + (k // 50) * 8))
+            sh.finish(color=(0, 0, 0), width=0.4)
+            sh.commit()
+        doc.save(pdf)
+        doc.close()
+
+        monkeypatch.setenv("PINSEAL_API_KEY", "test-key")
+        monkeypatch.setenv("PINSEAL_MODEL", "deepseek-v4.1-flash-1214-cheap")
+        monkeypatch.delenv("PINSEAL_VLM_MODEL", raising=False)
+        monkeypatch.delenv("PINSEAL_CHANNEL_B_MODEL", raising=False)
+
+        chip = make_chip(make_qfn56(epad_x=None, epad_y=None))
+        chip = chip.model_copy(update={"rules": make_rules(thermal_via_rule=make_thermal_rule())})
+        truth_map = {p.number: p.name for p in chip.pin_table.pins}
+        truth_map["2"] = "GPIO2_TRUTH"
+        truth_file = write_truth_json(tmp_path / "esp32_truth.json", truth_map)
+
+        mock_a, _ = _make_mock_client([
+            chip.pin_table.model_dump_json(),
+            chip.package.model_dump_json(),
+            chip.rules.model_dump_json(),
+        ], model="deepseek-v4.1-flash-1214-cheap")
+        monkeypatch.setattr(cli_mod, "OpenAICompatibleClient", lambda cfg: mock_a)
+
+        # Step 1：在线 build 停在 L2（同时有 V4_EPAD_DIMS_MISSING + V3_IO_NAME_DIFF），保存 IR + 旁车在线上下文
+        out1 = tmp_path / "step1_online_l2"
+        r1 = runner.invoke(app, [
+            "build", "--pdf", str(pdf), "--chip", "ESP32-S3", "--package", "QFN-56",
+            "--truth", str(truth_file), "--out", str(out1), "--layers", "2",
+        ])
+        assert r1.exit_code == 3, r1.output
+        assert (out1 / "chip_spec_ir.json").is_file()
+        assert (out1 / "chip_spec_ir.meta.json").is_file()
+        p1_pending = json.loads((out1 / "pending_review.json").read_text(encoding="utf-8"))
+
+        # Step 2：分步裁决 A —— 先仅补填 EPAD 4.0×4.0（仍剩脚 2 V3_IO_NAME_DIFF → 停 L2 并写更新旁车）
+        epad_only = {
+            "ir_sha256": p1_pending["ir_sha256"],
+            "context": p1_pending["context"],
+            "context_sha256": p1_pending["context_sha256"],
+            "adjudications": [{
+                "pin_or_field": "EPAD_DIMS",
+                "epad_x": 4.0,
+                "epad_y": 4.0,
+                "reviewer": "Engineer_Zhou",
+                "source": "查 Figure 7-1 人工量取",
+            }],
+        }
+        rf1 = tmp_path / "step2_epad_only.json"
+        rf1.write_text(json.dumps(epad_only, ensure_ascii=False), encoding="utf-8")
+        out2 = tmp_path / "step2_after_epad"
+        r2 = runner.invoke(app, [
+            "build-from-ir", "--ir", str(out1 / "chip_spec_ir.json"),
+            "--truth", str(truth_file), "--resolve", str(rf1), "--out", str(out2), "--layers", "2",
+        ])
+        assert r2.exit_code == 3, r2.output
+        p2_pending = json.loads((out2 / "pending_review.json").read_text(encoding="utf-8"))
+        assert p2_pending["ir_sha256"] != p1_pending["ir_sha256"]
+
+        # P3#9：先仅改引脚名（EPAD 仍待补填）停在 L2 时，preview_symbol 必须已反映新引脚名 GPIO2_TRUTH
+        pin_only = {
+            "ir_sha256": p1_pending["ir_sha256"],
+            "context": p1_pending["context"],
+            "context_sha256": p1_pending["context_sha256"],
+            "adjudications": [{
+                "pin_or_field": "2",
+                "chosen_value": "GPIO2_TRUTH",
+                "reviewer_note": "核对原厂引脚表确认",
+            }],
+        }
+        rf_pin_preview = tmp_path / "pin_preview.json"
+        rf_pin_preview.write_text(json.dumps(pin_only, ensure_ascii=False), encoding="utf-8")
+        out_sym = tmp_path / "step2_pin_preview"
+        r_sym = runner.invoke(app, [
+            "build-from-ir", "--ir", str(out1 / "chip_spec_ir.json"),
+            "--truth", str(truth_file), "--resolve", str(rf_pin_preview), "--out", str(out_sym), "--layers", "2",
+        ])
+        assert r_sym.exit_code == 3, r_sym.output
+        sym_html = (out_sym / "audit_report.html").read_text(encoding="utf-8")
+        assert ">GPIO2_TRUTH<" in sym_html
+
+        # Step 3：分步裁决 B —— 对 Step 2 产物签字放行脚 2 → 最终 Exit 0，必须保留 manual_epad_fill 与在线上下文！
+        pin_step3 = {
+            "ir_sha256": p2_pending["ir_sha256"],
+            "context": p2_pending["context"],
+            "context_sha256": p2_pending["context_sha256"],
+            "adjudications": [{
+                "pin_or_field": "2",
+                "chosen_value": "GPIO2_TRUTH",
+                "reviewer_note": "核对原厂引脚表确认",
+            }],
+        }
+        rf2 = tmp_path / "step3_pin_resolve.json"
+        rf2.write_text(json.dumps(pin_step3, ensure_ascii=False), encoding="utf-8")
+        out3 = tmp_path / "step3_final"
+        r3 = runner.invoke(app, [
+            "build-from-ir", "--ir", str(out2 / "chip_spec_ir.json"),
+            "--truth", str(truth_file), "--resolve", str(rf2), "--out", str(out3), "--layers", "2",
+        ])
+        assert r3.exit_code == 0, r3.output
+        d3 = json.loads(r3.output)
+        assert d3["status"] == "PASSED"
+        assert d3["manual_epad_fill"]["reviewer"] == "Engineer_Zhou"
+        assert d3["manual_epad_fill"]["source"] == "查 Figure 7-1 人工量取"
+        assert d3["channel_b_mode"] == "ground_truth"
+        assert d3["channel_b_coverage"] == 1.0
+        assert d3["ingest"]["models"] == ["deepseek-v4.1-flash-1214-cheap"]
+        assert 2 in d3["ingest"]["located"]["vector_only_package_pages"]
+
+        final_html = Path(d3["audit_report"]).read_text(encoding="utf-8")
+        assert "人工补填" in final_html
+        assert "Engineer_Zhou" in final_html
+        assert "查 Figure 7-1 人工量取" in final_html
+        assert "deepseek-v4.1-flash-1214-cheap" in final_html
+        assert "vector-only" in final_html
+        assert "离线 IR（未走 LLM 提取）" not in final_html
+
+    # ---- 复审 P1（旁车上下文双向校验 + truth 快照无损续跑）& P2（--layers 默认值 + 显式不同层拒判 + DimensionRange CLI）----
+
+    def _make_full_pin_table_pdf(self, pdf_path: Path, chip: ChipSpecIR) -> Path:
+        """构造包含芯片全部引脚的确定性可解析 PDF，供 deterministic_table 覆盖率 1.0 在线测试使用。"""
+        import fitz
+
+        doc = fitz.open()
+        pins = chip.pin_table.pins
+        # 每页排 25 行，确保所有 57 脚可被 extract_pins_deterministic 100% 确定性解析
+        chunk = 25
+        for start in range(0, len(pins), chunk):
+            page = doc.new_page()
+            lines = ["Pin definitions QFN-56", "Pin Name Type Description"]
+            for p in pins[start:start + chunk]:
+                lines.append(f"{p.number} {p.name} {p.electrical_type} Signal")
+            page.insert_text((40, 40), "\n".join(lines), fontsize=8)
+        pkg_page = doc.new_page()
+        pkg_page.insert_text(
+            (40, 40),
+            "7 Packaging\nRecommended land pattern for QFN-56 (7x7 mm) Package.\n"
+            "Figure 7-1. QFN56 (7x7 mm) Package outline.\n",
+            fontsize=9,
+        )
+        doc.save(pdf_path)
+        doc.close()
+        return pdf_path
+
+    def test_rereview_p1_sidecar_deleted_tampered_and_copied_alone_all_halt_exit_2(
+        self, monkeypatch, tmp_path,
+    ):
+        """复审 P1：删旁车 / 改旁车 mode 为 offline_ir / 只拷 IR+pending 到他处，三者全部 IR_INTEGRITY_MISMATCH Exit 2 清脏。"""
+        import shutil
+
+        chip = make_chip(make_qfn56(epad_x=None, epad_y=None))
+        chip = chip.model_copy(update={"rules": make_rules(thermal_via_rule=make_thermal_rule())})
+        pdf = self._make_full_pin_table_pdf(tmp_path / "det_full.pdf", chip)
+
+        monkeypatch.setenv("PINSEAL_API_KEY", "test-key")
+        monkeypatch.setenv("PINSEAL_MODEL", "mock-llm")
+        monkeypatch.delenv("PINSEAL_VLM_MODEL", raising=False)
+        monkeypatch.delenv("PINSEAL_CHANNEL_B_MODEL", raising=False)
+        mock_a, _ = _make_mock_client([
+            chip.pin_table.model_dump_json(),
+            chip.package.model_dump_json(),
+            chip.rules.model_dump_json(),
+        ], model="mock-llm")
+        monkeypatch.setattr(cli_mod, "OpenAICompatibleClient", lambda cfg: mock_a)
+
+        out_pause = tmp_path / "online_det_pause"
+        r1 = runner.invoke(app, [
+            "build", "--pdf", str(pdf), "--chip", "ESP32-S3", "--package", "QFN-56",
+            "--out", str(out_pause), "--layers", "2",
+        ])
+        assert r1.exit_code == 3, r1.output
+        assert (out_pause / "chip_spec_ir.meta.json").is_file()
+        assert (out_pause / "chip_spec_ir.truth.json").is_file()
+
+        pending = json.loads((out_pause / "pending_review.json").read_text(encoding="utf-8"))
+        assert pending["context"]["channel_b_mode"] == "deterministic_table"
+        assert pending["context"]["channel_b_coverage"] == 1.0
+        assert pending["context"]["truth_table_sha256"] is not None
+        assert pending["context"]["sidecar_required"] is True
+        pending["adjudications"][0].update({
+            "epad_x": 4.0, "epad_y": 4.0, "reviewer": "Li", "source": "查 Figure 7-1 人工量取",
+        })
+
+        # 向量 1：只拷 IR + pending 到他处（无旁车）→ Exit 2 + IR_INTEGRITY_MISMATCH + 清脏
+        copied_dir = tmp_path / "copied_only_ir_pending"
+        copied_dir.mkdir()
+        shutil.copy2(out_pause / "chip_spec_ir.json", copied_dir / "chip_spec_ir.json")
+        (copied_dir / "pending_review.json").write_text(json.dumps(pending, ensure_ascii=False), encoding="utf-8")
+        out_v1 = tmp_path / "out_v1_copied"
+        out_v1.mkdir()
+        (out_v1 / "stale.eprj3").write_text("stale", encoding="utf-8")
+        rv1 = runner.invoke(app, [
+            "build-from-ir", "--ir", str(copied_dir / "chip_spec_ir.json"),
+            "--resolve", str(copied_dir / "pending_review.json"), "--out", str(out_v1),
+        ])
+        assert rv1.exit_code == 2, rv1.output
+        assert any(e["code"] == "IR_INTEGRITY_MISMATCH" for e in json.loads(rv1.output)["errors"])
+        assert _has_dirty_eda_files(out_v1) == []
+
+        # 向量 2：改旁车 channel_b_mode 为 offline_ir → Exit 2 + IR_INTEGRITY_MISMATCH + 清脏
+        tamper_dir = tmp_path / "tamper_meta_dir"
+        shutil.copytree(out_pause, tamper_dir)
+        (tamper_dir / "pending_review.json").write_text(json.dumps(pending, ensure_ascii=False), encoding="utf-8")
+        meta = json.loads((tamper_dir / "chip_spec_ir.meta.json").read_text(encoding="utf-8"))
+        meta["channel_b_mode"] = "offline_ir"
+        (tamper_dir / "chip_spec_ir.meta.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+        out_v2 = tmp_path / "out_v2_tampered_mode"
+        out_v2.mkdir()
+        (out_v2 / "stale.eprj3").write_text("stale", encoding="utf-8")
+        rv2 = runner.invoke(app, [
+            "build-from-ir", "--ir", str(tamper_dir / "chip_spec_ir.json"),
+            "--resolve", str(tamper_dir / "pending_review.json"), "--out", str(out_v2),
+        ])
+        assert rv2.exit_code == 2, rv2.output
+        assert any(e["code"] == "IR_INTEGRITY_MISMATCH" for e in json.loads(rv2.output)["errors"])
+        assert _has_dirty_eda_files(out_v2) == []
+
+        # 向量 3：原地删除旁车 meta.json → Exit 2 + IR_INTEGRITY_MISMATCH + 清脏
+        del_dir = tmp_path / "del_meta_dir"
+        shutil.copytree(out_pause, del_dir)
+        (del_dir / "pending_review.json").write_text(json.dumps(pending, ensure_ascii=False), encoding="utf-8")
+        (del_dir / "chip_spec_ir.meta.json").unlink()
+        out_v3 = tmp_path / "out_v3_deleted_meta"
+        out_v3.mkdir()
+        (out_v3 / "stale.eprj3").write_text("stale", encoding="utf-8")
+        rv3 = runner.invoke(app, [
+            "build-from-ir", "--ir", str(del_dir / "chip_spec_ir.json"),
+            "--resolve", str(del_dir / "pending_review.json"), "--out", str(out_v3),
+        ])
+        assert rv3.exit_code == 2, rv3.output
+        assert any(e["code"] == "IR_INTEGRITY_MISMATCH" for e in json.loads(rv3.output)["errors"])
+        assert _has_dirty_eda_files(out_v3) == []
+
+        # 额外向量 4：篡改 truth.json 快照内容 → Exit 2 + IR_INTEGRITY_MISMATCH
+        t_snap_dir = tmp_path / "tamper_truth_snap"
+        shutil.copytree(out_pause, t_snap_dir)
+        (t_snap_dir / "pending_review.json").write_text(json.dumps(pending, ensure_ascii=False), encoding="utf-8")
+        snap = json.loads((t_snap_dir / "chip_spec_ir.truth.json").read_text(encoding="utf-8"))
+        snap["pins"][0]["name"] = "EVIL_PIN"
+        (t_snap_dir / "chip_spec_ir.truth.json").write_text(json.dumps(snap, ensure_ascii=False), encoding="utf-8")
+        out_v4 = tmp_path / "out_v4_tamper_truth"
+        rv4 = runner.invoke(app, [
+            "build-from-ir", "--ir", str(t_snap_dir / "chip_spec_ir.json"),
+            "--resolve", str(t_snap_dir / "pending_review.json"), "--out", str(out_v4),
+        ])
+        assert rv4.exit_code == 2, rv4.output
+        assert any(e["code"] == "IR_INTEGRITY_MISMATCH" for e in json.loads(rv4.output)["errors"])
+        assert _has_dirty_eda_files(out_v4) == []
+
+    def test_rereview_p1_deterministic_table_online_pause_resumes_without_truth_keeping_coverage_1(
+        self, monkeypatch, tmp_path,
+    ):
+        """复审 P1：deterministic_table 在线暂停 → build-from-ir --resolve 无 --truth 续跑补填 → Exit 0 且覆盖率保持 1.0。"""
+        chip = make_chip(make_qfn56(epad_x=None, epad_y=None))
+        chip = chip.model_copy(update={"rules": make_rules(thermal_via_rule=make_thermal_rule())})
+        pdf = self._make_full_pin_table_pdf(tmp_path / "det_resume.pdf", chip)
+
+        monkeypatch.setenv("PINSEAL_API_KEY", "test-key")
+        monkeypatch.setenv("PINSEAL_MODEL", "mock-llm")
+        monkeypatch.delenv("PINSEAL_VLM_MODEL", raising=False)
+        monkeypatch.delenv("PINSEAL_CHANNEL_B_MODEL", raising=False)
+        mock_a, _ = _make_mock_client([
+            chip.pin_table.model_dump_json(),
+            chip.package.model_dump_json(),
+            chip.rules.model_dump_json(),
+        ], model="mock-llm")
+        monkeypatch.setattr(cli_mod, "OpenAICompatibleClient", lambda cfg: mock_a)
+
+        out_pause = tmp_path / "det_pause"
+        r1 = runner.invoke(app, [
+            "build", "--pdf", str(pdf), "--chip", "ESP32-S3", "--package", "QFN-56",
+            "--out", str(out_pause), "--layers", "2",
+        ])
+        assert r1.exit_code == 3, r1.output
+        d1 = json.loads(r1.output)
+        assert d1["channel_b_mode"] == "deterministic_table"
+        assert d1["channel_b_coverage"] == 1.0
+        assert d1["channel_b_degraded"] is False
+
+        pending = json.loads((out_pause / "pending_review.json").read_text(encoding="utf-8"))
+        pending["adjudications"][0].update({
+            "epad_x": 4.0, "epad_y": 4.0, "reviewer": "Engineer_Li", "source": "查 Figure 7-1 人工量取",
+        })
+        rf = tmp_path / "det_resolve.json"
+        rf.write_text(json.dumps(pending, ensure_ascii=False), encoding="utf-8")
+
+        # 刻意不传 --truth 且不传 --layers，验证只读 truth 快照无损复验且不凭空追加 V3_CHANNEL_B_DEGRADED
+        out_ok = tmp_path / "det_resolved"
+        r2 = runner.invoke(app, [
+            "build-from-ir", "--ir", str(out_pause / "chip_spec_ir.json"),
+            "--resolve", str(rf), "--out", str(out_ok),
+        ])
+        assert r2.exit_code == 0, r2.output
+        d2 = json.loads(r2.output)
+        assert d2["status"] == "PASSED"
+        assert d2["channel_b_mode"] == "deterministic_table"
+        assert d2["channel_b_coverage"] == 1.0
+        assert d2["channel_b_degraded"] is False
+        assert Path(d2["eprj3"]).is_file()
+        assert not _report_has_code(out_ok, "V3_CHANNEL_B_DEGRADED")
+
+    def test_rereview_p1_cross_model_online_pause_resumes_without_truth_keeping_coverage_1(
+        self, monkeypatch, tmp_path,
+    ):
+        """复审 P1：cross_model 在线暂停落盘只读 truth_table 快照 → 无 --truth 续跑补填 → Exit 0 且覆盖率保持 1.0。"""
+        chip = make_chip(make_qfn56(epad_x=None, epad_y=None))
+        chip = chip.model_copy(update={"rules": make_rules(thermal_via_rule=make_thermal_rule())})
+        pdf = self._make_full_pin_table_pdf(tmp_path / "cross_model.pdf", chip)
+
+        monkeypatch.setenv("PINSEAL_API_KEY", "test-key-a")
+        monkeypatch.setenv("PINSEAL_MODEL", "mock-llm-a")
+        monkeypatch.setenv("PINSEAL_CHANNEL_B_API_KEY", "test-key-b")
+        monkeypatch.setenv("PINSEAL_CHANNEL_B_MODEL", "mock-llm-b")
+        monkeypatch.delenv("PINSEAL_VLM_MODEL", raising=False)
+
+        mock_a, _ = _make_mock_client([
+            chip.pin_table.model_dump_json(),
+            chip.package.model_dump_json(),
+            chip.rules.model_dump_json(),
+        ], model="mock-llm-a")
+        mock_b, _ = _make_mock_client([
+            chip.pin_table.model_dump_json(),
+        ], model="mock-llm-b")
+        monkeypatch.setattr(
+            cli_mod, "OpenAICompatibleClient",
+            lambda cfg: mock_b if cfg.model == "mock-llm-b" else mock_a,
+        )
+
+        out_pause = tmp_path / "cm_pause"
+        r1 = runner.invoke(app, [
+            "build", "--pdf", str(pdf), "--chip", "ESP32-S3", "--package", "QFN-56",
+            "--out", str(out_pause), "--layers", "2",
+        ])
+        assert r1.exit_code == 3, r1.output
+        assert (out_pause / "chip_spec_ir.truth.json").is_file()
+        pending = json.loads((out_pause / "pending_review.json").read_text(encoding="utf-8"))
+        assert pending["context"]["channel_b_mode"] == "cross_model"
+        assert pending["context"]["channel_b_coverage"] == 1.0
+        assert pending["context"]["truth_table_sha256"] is not None
+
+        pending["adjudications"][0].update({
+            "epad_x": 4.0, "epad_y": 4.0, "reviewer": "Engineer_Li", "source": "查 Figure 7-1 人工量取",
+        })
+        rf = tmp_path / "cm_resolve.json"
+        rf.write_text(json.dumps(pending, ensure_ascii=False), encoding="utf-8")
+
+        out_ok = tmp_path / "cm_resolved"
+        r2 = runner.invoke(app, [
+            "build-from-ir", "--ir", str(out_pause / "chip_spec_ir.json"),
+            "--resolve", str(rf), "--out", str(out_ok),
+        ])
+        assert r2.exit_code == 0, r2.output
+        d2 = json.loads(r2.output)
+        assert d2["status"] == "PASSED"
+        assert d2["channel_b_mode"] == "cross_model"
+        assert d2["channel_b_coverage"] == 1.0
+        assert d2["channel_b_degraded"] is False
+        assert not _report_has_code(out_ok, "V3_CHANNEL_B_DEGRADED")
+
+    def test_rereview_p1_single_channel_unverified_epad_only_stays_exit_3_then_ack_passes_keeping_degraded(
+        self, monkeypatch, tmp_path,
+    ):
+        """复审 P1：single_channel_unverified 暂停 → 仅补 EPAD 不签 ACK 必须仍 Exit 3，签 ACK 后 Exit 0 且降级标注保留。"""
+        import fitz
+
+        # 构造无确定性引脚表格的 PDF，触发 single_channel_unverified（coverage=0.0, degraded=True）
+        pdf = tmp_path / "single_channel.pdf"
+        doc = fitz.open()
+        p1 = doc.new_page()
+        p1.insert_text((40, 40), "Pinout diagram only (no parseable tabular text rows)\n", fontsize=9)
+        p2 = doc.new_page()
+        p2.insert_text((40, 40), "Package outline QFN-56 (7x7 mm)\n", fontsize=9)
+        doc.save(pdf)
+        doc.close()
+
+        chip = make_chip(make_qfn56(epad_x=None, epad_y=None))
+        chip = chip.model_copy(update={"rules": make_rules(thermal_via_rule=make_thermal_rule())})
+
+        monkeypatch.setenv("PINSEAL_API_KEY", "test-key")
+        monkeypatch.setenv("PINSEAL_MODEL", "mock-llm")
+        monkeypatch.delenv("PINSEAL_VLM_MODEL", raising=False)
+        monkeypatch.delenv("PINSEAL_CHANNEL_B_MODEL", raising=False)
+        mock_a, _ = _make_mock_client([
+            chip.pin_table.model_dump_json(),
+            chip.package.model_dump_json(),
+            chip.rules.model_dump_json(),
+        ], model="mock-llm")
+        monkeypatch.setattr(cli_mod, "OpenAICompatibleClient", lambda cfg: mock_a)
+
+        out1 = tmp_path / "sc_pause"
+        r1 = runner.invoke(app, [
+            "build", "--pdf", str(pdf), "--chip", "ESP32-S3", "--package", "QFN-56",
+            "--out", str(out1), "--layers", "2",
+        ])
+        assert r1.exit_code == 3, r1.output
+        d1 = json.loads(r1.output)
+        assert d1["channel_b_mode"] == "single_channel_unverified"
+        assert d1["channel_b_coverage"] == 0.0
+        assert d1["channel_b_degraded"] is True
+        review_codes = {i["code"] for i in d1["review_items"]}
+        assert {"V3_CHANNEL_B_DEGRADED", "V4_EPAD_DIMS_MISSING"}.issubset(review_codes)
+
+        p1_data = json.loads((out1 / "pending_review.json").read_text(encoding="utf-8"))
+
+        # 仅补 EPAD 不签 ACK_CHANNEL_B_DEGRADED → 必须仍 Exit 3，零脏文件
+        epad_only = {
+            "ir_sha256": p1_data["ir_sha256"],
+            "context": p1_data["context"],
+            "context_sha256": p1_data["context_sha256"],
+            "adjudications": [{
+                "pin_or_field": "EPAD_DIMS",
+                "epad_x": 4.0,
+                "epad_y": 4.0,
+                "reviewer": "Engineer_Li",
+                "source": "查 Figure 7-1 人工量取",
+            }],
+        }
+        rf_epad = tmp_path / "sc_epad_only.json"
+        rf_epad.write_text(json.dumps(epad_only, ensure_ascii=False), encoding="utf-8")
+        out2 = tmp_path / "sc_after_epad_no_ack"
+        r2 = runner.invoke(app, [
+            "build-from-ir", "--ir", str(out1 / "chip_spec_ir.json"),
+            "--resolve", str(rf_epad), "--out", str(out2),
+        ])
+        assert r2.exit_code == 3, r2.output
+        d2 = json.loads(r2.output)
+        assert d2["channel_b_mode"] == "single_channel_unverified"
+        assert d2["channel_b_degraded"] is True
+        assert any(i["code"] == "V3_CHANNEL_B_DEGRADED" for i in d2["review_items"])
+        assert _has_dirty_eda_files(out2) == []
+
+        # 签 ACK_CHANNEL_B_DEGRADED 后 → Exit 0，且降级标注与人工补填审计双保留
+        p2_data = json.loads((out2 / "pending_review.json").read_text(encoding="utf-8"))
+        ack_payload = {
+            "ir_sha256": p2_data["ir_sha256"],
+            "context": p2_data["context"],
+            "context_sha256": p2_data["context_sha256"],
+            "adjudications": [{
+                "pin_or_field": "CHANNEL_B_COVERAGE",
+                "chosen_value": "ACK_CHANNEL_B_DEGRADED",
+                "reviewer_note": "确认单通道未验证降级放行",
+            }],
+        }
+        rf_ack = tmp_path / "sc_ack.json"
+        rf_ack.write_text(json.dumps(ack_payload, ensure_ascii=False), encoding="utf-8")
+        out3 = tmp_path / "sc_final_ok"
+        r3 = runner.invoke(app, [
+            "build-from-ir", "--ir", str(out2 / "chip_spec_ir.json"),
+            "--resolve", str(rf_ack), "--out", str(out3),
+        ])
+        assert r3.exit_code == 0, r3.output
+        d3 = json.loads(r3.output)
+        assert d3["status"] == "PASSED"
+        assert d3["channel_b_mode"] == "single_channel_unverified"
+        assert d3["channel_b_coverage"] == 0.0
+        assert d3["channel_b_degraded"] is True
+        assert d3["manual_epad_fill"]["reviewer"] == "Engineer_Li"
+        assert Path(d3["eprj3"]).is_file()
+        saved_rep = json.loads((out3 / "verification_report.json").read_text(encoding="utf-8"))
+        assert saved_rep["channel_b_degraded"] is True
+
+    def test_rereview_p2_layers_default_inherits_ir_and_explicit_mismatch_not_misreported_as_tamper(
+        self, tmp_path,
+    ):
+        """复审 P2：Step 2a --layers 2 暂停（原 IR 为 4L）→ Step 2b 省略 --layers 正常续跑；显式传不同 --layers 报 RESOLVE_LAYERS_MISMATCH（不误报篡改）。"""
+        # 1. 原 IR 含 4 层热过孔配置（如 ESP32-S3 case02 spec_ir）
+        chip_4l = make_chip(make_qfn56(epad_x=None, epad_y=None))
+        chip_4l = chip_4l.model_copy(
+            update={"rules": make_rules(thermal_via_rule=make_thermal_rule(board_layers=4))},
+        )
+        ir_4l = _write_ir(tmp_path / "esp32_4l_raw.json", chip_4l)
+
+        # Step 2a：显式 --layers 2 暂停
+        out_pause = tmp_path / "step2a_2l_pause"
+        r1 = runner.invoke(app, [
+            "build-from-ir", "--ir", str(ir_4l), "--out", str(out_pause), "--layers", "2",
+        ])
+        assert r1.exit_code == 3, r1.output
+        pending = json.loads((out_pause / "pending_review.json").read_text(encoding="utf-8"))
+        assert pending["context"]["board_layers"] == 2
+        pending["adjudications"][0].update({
+            "epad_x": 4.0, "epad_y": 4.0, "reviewer": "Engineer_Li", "source": "查 Figure 7-1 人工量取",
+        })
+        rf = tmp_path / "step2b_resolve.json"
+        rf.write_text(json.dumps(pending, ensure_ascii=False), encoding="utf-8")
+
+        # Step 2b：省略 --layers → 自动沿用 IR 自身的 2 层板并正常 Exit 0！
+        out_ok = tmp_path / "step2b_omit_layers_ok"
+        r2 = runner.invoke(app, [
+            "build-from-ir", "--ir", str(out_pause / "chip_spec_ir.json"),
+            "--resolve", str(rf), "--out", str(out_ok),
+        ])
+        assert r2.exit_code == 0, r2.output
+        d2 = json.loads(r2.output)
+        assert d2["status"] == "PASSED"
+        manifest = json.loads(Path(d2["manifest"]).read_text(encoding="utf-8"))
+        t2_vias = next(e for e in manifest["tier2_geometry"] if e["kind"] == "THERMAL_VIAS")
+        assert t2_vias["board_layers"] == 2
+
+        # Step 2c：显式传入不同 --layers 4 → 明确拒绝 RESOLVE_LAYERS_MISMATCH（Exit 2），绝不误报 IR_INTEGRITY_MISMATCH！
+        out_diff = tmp_path / "step2c_diff_layers"
+        out_diff.mkdir()
+        (out_diff / "stale.eprj3").write_text("stale", encoding="utf-8")
+        r3 = runner.invoke(app, [
+            "build-from-ir", "--ir", str(out_pause / "chip_spec_ir.json"),
+            "--resolve", str(rf), "--out", str(out_diff), "--layers", "4",
+        ])
+        assert r3.exit_code == 2, r3.output
+        d3 = json.loads(r3.output)
+        err_codes = {e["code"] for e in d3["errors"]}
+        assert "RESOLVE_LAYERS_MISMATCH" in err_codes
+        assert "IR_INTEGRITY_MISMATCH" not in err_codes
+        assert _has_dirty_eda_files(out_diff) == []
+
+        # 2. 无热过孔配置的 IR 省略 --layers 时默认 4 层板（L2 pending_review.context.board_layers == 4）
+        chip_no_tv = make_chip(make_lqfp48())
+        ir_no_tv = _write_ir(tmp_path / "lqfp_no_tv.json", chip_no_tv)
+        truth_no_tv = write_truth_json(tmp_path / "truth_no_tv.json", {"1": "VBAT", "2": "PA0_ALT"})
+        out_default4 = tmp_path / "default_4l_pause"
+        r4 = runner.invoke(app, [
+            "build-from-ir", "--ir", str(ir_no_tv), "--truth", str(truth_no_tv), "--out", str(out_default4),
+        ])
+        assert r4.exit_code == 3, r4.output
+        pending_4l = json.loads((out_default4 / "pending_review.json").read_text(encoding="utf-8"))
+        assert pending_4l["context"]["board_layers"] == 4
+
+    def test_rereview_p2_cli_rejects_dimension_range_max_7_05_and_6_5(self, tmp_path):
+        """复审 P2 CLI 端到端：DimensionRange max_mm=7.05 与 6.5 两向量均绝不 Exit 0 且零脏文件。"""
+        ir = self._make_qfn56_epad_null_ir(tmp_path)
+        chip = ChipSpecIR.model_validate_json(ir.read_text(encoding="utf-8"))
+
+        # 向量 1：max_mm=7.05 (>= body.min_mm=6.9) → ADJUDICATION_REJECTED Exit 3，零脏文件
+        rf_705 = tmp_path / "resolve_705.json"
+        rf_705.write_text(json.dumps(_resolve_payload_for(
+            chip,
+            [{
+                "pin_or_field": "EPAD_DIMS",
+                "epad_x": {"min_mm": 3.9, "nom_mm": 4.0, "max_mm": 7.05},
+                "epad_y": {"min_mm": 3.9, "nom_mm": 4.0, "max_mm": 4.1},
+                "reviewer": "Li",
+                "source": "查图",
+            }],
+            layers=2,
+        ), ensure_ascii=False), encoding="utf-8")
+        out_705 = tmp_path / "out_705"
+        r_705 = runner.invoke(app, [
+            "build-from-ir", "--ir", str(ir), "--resolve", str(rf_705), "--out", str(out_705),
+        ])
+        assert r_705.exit_code == 3, r_705.output
+        assert _report_has_code(out_705, "ADJUDICATION_REJECTED")
+        assert _has_dirty_eda_files(out_705) == []
+
+        # 向量 2：max_mm=6.5 (< body.min_mm=6.9 但 >= QFN limit=6.30) → 复验 _check_v4 L1 Exit 2，零脏文件
+        rf_65 = tmp_path / "resolve_65.json"
+        rf_65.write_text(json.dumps(_resolve_payload_for(
+            chip,
+            [{
+                "pin_or_field": "EPAD_DIMS",
+                "epad_x": {"min_mm": 3.9, "nom_mm": 4.0, "max_mm": 6.5},
+                "epad_y": {"min_mm": 3.9, "nom_mm": 4.0, "max_mm": 4.1},
+                "reviewer": "Li",
+                "source": "查图",
+            }],
+            layers=2,
+        ), ensure_ascii=False), encoding="utf-8")
+        out_65 = tmp_path / "out_65"
+        r_65 = runner.invoke(app, [
+            "build-from-ir", "--ir", str(ir), "--resolve", str(rf_65), "--out", str(out_65),
+        ])
+        assert r_65.exit_code == 2, r_65.output
+        assert any(e["code"] == "V4_PACKAGE_DIM_INCONSISTENT" for e in json.loads(r_65.output)["errors"])
+        assert _has_dirty_eda_files(out_65) == []
+
+    # ---- 三审打回全量回归：P1-1 无 resolve 旁车强校验 / P1-2 board_layers 核对与零有效命中 /
+    #      IR 内嵌 audit_context 锚点与 P1-3 A/B/C 单文件篡改 / P2-1 伪造模型名与签字人拦截 ----
+
+    def test_third_review_p1_1_no_resolve_validates_sidecar_and_never_trusts_corrupt_ingest(
+        self, monkeypatch, tmp_path,
+    ):
+        """三审 P1-1：无 --resolve 路径若存在 .meta.json，必须完整校验 context_sha256/ir_sha256/channel_b_mode/ingest_metrics，失败 Exit 2 清脏且绝不采信损坏旁车。"""
+        import shutil
+
+        chip = make_chip(make_qfn56(epad_x=None, epad_y=None))
+        chip = chip.model_copy(update={"rules": make_rules(thermal_via_rule=make_thermal_rule())})
+        pdf = self._make_full_pin_table_pdf(tmp_path / "p1_1_det.pdf", chip)
+
+        monkeypatch.setenv("PINSEAL_API_KEY", "test-key")
+        monkeypatch.setenv("PINSEAL_MODEL", "real-model-v1")
+        monkeypatch.delenv("PINSEAL_VLM_MODEL", raising=False)
+        monkeypatch.delenv("PINSEAL_CHANNEL_B_MODEL", raising=False)
+        mock_a, _ = _make_mock_client([
+            chip.pin_table.model_dump_json(),
+            chip.package.model_dump_json(),
+            chip.rules.model_dump_json(),
+        ], model="real-model-v1")
+        monkeypatch.setattr(cli_mod, "OpenAICompatibleClient", lambda cfg: mock_a)
+
+        out_pause = tmp_path / "p1_1_pause"
+        r1 = runner.invoke(app, [
+            "build", "--pdf", str(pdf), "--chip", "ESP32-S3", "--package", "QFN-56",
+            "--out", str(out_pause), "--layers", "2",
+        ])
+        assert r1.exit_code == 3, r1.output
+
+        def _mut_ctx_hash(meta: dict) -> None:
+            meta["context_sha256"] = "0" * 64
+            meta["ingest_metrics"]["models"] = ["forged-model-99"]
+
+        def _mut_ir_hash(meta: dict) -> None:
+            meta["ir_sha256"] = "f" * 64
+            meta["ingest_metrics"]["models"] = ["forged-model-99"]
+
+        def _mut_mode_offline(meta: dict) -> None:
+            meta["channel_b_mode"] = "offline_ir"
+            meta["ingest_metrics"]["models"] = ["forged-model-99"]
+
+        def _mut_forged_model_only(meta: dict) -> None:
+            meta["ingest_metrics"]["models"] = ["forged-model-99"]
+
+        for label, mutator in [
+            ("bad_context_sha256", _mut_ctx_hash),
+            ("bad_ir_sha256", _mut_ir_hash),
+            ("bad_channel_b_mode", _mut_mode_offline),
+            ("forged_ingest_model", _mut_forged_model_only),
+        ]:
+            case_dir = tmp_path / f"p1_1_{label}"
+            shutil.copytree(out_pause, case_dir)
+            meta_path = case_dir / "chip_spec_ir.meta.json"
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            mutator(meta)
+            meta_path.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+
+            out_run = tmp_path / f"p1_1_out_{label}"
+            out_run.mkdir()
+            (out_run / "stale.eprj3").write_text("stale", encoding="utf-8")
+            res = runner.invoke(app, [
+                "build-from-ir", "--ir", str(case_dir / "chip_spec_ir.json"), "--out", str(out_run),
+            ])
+            assert res.exit_code == 2, f"{label}: {res.output}"
+            data = json.loads(res.output)
+            assert any(e["code"] == "IR_INTEGRITY_MISMATCH" for e in data["errors"]), label
+            assert _has_dirty_eda_files(out_run) == [], label
+            assert "forged-model-99" not in res.output, f"{label} 不得采信损坏旁车的 ingest_metrics"
+            assert "forged-model-99" not in (out_run / "audit_report.html").read_text(encoding="utf-8")
+
+    def test_third_review_p1_2_board_layers_check_and_zero_effective_resolve_rejected_exit_2(
+        self, tmp_path,
+    ):
+        """三审 P1-2：--resolve 强制核对 bound_ctx.board_layers == IR thermal_via_rule.board_layers；零有效命中（空或全 UNUSED）拒绝 Exit 2。"""
+        # 1. IR thermal_via_rule.board_layers == 4，但 pending_review 声称 board_layers == 2（含合法自算 context_sha256）
+        chip_4l = make_chip(make_qfn56(epad_x=None, epad_y=None))
+        chip_4l = chip_4l.model_copy(
+            update={"rules": make_rules(thermal_via_rule=make_thermal_rule(board_layers=4))},
+        )
+        ir_4l = _write_ir(tmp_path / "ir_4l.json", chip_4l)
+        ir_4l_hash = _ir_hash_for(chip_4l, layers=None)
+        mismatched_ctx = cli_mod.ResolveContext(
+            board_layers=2,
+            channel_b_mode="offline_ir",
+            channel_b_verified_pins=None,
+            channel_b_total_pins=None,
+            channel_b_coverage=None,
+            channel_b_degraded=False,
+            truth_table_sha256=None,
+            sidecar_required=False,
+            ingest_metrics_sha256=None,
+            manual_epad_fill_sha256=None,
+        )
+        bad_layers_resolve = tmp_path / "bad_layers_ctx.json"
+        bad_layers_resolve.write_text(json.dumps({
+            "ir_sha256": ir_4l_hash,
+            "context": mismatched_ctx.to_dict(),
+            "context_sha256": cli_mod.compute_context_sha256(ir_4l_hash, mismatched_ctx),
+            "adjudications": [{
+                "pin_or_field": "EPAD_DIMS", "epad_x": 4.0, "epad_y": 4.0,
+                "reviewer": "Li", "source": "查 Figure 7-1",
+            }],
+        }, ensure_ascii=False), encoding="utf-8")
+
+        # 无论是否传 --layers 2，均必须报 IR_INTEGRITY_MISMATCH Exit 2 清脏
+        for extra_args, tag in [([], "no_layers"), (["--layers", "2"], "with_layers_2")]:
+            out_bl = tmp_path / f"out_bl_{tag}"
+            out_bl.mkdir()
+            (out_bl / "stale.eprj3").write_text("stale", encoding="utf-8")
+            res = runner.invoke(app, [
+                "build-from-ir", "--ir", str(ir_4l), "--resolve", str(bad_layers_resolve),
+                "--out", str(out_bl), *extra_args,
+            ])
+            assert res.exit_code == 2, f"{tag}: {res.output}"
+            assert any(e["code"] == "IR_INTEGRITY_MISMATCH" for e in json.loads(res.output)["errors"])
+            assert _has_dirty_eda_files(out_bl) == []
+
+        # 2. --resolve 零有效命中（空 adjudications 或全 UNUSED）在 PASSED 与 L2 两种 IR 上均必须拒绝 Exit 2，绝不静默 Exit 0
+        chip_ok = make_chip(make_lqfp48())
+        ir_ok = _write_ir(tmp_path / "ok_lqfp.json", chip_ok)
+        for label, adjs in [
+            ("empty_on_passed", []),
+            ("all_unused_on_passed", [{"pin_or_field": "999", "chosen_value": "FOO", "reviewer_note": "noop"}]),
+        ]:
+            rf = tmp_path / f"zero_{label}.json"
+            rf.write_text(json.dumps(_resolve_payload_for(chip_ok, adjs, layers=2), ensure_ascii=False), encoding="utf-8")
+            out_z = tmp_path / f"out_zero_{label}"
+            out_z.mkdir()
+            (out_z / "stale.eprj3").write_text("stale", encoding="utf-8")
+            rz = runner.invoke(app, [
+                "build-from-ir", "--ir", str(ir_ok), "--resolve", str(rf), "--out", str(out_z), "--layers", "2",
+            ])
+            assert rz.exit_code == 2, f"{label}: {rz.output}"
+            assert any(e["code"] == "ADJUDICATION_NO_EFFECTIVE_MATCH" for e in json.loads(rz.output)["errors"])
+            assert _has_dirty_eda_files(out_z) == []
+
+        # L2 态下传入空 adjudications 或全 UNUSED 同样拒绝 Exit 2
+        ir_l2 = self._make_qfn56_epad_null_ir(tmp_path)
+        chip_l2 = ChipSpecIR.model_validate_json(ir_l2.read_text(encoding="utf-8"))
+        for label, adjs in [
+            ("empty_on_l2", []),
+            ("all_unused_on_l2", [{"pin_or_field": "999", "chosen_value": "FOO", "reviewer_note": "noop"}]),
+        ]:
+            rf = tmp_path / f"zero_{label}.json"
+            rf.write_text(json.dumps(_resolve_payload_for(chip_l2, adjs, layers=2), ensure_ascii=False), encoding="utf-8")
+            out_z = tmp_path / f"out_zero_{label}"
+            rz = runner.invoke(app, [
+                "build-from-ir", "--ir", str(ir_l2), "--resolve", str(rf), "--out", str(out_z), "--layers", "2",
+            ])
+            assert rz.exit_code == 2, f"{label}: {rz.output}"
+            assert any(e["code"] == "ADJUDICATION_NO_EFFECTIVE_MATCH" for e in json.loads(rz.output)["errors"])
+            assert _has_dirty_eda_files(out_z) == []
+
+    def test_third_review_p1_3_ir_embedded_audit_anchor_blocks_single_file_tamper_a_b_c(
+        self, monkeypatch, tmp_path,
+    ):
+        """三审 P1-3（单文件版 A/B/C）：上下文锚点嵌入 chip_spec_ir.json，删旁车 / 只改 pending 重算哈希 / 只改旁车重算哈希三类单文件篡改全部 Exit 2。"""
+        import shutil
+
+        import fitz
+
+        # 构造 single_channel_unverified 在线 L2 暂停（EPAD 缺失 + 通道 B 0 覆盖）
+        pdf = tmp_path / "p1_3_sc.pdf"
+        doc = fitz.open()
+        p1 = doc.new_page()
+        p1.insert_text((40, 40), "Pinout diagram only (no parseable rows)\n", fontsize=9)
+        p2 = doc.new_page()
+        p2.insert_text((40, 40), "Package outline QFN-56 (7x7 mm)\n", fontsize=9)
+        doc.save(pdf)
+        doc.close()
+
+        chip = make_chip(make_qfn56(epad_x=None, epad_y=None))
+        chip = chip.model_copy(update={"rules": make_rules(thermal_via_rule=make_thermal_rule())})
+        monkeypatch.setenv("PINSEAL_API_KEY", "test-key")
+        monkeypatch.setenv("PINSEAL_MODEL", "real-online-model")
+        monkeypatch.delenv("PINSEAL_VLM_MODEL", raising=False)
+        monkeypatch.delenv("PINSEAL_CHANNEL_B_MODEL", raising=False)
+        mock_a, _ = _make_mock_client([
+            chip.pin_table.model_dump_json(),
+            chip.package.model_dump_json(),
+            chip.rules.model_dump_json(),
+        ], model="real-online-model")
+        monkeypatch.setattr(cli_mod, "OpenAICompatibleClient", lambda cfg: mock_a)
+
+        out_pause = tmp_path / "p1_3_pause"
+        r1 = runner.invoke(app, [
+            "build", "--pdf", str(pdf), "--chip", "ESP32-S3", "--package", "QFN-56",
+            "--out", str(out_pause), "--layers", "2",
+        ])
+        assert r1.exit_code == 3, r1.output
+
+        # 核验 chip_spec_ir.json 内嵌 audit_context 锚点完整落盘
+        paused_ir = json.loads((out_pause / "chip_spec_ir.json").read_text(encoding="utf-8"))
+        assert paused_ir["audit_context"] is not None
+        assert paused_ir["audit_context"]["channel_b_mode"] == "single_channel_unverified"
+        assert paused_ir["audit_context"]["channel_b_coverage"] == 0.0
+        assert paused_ir["audit_context"]["channel_b_degraded"] is True
+        assert paused_ir["audit_context"]["ingest_summary"]["models"] == ["real-online-model"]
+
+        base_pending = json.loads((out_pause / "pending_review.json").read_text(encoding="utf-8"))
+        valid_adjs = [{
+            "pin_or_field": "EPAD_DIMS", "epad_x": 4.0, "epad_y": 4.0,
+            "reviewer": "Li", "source": "查 Figure 7-1 人工量取",
+        }]
+
+        # 向量 A（单文件删旁车）：删 .meta.json，--resolve 与无 --resolve 均必须 Exit 2
+        dir_a = tmp_path / "vec_a_del_meta"
+        shutil.copytree(out_pause, dir_a)
+        (dir_a / "chip_spec_ir.meta.json").unlink()
+        pa = json.loads(json.dumps(base_pending))
+        pa["adjudications"] = valid_adjs
+        (dir_a / "pending_review.json").write_text(json.dumps(pa, ensure_ascii=False), encoding="utf-8")
+        out_a = tmp_path / "out_vec_a"
+        ra = runner.invoke(app, [
+            "build-from-ir", "--ir", str(dir_a / "chip_spec_ir.json"),
+            "--resolve", str(dir_a / "pending_review.json"), "--out", str(out_a),
+        ])
+        assert ra.exit_code == 2, ra.output
+        assert any(e["code"] == "IR_INTEGRITY_MISMATCH" for e in json.loads(ra.output)["errors"])
+        assert _has_dirty_eda_files(out_a) == []
+        # 无 --resolve 时同样因 IR 内嵌 audit_context 要求旁车而拦截 Exit 2
+        out_a_nores = tmp_path / "out_vec_a_nores"
+        ra2 = runner.invoke(app, [
+            "build-from-ir", "--ir", str(dir_a / "chip_spec_ir.json"), "--out", str(out_a_nores),
+        ])
+        assert ra2.exit_code == 2, ra2.output
+        assert any(e["code"] == "IR_INTEGRITY_MISMATCH" for e in json.loads(ra2.output)["errors"])
+
+        # 向量 B（只改 pending_review.json 并重算 context_sha256，企图伪造 offline_ir 绕过 single_channel_unverified！）
+        dir_b = tmp_path / "vec_b_forge_pending"
+        shutil.copytree(out_pause, dir_b)
+        forged_ctx = cli_mod.ResolveContext(
+            board_layers=2,
+            channel_b_mode="offline_ir",
+            channel_b_verified_pins=None,
+            channel_b_total_pins=None,
+            channel_b_coverage=None,
+            channel_b_degraded=False,
+            truth_table_sha256=None,
+            sidecar_required=False,
+            ingest_metrics_sha256=None,
+            manual_epad_fill_sha256=None,
+        )
+        forged_pending = {
+            "part_number": base_pending["part_number"],
+            "ir_sha256": base_pending["ir_sha256"],
+            "context": forged_ctx.to_dict(),
+            "context_sha256": cli_mod.compute_context_sha256(base_pending["ir_sha256"], forged_ctx),
+            "adjudications": valid_adjs,
+        }
+        (dir_b / "pending_review.json").write_text(json.dumps(forged_pending, ensure_ascii=False), encoding="utf-8")
+        out_b = tmp_path / "out_vec_b"
+        rb = runner.invoke(app, [
+            "build-from-ir", "--ir", str(dir_b / "chip_spec_ir.json"),
+            "--resolve", str(dir_b / "pending_review.json"), "--out", str(out_b),
+        ])
+        assert rb.exit_code == 2, rb.output
+        assert any(e["code"] == "IR_INTEGRITY_MISMATCH" for e in json.loads(rb.output)["errors"])
+        assert _has_dirty_eda_files(out_b) == []
+        # 即使攻击者同时删掉旁车再只改 pending 重算哈希，IR 内嵌 audit_context 锚点依然独立拦截 Exit 2！
+        (dir_b / "chip_spec_ir.meta.json").unlink()
+        out_b2 = tmp_path / "out_vec_b_no_meta"
+        rb2 = runner.invoke(app, [
+            "build-from-ir", "--ir", str(dir_b / "chip_spec_ir.json"),
+            "--resolve", str(dir_b / "pending_review.json"), "--out", str(out_b2),
+        ])
+        assert rb2.exit_code == 2, rb2.output
+        assert any(e["code"] == "IR_INTEGRITY_MISMATCH" for e in json.loads(rb2.output)["errors"])
+        assert _has_dirty_eda_files(out_b2) == []
+
+        # 向量 C（只改旁车 .meta.json 并重算旁车自身 context_sha256，企图伪造模型名与 offline_ir）
+        dir_c = tmp_path / "vec_c_forge_sidecar"
+        shutil.copytree(out_pause, dir_c)
+        pc = json.loads(json.dumps(base_pending))
+        pc["adjudications"] = valid_adjs
+        (dir_c / "pending_review.json").write_text(json.dumps(pc, ensure_ascii=False), encoding="utf-8")
+        sc = json.loads((dir_c / "chip_spec_ir.meta.json").read_text(encoding="utf-8"))
+        sc["ingest_metrics"]["models"] = ["forged-model-x"]
+        sc_ing_hash = cli_mod.compute_ingest_audit_sha256(cli_mod.extract_ingest_audit(sc["ingest_metrics"]))
+        sc["ingest_metrics_sha256"] = sc_ing_hash
+        sc_ctx, err = cli_mod._parse_resolve_context(sc)
+        assert err is None and sc_ctx is not None
+        sc["context_sha256"] = cli_mod.compute_context_sha256(sc["ir_sha256"], sc_ctx)
+        (dir_c / "chip_spec_ir.meta.json").write_text(json.dumps(sc, ensure_ascii=False), encoding="utf-8")
+        out_c = tmp_path / "out_vec_c"
+        rc = runner.invoke(app, [
+            "build-from-ir", "--ir", str(dir_c / "chip_spec_ir.json"),
+            "--resolve", str(dir_c / "pending_review.json"), "--out", str(out_c),
+        ])
+        assert rc.exit_code == 2, rc.output
+        assert any(e["code"] == "IR_INTEGRITY_MISMATCH" for e in json.loads(rc.output)["errors"])
+        assert "forged-model-x" not in rc.output
+        assert _has_dirty_eda_files(out_c) == []
+
+    def test_third_review_p2_1_forged_model_name_and_forged_reviewer_in_sidecar_blocked(
+        self, monkeypatch, tmp_path,
+    ):
+        """三审 P2-1：ingest_metrics 与 manual_epad_fill 纳入上下文哈希，伪造模型名或人工签字人一律 IR_INTEGRITY_MISMATCH Exit 2。"""
+        import shutil
+
+        chip = make_chip(make_qfn56(epad_x=None, epad_y=None))
+        chip = chip.model_copy(update={"rules": make_rules(thermal_via_rule=make_thermal_rule())})
+        truth_map = {p.number: p.name for p in chip.pin_table.pins}
+        truth_map["2"] = "GPIO2_TRUTH"
+        truth_file = write_truth_json(tmp_path / "p2_1_truth.json", truth_map)
+        pdf = self._make_full_pin_table_pdf(tmp_path / "p2_1.pdf", chip)
+
+        monkeypatch.setenv("PINSEAL_API_KEY", "test-key")
+        monkeypatch.setenv("PINSEAL_MODEL", "genuine-model")
+        monkeypatch.delenv("PINSEAL_VLM_MODEL", raising=False)
+        monkeypatch.delenv("PINSEAL_CHANNEL_B_MODEL", raising=False)
+        mock_a, _ = _make_mock_client([
+            chip.pin_table.model_dump_json(),
+            chip.package.model_dump_json(),
+            chip.rules.model_dump_json(),
+        ], model="genuine-model")
+        monkeypatch.setattr(cli_mod, "OpenAICompatibleClient", lambda cfg: mock_a)
+
+        # Step 1：在线 L2 暂停（EPAD 缺失 + 脚 2 拼写差异）
+        out1 = tmp_path / "p2_1_step1"
+        r1 = runner.invoke(app, [
+            "build", "--pdf", str(pdf), "--chip", "ESP32-S3", "--package", "QFN-56",
+            "--truth", str(truth_file), "--out", str(out1), "--layers", "2",
+        ])
+        assert r1.exit_code == 3, r1.output
+        p1 = json.loads((out1 / "pending_review.json").read_text(encoding="utf-8"))
+        assert p1["context"]["ingest_metrics_sha256"] is not None
+        assert p1["context"]["manual_epad_fill_sha256"] is None
+
+        # Step 2：仅补填 EPAD，暂停落盘 manual_epad_fill（签字人 Genuine_Zhou）并纳入 manual_epad_fill_sha256 + IR.audit_context
+        rf1 = tmp_path / "p2_1_epad.json"
+        rf1.write_text(json.dumps({
+            "ir_sha256": p1["ir_sha256"],
+            "context": p1["context"],
+            "context_sha256": p1["context_sha256"],
+            "adjudications": [{
+                "pin_or_field": "EPAD_DIMS", "epad_x": 4.0, "epad_y": 4.0,
+                "reviewer": "Genuine_Zhou", "source": "查 Figure 7-1 人工量取",
+            }],
+        }, ensure_ascii=False), encoding="utf-8")
+        out2 = tmp_path / "p2_1_step2"
+        r2 = runner.invoke(app, [
+            "build-from-ir", "--ir", str(out1 / "chip_spec_ir.json"),
+            "--resolve", str(rf1), "--out", str(out2),
+        ])
+        assert r2.exit_code == 3, r2.output
+        p2 = json.loads((out2 / "pending_review.json").read_text(encoding="utf-8"))
+        assert p2["context"]["manual_epad_fill_sha256"] is not None
+        ir2 = json.loads((out2 / "chip_spec_ir.json").read_text(encoding="utf-8"))
+        assert ir2["audit_context"]["manual_epad_fill"]["reviewer"] == "Genuine_Zhou"
+
+        pin_resolve_payload = {
+            "ir_sha256": p2["ir_sha256"],
+            "context": p2["context"],
+            "context_sha256": p2["context_sha256"],
+            "adjudications": [{
+                "pin_or_field": "2", "chosen_value": "GPIO2_TRUTH", "reviewer_note": "确认",
+            }],
+        }
+
+        # 伪造 1：篡改旁车 manual_epad_fill.reviewer 为 Forged_Boss → 拦截 Exit 2 且绝不泄露伪造签字人
+        dir_rev = tmp_path / "forge_reviewer"
+        shutil.copytree(out2, dir_rev)
+        meta_rev = json.loads((dir_rev / "chip_spec_ir.meta.json").read_text(encoding="utf-8"))
+        meta_rev["manual_epad_fill"]["reviewer"] = "Forged_Boss"
+        (dir_rev / "chip_spec_ir.meta.json").write_text(json.dumps(meta_rev, ensure_ascii=False), encoding="utf-8")
+        rf_rev = tmp_path / "rf_rev.json"
+        rf_rev.write_text(json.dumps(pin_resolve_payload, ensure_ascii=False), encoding="utf-8")
+        out_rev = tmp_path / "out_forge_rev"
+        r_rev = runner.invoke(app, [
+            "build-from-ir", "--ir", str(dir_rev / "chip_spec_ir.json"),
+            "--resolve", str(rf_rev), "--out", str(out_rev),
+        ])
+        assert r_rev.exit_code == 2, r_rev.output
+        assert any(e["code"] == "IR_INTEGRITY_MISMATCH" for e in json.loads(r_rev.output)["errors"])
+        assert "Forged_Boss" not in r_rev.output
+        assert "Forged_Boss" not in (out_rev / "audit_report.html").read_text(encoding="utf-8")
+        assert _has_dirty_eda_files(out_rev) == []
+
+        # 伪造 2：篡改旁车 ingest_metrics.models 为 ["Forged_Model_GPT99"] → 拦截 Exit 2 且绝不泄露伪造模型名
+        dir_mod = tmp_path / "forge_model"
+        shutil.copytree(out2, dir_mod)
+        meta_mod = json.loads((dir_mod / "chip_spec_ir.meta.json").read_text(encoding="utf-8"))
+        meta_mod["ingest_metrics"]["models"] = ["Forged_Model_GPT99"]
+        (dir_mod / "chip_spec_ir.meta.json").write_text(json.dumps(meta_mod, ensure_ascii=False), encoding="utf-8")
+        out_mod = tmp_path / "out_forge_mod"
+        r_mod = runner.invoke(app, [
+            "build-from-ir", "--ir", str(dir_mod / "chip_spec_ir.json"),
+            "--resolve", str(rf_rev), "--out", str(out_mod),
+        ])
+        assert r_mod.exit_code == 2, r_mod.output
+        assert any(e["code"] == "IR_INTEGRITY_MISMATCH" for e in json.loads(r_mod.output)["errors"])
+        assert "Forged_Model_GPT99" not in r_mod.output
+        assert "Forged_Model_GPT99" not in (out_mod / "audit_report.html").read_text(encoding="utf-8")
+        assert _has_dirty_eda_files(out_mod) == []
+
+    @pytest.mark.parametrize("forged_sidecar_required", [False, True])
+    def test_fourth_review_forged_sidecar_on_offline_ir_without_audit_context_blocked_zero_leak(
+        self, tmp_path, forged_sidecar_required,
+    ):
+        """四审项 1：离线 IR（audit_context=None）+ 新建伪造旁车（含 sidecar_required=false 与 true 变体，哈希按公开算法填对），无 --resolve 必须 Exit 2 清脏且零泄露。"""
+        chip = make_chip(make_qfn56())
+        chip = chip.model_copy(update={"rules": make_rules(thermal_via_rule=make_thermal_rule())})
+        assert chip.audit_context is None
+
+        work_dir = tmp_path / f"forged_sc_{forged_sidecar_required}"
+        work_dir.mkdir()
+        ir_path = _write_ir(work_dir / "chip_spec_ir.json", chip)
+        ir_hash = _ir_hash_for(chip, layers=None)
+
+        forged_ingest = {
+            "channel_b_mode": "offline_ir",
+            "models": ["Forged_Super_LLM_9000"],
+            "located": {
+                "pinout_pages": [1],
+                "package_pages": [2],
+                "rule_pages": [3],
+                "vector_only_package_pages": [77],
+            },
+            "llm_calls": 3,
+            "prompt_tokens": 100,
+            "completion_tokens": 50,
+            "total_tokens": 150,
+        }
+        forged_manual = {
+            "epad_x_mm": 4.0,
+            "epad_y_mm": 4.0,
+            "reviewer": "Forged_Chief_Reviewer",
+            "source": "Forged_Drawing_Source",
+            "reviewer_note": "forged note",
+        }
+        forged_ctx = cli_mod.ResolveContext(
+            board_layers=2,
+            channel_b_mode="offline_ir",
+            channel_b_verified_pins=None,
+            channel_b_total_pins=None,
+            channel_b_coverage=None,
+            channel_b_degraded=False,
+            truth_table_sha256=None,
+            sidecar_required=forged_sidecar_required,
+            ingest_metrics_sha256=cli_mod.compute_ingest_audit_sha256(
+                cli_mod.extract_ingest_audit(forged_ingest),
+            ),
+            manual_epad_fill_sha256=cli_mod.compute_manual_epad_sha256(
+                cli_mod.extract_manual_epad_audit(forged_manual),
+            ),
+        )
+        forged_meta = {
+            "ir_sha256": ir_hash,
+            **forged_ctx.to_dict(),
+            "context_sha256": cli_mod.compute_context_sha256(ir_hash, forged_ctx),
+            "ingest_metrics": forged_ingest,
+            "manual_epad_fill": forged_manual,
+        }
+        (work_dir / "chip_spec_ir.meta.json").write_text(
+            json.dumps(forged_meta, ensure_ascii=False, indent=2), encoding="utf-8",
+        )
+
+        out_dir = tmp_path / f"out_forged_{forged_sidecar_required}"
+        out_dir.mkdir()
+        (out_dir / "stale.eprj3").write_text("stale", encoding="utf-8")
+
+        res = runner.invoke(app, [
+            "build-from-ir", "--ir", str(ir_path), "--out", str(out_dir),
+        ])
+        assert res.exit_code == 2, res.output
+        data = json.loads(res.output)
+        assert data["status"] == "HARD_HALTED"
+        assert any(e["code"] == "IR_INTEGRITY_MISMATCH" for e in data["errors"])
+        assert _has_dirty_eda_files(out_dir) == []
+        # 旁车内容零泄露到 CLI JSON / audit_report.html / verification_report.json / 输出 IR
+        assert not (out_dir / "chip_spec_ir.json").exists()
+        html_text = (out_dir / "audit_report.html").read_text(encoding="utf-8")
+        rep_text = (out_dir / "verification_report.json").read_text(encoding="utf-8")
+        for secret in ("Forged_Super_LLM_9000", "Forged_Chief_Reviewer", "Forged_Drawing_Source"):
+            assert secret not in res.output
+            assert secret not in html_text
+            assert secret not in rep_text
+
+    def test_fourth_review_forged_sidecar_inconsistent_with_should_write_sidecar_blocked(
+        self, tmp_path,
+    ):
+        """四审项 1 补充：即使 IR 带离线 audit_context，若新建旁车声明 sidecar_required=True 但与 _should_write_sidecar=False 矛盾，仍须 Exit 2 拦截。"""
+        ir_null = self._make_qfn56_epad_null_ir(tmp_path)
+        pause_dir = tmp_path / "offline_pause_with_anchor"
+        r1 = runner.invoke(app, [
+            "build-from-ir", "--ir", str(ir_null), "--out", str(pause_dir), "--layers", "2",
+        ])
+        assert r1.exit_code == 3, r1.output
+        assert not (pause_dir / "chip_spec_ir.meta.json").exists()
+
+        paused_ir_path = pause_dir / "chip_spec_ir.json"
+        paused_chip = ChipSpecIR.model_validate_json(paused_ir_path.read_text(encoding="utf-8"))
+        assert paused_chip.audit_context is not None
+        ir_hash = cli_mod.compute_chip_ir_sha256(paused_chip)
+
+        fake_ctx = cli_mod.ResolveContext(
+            board_layers=2,
+            channel_b_mode="offline_ir",
+            channel_b_verified_pins=None,
+            channel_b_total_pins=None,
+            channel_b_coverage=None,
+            channel_b_degraded=False,
+            truth_table_sha256=None,
+            sidecar_required=True,  # 与 _should_write_sidecar(offline_ir, None, None)=False 矛盾
+            ingest_metrics_sha256=None,
+            manual_epad_fill_sha256=None,
+        )
+        fake_meta = {
+            "ir_sha256": ir_hash,
+            **fake_ctx.to_dict(),
+            "context_sha256": cli_mod.compute_context_sha256(ir_hash, fake_ctx),
+        }
+        (pause_dir / "chip_spec_ir.meta.json").write_text(
+            json.dumps(fake_meta, ensure_ascii=False, indent=2), encoding="utf-8",
+        )
+        out_dir = tmp_path / "out_fake_should_write"
+        out_dir.mkdir()
+        (out_dir / "stale.eprj3").write_text("stale", encoding="utf-8")
+        res = runner.invoke(app, [
+            "build-from-ir", "--ir", str(paused_ir_path), "--out", str(out_dir),
+        ])
+        assert res.exit_code == 2, res.output
+        assert any(e["code"] == "IR_INTEGRITY_MISMATCH" for e in json.loads(res.output)["errors"])
+        assert _has_dirty_eda_files(out_dir) == []
+        assert not (out_dir / "chip_spec_ir.json").exists()

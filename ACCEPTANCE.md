@@ -60,6 +60,7 @@
 
 - **零密钥与中转域名泄露**：全仓不含任何真实 API Key；真实横测密钥与中转地址仅经进程环境变量注入、未写入任何 Git 跟踪文件；第 3 轮已在 `src/pinseal/security.py` 实现 `collect_env_relay_hosts()` 中转域名与二级根域自动脱敏（Cloudflare 524 错误体自动替换为 `[REDACTED_RELAY_DOMAIN]`），`benchmarks/results/` 全目录定向扫描 **0 命中**；
 - **零数据造假**：四厂商（GPT/DeepSeek 中转 + GLM/Gemini 账号订阅）全部原始输出原样归档于 `benchmarks/results/raw_runs/` 与 `benchmarks/results/subscription_raw_outputs/`（含第 1/2 轮备份及 GLM `attempt1_failed` 失败留档），未改提示词/案例/指标刷分；未达标项（O-1/O-2/O-3）如实标 `PARTIAL`/`FAIL`，四家均 `false_pass_count = 0`（零幻觉假绿）；订阅端两家 Token 一律标 **`订阅端不可计量`**，绝不估算；
-- **零僵尸会话**：所有 `lceda-pro open --headless` 调用均在 `finally` 中强制执行 `session close --destroy`（`non_closed=0`）。
+- **零僵尸会话**：所有 `lceda-pro open --headless` 调用均在 `finally` 中强制执行 `session close --destroy`（`non_closed=0`）；
+- **L2 续跑完整性校验与威胁模型收敛**：`chip_spec_ir.json` 内嵌 `audit_context` 审计锚点，与 `pending_review.json` 及 `.meta.json` / `.truth.json` 共同纳入 `ir_sha256` + `context_sha256`（含 `ingest_metrics` 与 `manual_epad_fill` 摘要）三方校验，用于防范**误改、跨文件漂移与单文件篡改**（删旁车、仅改 `pending_review.json` 重算哈希、仅改 `.meta.json` 伪造模型名/签字人、篡改 IR 本体/规则/引脚）；本机制**不承诺对抗拥有本机全盘写权限的本地全套伪造**（本地 CLI 场景下不采用同机可读的本地密钥/HMAC），最终可信审计锚点为 **Git 提交历史**。
 
 `#嘉立创EDA AI生态热身赛`

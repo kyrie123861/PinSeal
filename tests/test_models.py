@@ -174,9 +174,17 @@ def test_package_dims_pins_per_side_sum_ok():
     assert sum(pkg.pins_per_side) == pkg.pin_count == 48
 
 
-def test_package_dims_epad_missing_dims_rejected():
-    with pytest.raises(ValidationError, match="epad_x / epad_y"):
-        qfn_package(epad_x=None, epad_y=None)
+def test_package_dims_epad_missing_dims_allowed_for_l2():
+    """阶段一 B 方案：has_exposed_pad=True 允许 epad_x / epad_y 为 None（交由 cross_check 触发 L2）。"""
+    pkg = qfn_package(epad_x=None, epad_y=None)
+    assert pkg.has_exposed_pad is True
+    assert pkg.epad_x is None and pkg.epad_y is None
+    assert pkg.epad_pin_number == "17"
+    restored = PackageDimsIR.model_validate_json(pkg.model_dump_json())
+    assert restored == pkg
+
+    pkg_half = qfn_package(epad_x=None)
+    assert pkg_half.has_exposed_pad is True and pkg_half.epad_x is None and pkg_half.epad_y is not None
 
 
 def test_package_dims_no_epad_but_dims_rejected():
@@ -496,6 +504,48 @@ def test_adjudication_item_roundtrip_and_forbid():
     assert restored == item
     with pytest.raises(ValidationError):
         AdjudicationItem(pin_or_field="12", chosen_value="PA11", severity="ERROR")
+
+
+def test_adjudication_item_epad_extension_roundtrip():
+    """阶段二：AdjudicationItem 支持 EPAD 补填 float 与 DimensionRange + 签字与来源往返。"""
+    item_float = AdjudicationItem(
+        pin_or_field="EPAD_DIMS",
+        epad_x=4.0,
+        epad_y=4.0,
+        reviewer="Alice",
+        source="查 Figure 7-1 人工量取",
+    )
+    assert AdjudicationItem.model_validate_json(item_float.model_dump_json()) == item_float
+
+    item_range = AdjudicationItem(
+        pin_or_field="EPAD_DIMS",
+        epad_x=dim(3.9, 4.0, 4.1),
+        epad_y=dim(3.9, 4.0, 4.1),
+        reviewer="Bob",
+        source="查 ESP32-S3 Datasheet v2.2 Figure 7-1",
+    )
+    assert AdjudicationItem.model_validate_json(item_range.model_dump_json()) == item_range
+
+
+@pytest.mark.parametrize(
+    "bad_json",
+    [
+        '{"pin_or_field":"EPAD_DIMS","epad_x":true,"epad_y":4.0,"reviewer":"A","source":"S"}',
+        '{"pin_or_field":"EPAD_DIMS","epad_x":false,"epad_y":4.0,"reviewer":"A","source":"S"}',
+        '{"pin_or_field":"EPAD_DIMS","epad_x":"4.0","epad_y":4.0,"reviewer":"A","source":"S"}',
+        '{"pin_or_field":"EPAD_DIMS","epad_x":4.0,"epad_y":"4.0","reviewer":"A","source":"S"}',
+        '{"pin_or_field":"EPAD_DIMS","epad_x":{"min_mm":true,"nom_mm":4.0,"max_mm":4.1},"epad_y":4.0,"reviewer":"A","source":"S"}',
+        '{"pin_or_field":"EPAD_DIMS","epad_x":{"min_mm":"3.9","nom_mm":4.0,"max_mm":4.1},"epad_y":4.0,"reviewer":"A","source":"S"}',
+    ],
+)
+def test_strict_numeric_rejects_bool_and_string_numbers_at_parse_time(bad_json):
+    """P1#1：epad_x/y 与 DimensionRange 严格数值类型，解析期拒绝 JSON bool 与字符串数字。"""
+    with pytest.raises(ValidationError):
+        AdjudicationItem.model_validate_json(bad_json)
+    with pytest.raises(ValidationError):
+        DimensionRange.model_validate_json('{"min_mm":true,"nom_mm":4.0,"max_mm":4.1}')
+    with pytest.raises(ValidationError):
+        DimensionRange.model_validate_json('{"min_mm":"3.9","nom_mm":"4.0","max_mm":"4.1"}')
 
 
 def test_check_issue_category_and_suggestion_defaults():

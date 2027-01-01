@@ -23,13 +23,16 @@ from pinseal.models.geometry import (
     ViaInPadMode,
 )
 from pinseal.models.ir import (
+    AuditContextIR,
     ChipSpecIR,
     DecouplingRule,
     DesignRulesIR,
     DiffPairRule,
     DimensionRange,
     ElectricalType,
+    IngestMetricsAudit,
     KeepoutRule,
+    ManualEpadFillAudit,
     PackageDimsIR,
     PackageFamily,
     PinSpec,
@@ -47,6 +50,7 @@ from pinseal.models.verification import (
 
 __all__ = [
     "AdjudicationItem",
+    "AuditContextIR",
     "BoardLayers",
     "CheckIssue",
     "ChipSpecIR",
@@ -56,7 +60,9 @@ __all__ = [
     "DimensionRange",
     "ElectricalType",
     "FootprintGeom",
+    "IngestMetricsAudit",
     "KeepoutRule",
+    "ManualEpadFillAudit",
     "PackageDimsIR",
     "PackageFamily",
     "PadGeom",

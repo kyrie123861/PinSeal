@@ -15,6 +15,7 @@ from conftest import (
 from pinseal.models import (
     AdjudicationItem,
     ChipSpecIR,
+    DimensionRange,
     FootprintGeom,
     PinTableIR,
     StencilAperture,
@@ -781,3 +782,399 @@ def test_round2_epad_ep_alias_normalized_and_duplicate_blocked():
     report_dup = cross_check(chip_dup, truth=truth, channel_b_mode="ground_truth")
     assert report_dup.hard_halted and report_dup.exit_code == 2
     assert "V1_PIN_COUNT_MISMATCH" in {i.code for i in report_dup.issues}
+
+
+# ---------------------------------------------------------------- 阶段一 B 方案：EPAD 语义拆分
+
+
+def test_phase1_epad_missing_dims_triggers_l2_without_v2_l1_escalation():
+    """has_exposed_pad=True 且 epad_x/y=None → 仅触发 L2 V4_EPAD_DIMS_MISSING (Exit 3)，EPAD 脚不误报 L1 V2。"""
+    pkg = make_qfn56(epad_x=None, epad_y=None)
+    chip = make_chip(pkg)
+    fp = solve_footprint(pkg)
+    # 不画假 EPAD 焊盘
+    assert not any(p.is_exposed_pad for p in fp.pads)
+    assert len(fp.pads) == 56
+
+    truth = {
+        p.number: TruthPin(number=p.number, name=p.name, alt_functions=frozenset(p.alt_functions))
+        for p in chip.pin_table.pins
+    }
+    report = cross_check(chip, footprint=fp, truth=truth, channel_b_mode="ground_truth")
+    assert report.exit_code == 3
+    assert report.needs_review is True
+    assert report.hard_halted is False
+    codes = {i.code for i in report.issues}
+    assert "V4_EPAD_DIMS_MISSING" in codes
+    assert "V2_PIN_MISSING_OR_DUPLICATE" not in codes
+    assert "V1_PIN_COUNT_MISMATCH" not in codes
+    epad_issue = next(i for i in report.issues if i.code == "V4_EPAD_DIMS_MISSING")
+    assert epad_issue.severity == "REVIEW_REQUIRED"
+    assert "EPAD 尺寸待人工补填" in epad_issue.message
+
+
+def test_phase1_epad_missing_dims_with_ep_alias_stays_l2():
+    """EPAD 引脚编号为别名 'EP' 且尺寸为 None 时，同样仅走 L2 Exit 3，不误报 L1 V2。"""
+    pkg = make_qfn56(epad_x=None, epad_y=None)
+    chip = make_chip(pkg)
+    ep_pins = [p.model_copy(update={"number": "EP"}) if p.number == "57" else p for p in chip.pin_table.pins]
+    chip_ep = chip.model_copy(update={"pin_table": chip.pin_table.model_copy(update={"pins": ep_pins})})
+    fp = solve_footprint(pkg)
+    report = cross_check(chip_ep, footprint=fp)
+    assert report.exit_code == 3
+    assert report.needs_review is True and report.hard_halted is False
+    assert "V4_EPAD_DIMS_MISSING" in {i.code for i in report.issues}
+    assert "V2_PIN_MISSING_OR_DUPLICATE" not in {i.code for i in report.issues}
+
+
+def test_phase1_epad_missing_dims_peripheral_pin_missing_still_l1():
+    """EPAD 尺寸缺失时若同时缺少真实外围脚，仍 100% 触发 L1 Exit 2（绝不削弱安全底线）。"""
+    pkg = make_qfn56(epad_x=None, epad_y=None)
+    chip = make_chip(pkg)
+    # 删掉外围第 12 脚
+    bad_pins = [p for p in chip.pin_table.pins if p.number != "12"]
+    bad_chip = chip.model_copy(update={
+        "pin_table": chip.pin_table.model_copy(update={"pins": bad_pins}),
+    })
+    fp = solve_footprint(pkg)
+    report = cross_check(bad_chip, footprint=fp)
+    assert report.exit_code == 2
+    assert report.hard_halted is True
+    codes = {i.code for i in report.issues if i.severity == "ERROR"}
+    assert "V1_PIN_COUNT_MISMATCH" in codes
+    assert "V2_PIN_MISSING_OR_DUPLICATE" in codes
+
+
+# ---------------------------------------------------------------- 阶段二：EPAD --resolve 补填校验与非 L2 拒绝
+
+
+def test_phase2_epad_adjudication_valid_releases_l2_with_audit_trail():
+    """合法 EPAD 补填（>0、不超本体、含签字与来源）降级 V4_EPAD_DIMS_MISSING 为 INFO 并留痕。"""
+    pkg = make_qfn56(epad_x=None, epad_y=None)
+    chip = make_chip(pkg)
+    fp = solve_footprint(pkg)
+    adj = AdjudicationItem(
+        pin_or_field="EPAD_DIMS",
+        epad_x=4.0,
+        epad_y=4.0,
+        reviewer="Engineer_Zhang",
+        source="查 Figure 7-1 人工量取",
+    )
+    report = cross_check(chip, footprint=fp, adjudications=[adj])
+    assert report.passed and report.exit_code == 0
+    issue = next(i for i in report.issues if i.code == "V4_EPAD_DIMS_MISSING")
+    assert issue.severity == "INFO"
+    assert "已人工补填放行" in (issue.detail or "")
+    assert "Engineer_Zhang" in (issue.detail or "")
+    assert "查 Figure 7-1 人工量取" in (issue.detail or "")
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "reason_kw"),
+    [
+        ({"epad_x": 0.0, "epad_y": 4.0, "reviewer": "A", "source": "查图"}, "> 0"),
+        ({"epad_x": 4.0, "epad_y": 0.0, "reviewer": "A", "source": "查图"}, "> 0"),
+        ({"epad_x": -1.5, "epad_y": 4.0, "reviewer": "A", "source": "查图"}, "> 0"),
+        ({"epad_x": 4.0, "epad_y": -0.2, "reviewer": "A", "source": "查图"}, "> 0"),
+        ({"epad_x": 7.0, "epad_y": 4.0, "reviewer": "A", "source": "查图"}, "本体"),
+        ({"epad_x": 7.5, "epad_y": 4.0, "reviewer": "A", "source": "查图"}, "本体"),
+        ({"epad_x": 4.0, "epad_y": 7.2, "reviewer": "A", "source": "查图"}, "本体"),
+        ({"epad_x": None, "epad_y": 4.0, "reviewer": "A", "source": "查图"}, "epad_x"),
+        ({"epad_x": 4.0, "epad_y": None, "reviewer": "A", "source": "查图"}, "epad_y"),
+        ({"epad_x": 4.0, "epad_y": 4.0, "reviewer": "", "source": "查图"}, "签字"),
+        ({"epad_x": 4.0, "epad_y": 4.0, "reviewer": "   ", "source": "查图"}, "签字"),
+        ({"epad_x": 4.0, "epad_y": 4.0, "reviewer": "A", "source": ""}, "来源"),
+        ({"epad_x": 4.0, "epad_y": 4.0, "reviewer": "A", "source": "   "}, "来源"),
+        ({"epad_x": DimensionRange(min_mm=0.0, nom_mm=4.0, max_mm=4.1), "epad_y": 4.0, "reviewer": "A", "source": "查图"}, "> 0"),
+        ({"epad_x": DimensionRange(min_mm=3.9, nom_mm=4.0, max_mm=7.5), "epad_y": 4.0, "reviewer": "A", "source": "查图"}, "本体"),
+    ],
+)
+def test_phase2_epad_adjudication_invalid_inputs_rejected(kwargs, reason_kw):
+    """负向测试：0 / 负数 / 超本体 / 缺补填值 / 缺签字 / 缺来源全部拒绝且维持 L2 Exit 3。"""
+    pkg = make_qfn56(epad_x=None, epad_y=None)
+    chip = make_chip(pkg)
+    fp = solve_footprint(pkg)
+    adj = AdjudicationItem(pin_or_field="EPAD_DIMS", **kwargs)
+    report = cross_check(chip, footprint=fp, adjudications=[adj])
+    assert report.needs_review and report.exit_code == 3
+    rej = [i for i in report.issues if i.code == "ADJUDICATION_REJECTED"]
+    assert rej and reason_kw in rej[0].message
+
+
+def test_phase2_epad_adjudication_on_non_l2_states_rejected():
+    """负向测试：非 L2 状态（正常通过的芯片 / 无 EPAD 芯片 / L1 硬熔断芯片）强行 resolve 全部拒绝。"""
+    adj = AdjudicationItem(
+        pin_or_field="EPAD_DIMS",
+        epad_x=4.0,
+        epad_y=4.0,
+        reviewer="Alice",
+        source="查 Figure 7-1 人工量取",
+    )
+    # 1. 无 EPAD 封装（LQFP-48，非 L2）强行 EPAD resolve → ERROR ADJUDICATION_NON_L2_REJECTED (Exit 2)
+    chip_lqfp = make_chip(make_lqfp48())
+    rep_lqfp = cross_check(chip_lqfp, footprint=solve_footprint(chip_lqfp.package), adjudications=[adj])
+    assert rep_lqfp.hard_halted and rep_lqfp.exit_code == 2
+    assert "ADJUDICATION_NON_L2_REJECTED" in {i.code for i in rep_lqfp.issues}
+
+    # 2. 已有合法 EPAD 尺寸的 QFN-56（PASSED，非 L2）强行 EPAD resolve → Exit 2 拒绝篡改
+    chip_qfn_ok = make_chip(make_qfn56())
+    rep_qfn_ok = cross_check(chip_qfn_ok, footprint=solve_footprint(chip_qfn_ok.package), adjudications=[adj])
+    assert rep_qfn_ok.hard_halted and rep_qfn_ok.exit_code == 2
+    assert "ADJUDICATION_NON_L2_REJECTED" in {i.code for i in rep_qfn_ok.issues}
+
+    # 3. L1 硬熔断（外围缺脚 + EPAD 缺失）强行 resolve → 仍 L1 Exit 2 且拒绝放行
+    pkg_null = make_qfn56(epad_x=None, epad_y=None)
+    chip_l1 = make_chip(pkg_null)
+    bad_pins = [p for p in chip_l1.pin_table.pins if p.number != "12"]
+    chip_l1 = chip_l1.model_copy(update={
+        "pin_table": chip_l1.pin_table.model_copy(update={"pins": bad_pins}),
+    })
+    rep_l1 = cross_check(chip_l1, footprint=solve_footprint(pkg_null), adjudications=[adj])
+    assert rep_l1.hard_halted and rep_l1.exit_code == 2
+    assert "ADJUDICATION_NON_L2_REJECTED" in {i.code for i in rep_l1.issues}
+
+
+# ---------------------------------------------------------------- 独立审查 P1#2 / P2#4 / P2#5 / P2#6 / P3#7
+
+
+def test_p1_2_unique_ep_alias_passes_both_l2_and_resolved_rerun_while_coexistence_halts():
+    """P1#2：唯一 EP 别名贯穿 L2 暂停与重跑两段均不误报 V2；57+EP 共存与 EP+EPAD 双别名仍 L1 Exit 2。"""
+    pkg_resolved = make_qfn56(epad_x=DimensionRange(min_mm=4.0, nom_mm=4.0, max_mm=4.0),
+                              epad_y=DimensionRange(min_mm=4.0, nom_mm=4.0, max_mm=4.0))
+    chip_base = make_chip(pkg_resolved)
+    ep_pins = [p.model_copy(update={"number": "EP"}) if p.number == "57" else p for p in chip_base.pin_table.pins]
+    chip_ep = chip_base.model_copy(update={"pin_table": chip_base.pin_table.model_copy(update={"pins": ep_pins})})
+    fp_resolved = solve_footprint(pkg_resolved)
+    rep_ok = cross_check(chip_ep, footprint=fp_resolved)
+    assert rep_ok.passed and rep_ok.exit_code == 0
+
+    # 攻击组合 1：57 + EP 共存 → 仍 L1 Exit 2
+    coexist_pins = [*chip_base.pin_table.pins, chip_base.pin_table.pins[-1].model_copy(update={"number": "EP"})]
+    chip_coexist = chip_base.model_copy(update={
+        "pin_table": chip_base.pin_table.model_copy(update={"pins": coexist_pins}),
+    })
+    rep_coexist = cross_check(chip_coexist, footprint=fp_resolved)
+    assert rep_coexist.hard_halted and rep_coexist.exit_code == 2
+
+    # 攻击组合 2：EP + EPAD 双别名共存 → 仍 L1 Exit 2
+    dual_alias_pins = [*ep_pins, chip_base.pin_table.pins[-1].model_copy(update={"number": "EPAD"})]
+    chip_dual = chip_base.model_copy(update={
+        "pin_table": chip_base.pin_table.model_copy(update={"pins": dual_alias_pins}),
+    })
+    rep_dual = cross_check(chip_dual, footprint=fp_resolved)
+    assert rep_dual.hard_halted and rep_dual.exit_code == 2
+
+
+@pytest.mark.parametrize(
+    ("reviewer", "source", "kw"),
+    [
+        ("\u200b", "查 Figure 7-1 人工量取", "零宽"),
+        ("\u200c\ufeff\u2060", "查 Figure 7-1 人工量取", "零宽"),
+        ("\u2800\u3000", "查 Figure 7-1 人工量取", "零宽"),
+        ("Alice", "\u200b\u200d", "零宽"),
+        ("Alice", "\ufeff \u00a0", "零宽"),
+        ("A" * 41, "查 Figure 7-1 人工量取", "上限"),
+        ("Alice", "S" * 201, "上限"),
+    ],
+)
+def test_p2_4_reviewer_source_length_and_invisible_chars_rejected(reviewer, source, kw):
+    """P2#4：reviewer ≤40、source ≤200，拒绝零宽/不可见字符构成的伪非空。"""
+    pkg = make_qfn56(epad_x=None, epad_y=None)
+    chip = make_chip(pkg)
+    adj = AdjudicationItem(pin_or_field="EPAD_DIMS", epad_x=4.0, epad_y=4.0, reviewer=reviewer, source=source)
+    rep = cross_check(chip, footprint=solve_footprint(pkg), adjudications=[adj])
+    assert rep.needs_review and rep.exit_code == 3
+    rej = [i for i in rep.issues if i.code == "ADJUDICATION_REJECTED"]
+    assert rej and kw in rej[0].message
+
+
+def test_p2_5_dimension_range_max_equal_body_max_rejected():
+    """P2#5：DimensionRange 上界 max_mm 必须严格小于 body.max_mm，判等拒绝。"""
+    pkg = make_qfn56(epad_x=None, epad_y=None)  # body_x/y = 6.9 / 7.0 / 7.1
+    chip = make_chip(pkg)
+    for bad_x, bad_y in [
+        (DimensionRange(min_mm=3.9, nom_mm=4.0, max_mm=7.1), 4.0),
+        (4.0, DimensionRange(min_mm=3.9, nom_mm=4.0, max_mm=7.1)),
+    ]:
+        adj = AdjudicationItem(
+            pin_or_field="EPAD_DIMS", epad_x=bad_x, epad_y=bad_y,
+            reviewer="Alice", source="查 Figure 7-1",
+        )
+        rep = cross_check(chip, footprint=solve_footprint(pkg), adjudications=[adj])
+        assert rep.needs_review and rep.exit_code == 3
+        rej = [i for i in rep.issues if i.code == "ADJUDICATION_REJECTED"]
+        assert rej and "严格小于" in rej[0].message
+
+
+def test_p2_6_mixed_adjudication_batch_blocks_all_no_partial_downgrade():
+    """P2#6：混合提交（一条合法 + 一条非法）必须整批阻断，严禁部分降级。"""
+    pkg = make_qfn56(epad_x=None, epad_y=None)
+    chip = make_chip(pkg)
+    truth = {
+        p.number: TruthPin(number=p.number, name=p.name, alt_functions=frozenset(p.alt_functions))
+        for p in chip.pin_table.pins
+    }
+    truth["2"] = TruthPin(number="2", name="PA2_ALT", alt_functions=frozenset())
+
+    # 1. 引脚裁决合法 + EPAD 裁决缺来源非法 → 两条 REVIEW_REQUIRED 必须都保持未降级！
+    rep1 = cross_check(
+        chip,
+        footprint=solve_footprint(pkg),
+        truth=truth,
+        adjudications=[
+            AdjudicationItem(pin_or_field="2", chosen_value="PA2_ALT", reviewer_note="核对确认"),
+            AdjudicationItem(pin_or_field="EPAD_DIMS", epad_x=4.0, epad_y=4.0, reviewer="A", source=""),
+        ],
+    )
+    assert rep1.needs_review and rep1.exit_code == 3
+    still_review = {i.code for i in rep1.issues if i.severity == "REVIEW_REQUIRED"}
+    assert still_review == {"V3_IO_NAME_DIFF", "V4_EPAD_DIMS_MISSING"}
+    assert any(i.code == "ADJUDICATION_BATCH_ABORTED" for i in rep1.issues)
+
+    # 2. EPAD 裁决合法 + 引脚裁决白名单外非法 → 两条 REVIEW_REQUIRED 必须都保持未降级！
+    rep2 = cross_check(
+        chip,
+        footprint=solve_footprint(pkg),
+        truth=truth,
+        adjudications=[
+            AdjudicationItem(pin_or_field="EPAD_DIMS", epad_x=4.0, epad_y=4.0, reviewer="A", source="查图"),
+            AdjudicationItem(pin_or_field="2", chosen_value="BOGUS_NAME", reviewer_note="错"),
+        ],
+    )
+    assert rep2.needs_review and rep2.exit_code == 3
+    still_review2 = {i.code for i in rep2.issues if i.severity == "REVIEW_REQUIRED"}
+    assert still_review2 == {"V3_IO_NAME_DIFF", "V4_EPAD_DIMS_MISSING"}
+    assert any(i.code == "ADJUDICATION_BATCH_ABORTED" for i in rep2.issues)
+
+
+@pytest.mark.parametrize("bad_field", ["epad_dims", "epad_x", "12", "EPAD", ""])
+def test_p3_7_is_epad_adjudication_item_exact_field_match_only(bad_field):
+    """P3#7：pin_or_field 必须精确等于 EPAD_DIMS；携带 epad_x/y 但字段名不对直接拒绝。"""
+    from pinseal.verifier.cross_check import is_epad_adjudication_item
+
+    adj = AdjudicationItem(
+        pin_or_field=bad_field, epad_x=4.0, epad_y=4.0,
+        reviewer="Alice", source="查 Figure 7-1",
+    )
+    assert is_epad_adjudication_item(adj) is False
+
+    pkg = make_qfn56(epad_x=None, epad_y=None)
+    chip = make_chip(pkg)
+    rep = cross_check(chip, footprint=solve_footprint(pkg), adjudications=[adj])
+    assert rep.needs_review and rep.exit_code == 3
+    assert any(i.code == "ADJUDICATION_REJECTED" and "EPAD_DIMS" in i.message for i in rep.issues)
+
+
+# ---------------------------------------------------------------- 复审 P2 回归测试
+
+
+def test_rereview_p2_dimension_range_upper_bound_rejects_7_05_and_6_5():
+    """复审 P2：epad max_mm 必须严格 < body.min_mm（7.05/6.9 拒绝），且 QFN/DFN _check_v4 校验 max_mm < limit（6.5 拒绝）。"""
+    pkg_null = make_qfn56(epad_x=None, epad_y=None)  # body_x/y=(6.9, 7.0, 7.1), lead_length=(0.3, 0.35, 0.4), limit=6.30
+    chip_null = make_chip(pkg_null)
+
+    # 1. max_mm=7.05（> body.min_mm=6.9 且 < body.max_mm=7.1）与 max_mm=6.9（== body.min_mm）→ validate_epad_adjudication 拒绝
+    for bad_max in (7.05, 6.9):
+        for ex, ey in [
+            (DimensionRange(min_mm=3.9, nom_mm=4.0, max_mm=bad_max), 4.0),
+            (4.0, DimensionRange(min_mm=3.9, nom_mm=4.0, max_mm=bad_max)),
+        ]:
+            adj = AdjudicationItem(
+                pin_or_field="EPAD_DIMS", epad_x=ex, epad_y=ey,
+                reviewer="Engineer_Li", source="查 Figure 7-1 人工量取",
+            )
+            rep = cross_check(chip_null, footprint=solve_footprint(pkg_null), adjudications=[adj])
+            assert rep.needs_review and rep.exit_code == 3
+            rej = [i for i in rep.issues if i.code == "ADJUDICATION_REJECTED"]
+            assert rej and "body_" in rej[0].message and "min_mm" in rej[0].message
+
+    # 2. max_mm=6.5（< body.min_mm=6.9 但 >= QFN 可用区 limit=6.30/6.20）→ _check_v4 必须报 L1 V4_PACKAGE_DIM_INCONSISTENT
+    for axis_kwargs in [
+        {"epad_x": DimensionRange(min_mm=3.9, nom_mm=4.0, max_mm=6.5),
+         "epad_y": DimensionRange(min_mm=3.9, nom_mm=4.0, max_mm=4.1)},
+        {"epad_x": DimensionRange(min_mm=3.9, nom_mm=4.0, max_mm=4.1),
+         "epad_y": DimensionRange(min_mm=3.9, nom_mm=4.0, max_mm=6.5)},
+    ]:
+        pkg_65 = make_qfn56(**axis_kwargs)
+        rep_65 = cross_check(make_chip(pkg_65), footprint=solve_footprint(pkg_65))
+        assert rep_65.hard_halted and rep_65.exit_code == 2
+        assert any(i.code == "V4_PACKAGE_DIM_INCONSISTENT" for i in rep_65.issues)
+
+    # 3. DFN 同样在有脚轴校验 epad.max_mm < limit_x
+    from conftest import dim
+    dfn_bad = make_lqfp48(
+        package_name="DFN-16_3x4mm", family="DFN", pin_count=16,
+        pitch_mm=0.5, pins_per_side=(8, 0, 8, 0),
+        has_exposed_pad=True, epad_pin_number="17",
+        body_x=dim(2.9, 3.0, 3.1), body_y=dim(3.9, 4.0, 4.1),
+        span_x=dim(3.4, 3.5, 3.6), span_y=dim(3.9, 4.0, 4.1),
+        lead_width=dim(0.20, 0.23, 0.26), lead_length=dim(0.35, 0.4, 0.45),
+        epad_x=dim(1.9, 2.0, 2.3), epad_y=dim(3.7, 3.8, 3.9),  # limit_x = 3.0 - 0.8 = 2.2 < 2.3
+    )
+    rep_dfn = cross_check(make_chip(dfn_bad))
+    assert rep_dfn.hard_halted and rep_dfn.exit_code == 2
+    assert any(i.code == "V4_PACKAGE_DIM_INCONSISTENT" for i in rep_dfn.issues)
+
+
+@pytest.mark.parametrize(
+    "bad_text",
+    [
+        "\u034f",         # Mn: COMBINING GRAPHEME JOINER
+        "\ufe0e\ufe0f",   # Mn: VARIATION SELECTOR-15/16
+        "\u17b4\u17b5",   # Mn: KHMER VOWEL INHERENT AQ/AA
+        "\u20dd",         # Me: COMBINING ENCLOSING CIRCLE
+        "A\u0000\nB",     # Cc: NUL + LF embedded
+        "\nEngineer",     # Cc: leading LF (checked before strip)
+        "Source\r",       # Cc: trailing CR (checked before strip)
+        "A\tB",           # Cc: embedded TAB
+    ],
+)
+def test_rereview_p2_mn_me_and_cc_control_chars_rejected(bad_text):
+    """复审 P2：_visible_chars 排除 Mn/Me；reviewer/source 任一位置含 Cc 控制符整串拒绝。"""
+    pkg = make_qfn56(epad_x=None, epad_y=None)
+    chip = make_chip(pkg)
+    fp = solve_footprint(pkg)
+
+    # reviewer 载体
+    rep_rev = cross_check(
+        chip, footprint=fp,
+        adjudications=[AdjudicationItem(
+            pin_or_field="EPAD_DIMS", epad_x=4.0, epad_y=4.0,
+            reviewer=bad_text, source="查 Figure 7-1 人工量取",
+        )],
+    )
+    assert rep_rev.needs_review and rep_rev.exit_code == 3
+    assert any(i.code == "ADJUDICATION_REJECTED" for i in rep_rev.issues)
+
+    # source 载体
+    rep_src = cross_check(
+        chip, footprint=fp,
+        adjudications=[AdjudicationItem(
+            pin_or_field="EPAD_DIMS", epad_x=4.0, epad_y=4.0,
+            reviewer="Engineer_Li", source=bad_text,
+        )],
+    )
+    assert rep_src.needs_review and rep_src.exit_code == 3
+    assert any(i.code == "ADJUDICATION_REJECTED" for i in rep_src.issues)
+
+
+@pytest.mark.parametrize(
+    ("reviewer", "source"),
+    [
+        ("张工", "查 ESP32-S3 Datasheet v2.2 Figure 7-1 人工量取（第 77 页）"),
+        ("Engineer_Li", "Measured from QFN-56 mechanical drawing Fig. 7-1 (4.0x4.0 mm)"),
+        ("张工 / Wang_HW-01", "Espressif ESP32-S3 v2.2 p.77-78: EPAD 4.00 ± 0.10 mm"),
+    ],
+)
+def test_rereview_p2_normal_zh_en_reviewer_and_source_accepted(reviewer, source):
+    """复审 P2 正向测试：正常中英文签字与来源说明完全不受 Mn/Me/Cc 过滤影响。"""
+    pkg = make_qfn56(epad_x=None, epad_y=None)
+    chip = make_chip(pkg)
+    adj = AdjudicationItem(
+        pin_or_field="EPAD_DIMS", epad_x=4.0, epad_y=4.0,
+        reviewer=reviewer, source=source,
+    )
+    rep = cross_check(chip, footprint=solve_footprint(pkg), adjudications=[adj])
+    assert rep.passed and rep.exit_code == 0
+    issue = next(i for i in rep.issues if i.code == "V4_EPAD_DIMS_MISSING")
+    assert issue.severity == "INFO" and reviewer in (issue.detail or "") and source in (issue.detail or "")

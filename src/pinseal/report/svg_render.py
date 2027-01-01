@@ -133,6 +133,7 @@ def render_footprint_svg(
     conflicts: list[dict] | None = None,
     gap_highlight: dict | None = None,
     chip_rules=None,
+    manual_epad_filled: bool = False,
 ) -> str:
     """将 FootprintGeom 渲染为数据手册风格分层 SVG（Y-up → SVG Y-down，零外链）。
 
@@ -245,6 +246,14 @@ def render_footprint_svg(
                 f'font-size="{_fmt(pkg_fs)}" font-family="ui-monospace,Consolas,monospace" '
                 f'text-anchor="middle" dominant-baseline="central">{_esc(fp.package_name)}</text>'
             )
+            if package.has_exposed_pad and (package.epad_x is None or package.epad_y is None):
+                # 不画假 EPAD 矩形，仅在本体内用橙色提示字明确标出待人工补填
+                body_label_items.append(
+                    f'<text class="epad-pending-note" x="0" y="{_fmt(cy_center + 32.0)}" '
+                    f'fill="{ACCENT_ORANGE}" font-size="8.5" font-weight="700" '
+                    'font-family="ui-monospace,Consolas,monospace" '
+                    'text-anchor="middle" dominant-baseline="central">EPAD 尺寸待人工补填</text>'
+                )
     else:
         # 兜底（仅测试直调路径）：以真实求解的 Pin1 标记位画三角
         if fp.pin1_marker_mm is not None:
@@ -486,6 +495,10 @@ def render_footprint_svg(
         meta = f"PITCH {package.pitch_mm:.2f}"
         if package.has_exposed_pad and package.epad_x is not None and package.epad_y is not None:
             meta += f" · EPAD {package.epad_x.nom_mm:.2f} × {package.epad_y.nom_mm:.2f}"
+            if manual_epad_filled:
+                meta += "（人工补填）"
+        elif package.has_exposed_pad:
+            meta += " · EPAD 尺寸待人工补填"
         dim_items.append(
             f'<text x="0" y="{_fmt(meta_y)}" fill="{NUM_GRAY}" font-size="9.5" '
             'font-family="ui-monospace,Consolas,monospace" '

@@ -20,7 +20,7 @@ python -m pinseal build-from-ir --ir cases/case04_fault_injection/fault_03_solde
 Assert-ExitCode 2 "Fault 3 (V5 solder bridge)"
 
 Write-Host "=== Step 4a: L2 Soft Halt Pause (expect Exit 3) ==="
-python -m pinseal build-from-ir --ir cases/case01_stm32g431_lqfp48/spec_ir.json --truth cases/case04_fault_injection/l2_soft_halt_truth.json --out tmp/out_l2_pause
+python -m pinseal build-from-ir --ir cases/case01_stm32g431_lqfp48/spec_ir.json --truth cases/case04_fault_injection/l2_soft_halt_truth.json --out tmp/out_l2_pause --layers 2
 Assert-ExitCode 3 "L2 Soft Halt (pending_review.json)"
 
 Write-Host "=== Step 4b: L2 Human Adjudication Resolve (expect Exit 0) ==="

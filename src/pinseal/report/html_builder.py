@@ -238,11 +238,33 @@ def min_gap_pair(fp: FootprintGeom) -> tuple[tuple[str, str], float] | None:
     return ((best[1], best[2]), round(best[0], 4))
 
 
+def _extract_manual_epad_info(
+    report: VerificationReport,
+    manual_epad_info: dict[str, Any] | None,
+) -> dict[str, Any] | None:
+    """提取 EPAD 人工补填审计信息（显式传入优先，否则从已放行的 V4_EPAD_DIMS_MISSING INFO 解析）。"""
+    if manual_epad_info:
+        return manual_epad_info
+    for issue in report.issues:
+        if issue.code in ("V4_EPAD_DIMS_MISSING", "V4_EPAD_MANUAL_FILL_CARRIED") and issue.severity == "INFO":
+            detail = issue.detail or ""
+            if "已人工补填放行" in detail:
+                m_rev = re.search(r"签字：([^；］]+)", detail)
+                m_src = re.search(r"来源：([^；］]+)", detail)
+                return {
+                    "reviewer": m_rev.group(1).strip() if m_rev else "",
+                    "source": m_src.group(1).strip() if m_src else "",
+                }
+    return None
+
+
 def _sidebar_checks(
     chip: ChipSpecIR,
     report: VerificationReport,
     footprint: FootprintGeom | None,
     truth: TruthTable | None,
+    *,
+    manual_epad_info: dict[str, Any] | None = None,
 ) -> list[dict[str, str]]:
     """左栏「校验通道」行：状态灯 + 检查名 + 等宽数值。缺数据的检查显示"未执行"，绝不冒充通过。"""
     checks: list[dict[str, str]] = []
@@ -339,11 +361,24 @@ def _sidebar_checks(
                 "status": "fail" if stencil_fail else "ok",
             })
 
-    # 其余 L1 专项拦截：仅在触发时追加，避免正常通过时冗余，同时杜绝“左侧全绿但整页红牌”
+    # 其余 L1/L2 专项拦截：仅在触发时追加，避免正常通过时冗余，同时杜绝“左侧全绿但整页红牌/黄牌”
     if "V3_RULE_PIN_UNKNOWN" in v3_err:
         checks.append({"label": "规则引脚", "value": "FAIL", "status": "fail"})
     if _err_codes(report, "V4_"):
         checks.append({"label": "封装自洽", "value": "FAIL", "status": "fail"})
+    if "IR_INTEGRITY_MISMATCH" in _err_codes(report, "IR_"):
+        checks.append({"label": "IR 完整性", "value": "FAIL", "status": "fail"})
+    if _err_codes(report, "RESOLVE_"):
+        checks.append({"label": "续跑参数", "value": "FAIL", "status": "fail"})
+    if _err_codes(report, "ADJUDICATION_"):
+        checks.append({"label": "裁决门禁", "value": "FAIL", "status": "fail"})
+    if any(
+        i.severity == "REVIEW_REQUIRED" and i.code == "V4_EPAD_DIMS_MISSING"
+        for i in report.issues
+    ):
+        checks.append({"label": "EPAD 尺寸", "value": "待人工补填", "status": "review"})
+    elif manual_epad_info is not None:
+        checks.append({"label": "EPAD 尺寸", "value": "人工补填", "status": "warn"})
     if any(
         i.severity == "ERROR" and i.code == "V5_IPC_PROCESS_VIOLATION"
         and any(k in (i.message or "") for k in ("G_min", "树脂塞孔", "resin_plugged_6l"))
@@ -405,6 +440,8 @@ def _param_rows(
     chip: ChipSpecIR,
     footprint: FootprintGeom | None,
     ingest_metrics: dict | None,
+    *,
+    manual_epad_info: dict[str, Any] | None = None,
 ) -> list[dict[str, str]]:
     """右栏「封装参数」键值行（全部来自真实 IR / 求解结果）。"""
     pkg = chip.package
@@ -418,9 +455,19 @@ def _param_rows(
         if isinstance(x_max, (int, float)) and isinstance(pad_len, (int, float)):
             rows.append({"label": "焊盘", "value": f"{x_max:.2f} × {pad_len:.2f} mm"})
     if pkg.has_exposed_pad and pkg.epad_x is not None and pkg.epad_y is not None:
+        val = f"{pkg.epad_x.nom_mm:.2f} × {pkg.epad_y.nom_mm:.2f} mm"
+        if manual_epad_info is not None:
+            val += "（人工补填）"
+        rows.append({"label": "EPAD", "value": val})
+        if manual_epad_info is not None:
+            src = str(manual_epad_info.get("source") or "").strip()
+            rev = str(manual_epad_info.get("reviewer") or "").strip()
+            src_txt = f"{src}（签字：{rev}）" if (src and rev) else (src or rev or "人工补填")
+            rows.append({"label": "EPAD 来源", "value": src_txt})
+    elif pkg.has_exposed_pad:
         rows.append({
             "label": "EPAD",
-            "value": f"{pkg.epad_x.nom_mm:.2f} × {pkg.epad_y.nom_mm:.2f} mm",
+            "value": "EPAD 尺寸待人工补填",
         })
     tol_x = pkg.body_x.tolerance_mm / 2.0
     tol_y = pkg.body_y.tolerance_mm / 2.0
@@ -515,6 +562,17 @@ def _conflict_rows(
                 "code": code,
                 "title": issue.message,
             })
+        elif code == "V4_EPAD_DIMS_MISSING":
+            epad_num = (chip.package.epad_pin_number or str(chip.package.pin_count + 1)).strip()
+            rows.append({
+                "pin": f"EPAD#{epad_num}",
+                "a_value": "EPAD 尺寸待人工补填",
+                "truth": "查机械图补填",
+                "page": str(issue.evidence_page or chip.package.evidence_page or "—"),
+                "level": level_short,
+                "code": code,
+                "title": issue.message,
+            })
         elif code == "V1_PIN_COUNT_MISMATCH":
             rows.append({
                 "pin": "总脚数",
@@ -557,6 +615,7 @@ def _log_lines(
     project_generated: bool,
     *,
     ingest_metrics: dict | None = None,
+    manual_epad_info: dict[str, Any] | None = None,
     dry_run: bool = False,
     validate_failed: bool = False,
 ) -> list[dict[str, str]]:
@@ -567,6 +626,23 @@ def _log_lines(
     models = (ingest_metrics or {}).get("models") or []
     if models:
         logs.append({"cls": "ok", "text": f"提取模型 · {', '.join(str(m) for m in models)}"})
+    vec_pages = (ingest_metrics or {}).get("located", {}).get("vector_only_package_pages") or []
+    if vec_pages and not any(i.code == "INGEST_VECTOR_ONLY_PACKAGE_PAGES" for i in report.issues):
+        pages_str = ", ".join(str(p) for p in vec_pages)
+        logs.append({
+            "cls": "warn",
+            "text": f"矢量机械页（vector-only）· p.{pages_str}（文本层无尺寸数值）",
+        })
+    if manual_epad_info is not None and pkg.epad_x is not None and pkg.epad_y is not None:
+        src = str(manual_epad_info.get("source") or "").strip()
+        rev = str(manual_epad_info.get("reviewer") or "").strip()
+        logs.append({
+            "cls": "warn",
+            "text": (
+                f"EPAD 人工补填 · {pkg.epad_x.nom_mm:.2f}×{pkg.epad_y.nom_mm:.2f} mm"
+                f"（签字：{rev or '—'} · 来源：{src or '—'}）"
+            ),
+        })
     logs.append({
         "cls": "ok",
         "text": f"引脚 {len(chip.pin_table.pins)} 脚 · 封装标称 "
@@ -777,6 +853,7 @@ def render_audit_report_html(
     channel_b_mode: str = "offline_ir",
     board_layers: int = 4,
     ingest_metrics: dict | None = None,
+    manual_epad_info: dict[str, Any] | None = None,
     project_generated: bool | None = None,
     dry_run: bool = False,
 ) -> str:
@@ -790,6 +867,7 @@ def render_audit_report_html(
             report.hard_halted or report.needs_review or validate_failed or dry_run
         )
 
+    resolved_manual_epad = _extract_manual_epad_info(report, manual_epad_info)
     conflicts, gap_hl = _svg_conflicts(chip, report, footprint)
     fp_svg = Markup(render_footprint_svg(
         footprint,
@@ -798,6 +876,7 @@ def render_audit_report_html(
         conflicts=conflicts,
         gap_highlight=gap_hl,
         chip_rules=chip.rules,
+        manual_epad_filled=(resolved_manual_epad is not None),
     )) if footprint is not None else None
     sym_units = (
         [{**item, "svg": Markup(item["svg"])} for item in render_symbol_svgs(symbol)]
@@ -827,19 +906,24 @@ def render_audit_report_html(
             chip, report, gate_state, footprint, truth,
             dry_run=dry_run, validate_failed=validate_failed,
         ),
-        checks=_sidebar_checks(chip, report, footprint, truth),
+        checks=_sidebar_checks(
+            chip, report, footprint, truth, manual_epad_info=resolved_manual_epad,
+        ),
         outputs=_sidebar_outputs(
             report, format_validate_summary, project_generated,
             dry_run=dry_run, validate_failed=validate_failed,
         ),
-        params=_param_rows(chip, footprint, ingest_metrics),
+        params=_param_rows(
+            chip, footprint, ingest_metrics, manual_epad_info=resolved_manual_epad,
+        ),
         conflicts=_conflict_rows(
             chip, report, truth, footprint,
             format_validate=format_validate_summary, validate_failed=validate_failed,
         ),
         logs=_log_lines(
             chip, report, footprint, format_validate_summary, project_generated,
-            ingest_metrics=ingest_metrics, dry_run=dry_run, validate_failed=validate_failed,
+            ingest_metrics=ingest_metrics, manual_epad_info=resolved_manual_epad,
+            dry_run=dry_run, validate_failed=validate_failed,
         ),
     )
 

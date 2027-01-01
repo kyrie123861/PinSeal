@@ -22,10 +22,10 @@ _PACKAGE_SYSTEM_PROMPT = (
     "1. Return ONLY valid JSON matching the PackageDimsIR schema.\n"
     "2. All dimensions MUST be in millimeters (mm) with 0 <= min_mm <= nom_mm <= max_mm.\n"
     "3. For QFN/DFN (no-lead packages), span_x equals body_x and span_y equals body_y.\n"
-    "4. If the package has an exposed thermal pad (EPAD), set has_exposed_pad=true and provide epad_x & epad_y.\n"
+    "4. If the package has an exposed thermal pad (EPAD), set has_exposed_pad=true; provide epad_x & epad_y ONLY when numeric EPAD dimensions are explicitly stated in the excerpt, otherwise set epad_x=null and epad_y=null.\n"
     "5. Provide pins_per_side as [left, bottom, right, top] summing to pin_count (SOIC/HTSSOP: [N/2, 0, N/2, 0]).\n"
     "6. Always record the exact `evidence_page` (>= 1) from the datasheet.\n"
-    "7. NEVER guess missing EPAD dimensions if the provided text has no numeric mechanical drawing."
+    "7. NEVER set has_exposed_pad=false to work around missing EPAD dimensions, and NEVER guess missing EPAD dimensions when the excerpt has no numeric mechanical drawing — always keep has_exposed_pad=true with epad_x=null and epad_y=null for human L2 review."
 )
 
 

@@ -1,7 +1,7 @@
 """零容错交叉验证与三级分级熔断引擎（100% 确定性，方案 §3.1 Stage 3）。
 
 规则与档位（PROJECT_STATE 3.1 第 4 条 / Phase 2 清单）：
-- **L1 硬熔断**（``ERROR``，Exit Code 2，不可绕过）：V1_PIN_COUNT_MISMATCH、
+- **L1 硬熔断**（``ERROR``，Exit Code 2，不支持 ``--resolve`` 放行）：V1_PIN_COUNT_MISMATCH、
   V2_PIN_MISSING_OR_DUPLICATE、V3_POWER_OR_TRUTH_CONFLICT、V4_PACKAGE_DIM_INCONSISTENT、
   V5_IPC_PROCESS_VIOLATION（阻焊桥 < 0.10 mm 或钢网面积比 < 0.66 / 宽高比 < 1.50 /
   覆盖率超 [0.50, 0.75]）；
@@ -17,12 +17,15 @@ from __future__ import annotations
 
 import math
 import re
+import unicodedata
 
 from pinseal.models import (
     AdjudicationItem,
     CheckIssue,
     ChipSpecIR,
+    DimensionRange,
     FootprintGeom,
+    PackageDimsIR,
     PinSpec,
     VerificationReport,
 )
@@ -30,6 +33,7 @@ from pinseal.models.verification import (
     CHANNEL_B_ACK_VALUE,
     CHANNEL_B_COVERAGE_MIN,
     CHANNEL_B_EXEMPT_MODES,
+    EPAD_DIMS_SUBJECT,
 )
 from pinseal.solvers.stencil_thermal import (
     AREA_RATIO_MIN,
@@ -317,9 +321,27 @@ def _check_v4(chip: ChipSpecIR, report: VerificationReport,
                          f"（X={span_x_req:.3f}mm/Y={span_y_req:.3f}mm vs "
                          f"{pkg.body_x.nom_mm}/{pkg.body_y.nom_mm}mm）",
                  subject=pkg.package_name, evidence_page=pkg.evidence_page)
+    # 阶段一 B 方案：有 EPAD 但机械尺寸（epad_x / epad_y）未知（None）→ L2 软熔断（Exit 3），
+    # 绝不要求模型改填 false 或猜数，也不得误升档为 L1。
+    epad_dims_missing = pkg.has_exposed_pad and (pkg.epad_x is None or pkg.epad_y is None)
+    if epad_dims_missing:
+        epad_num = (pkg.epad_pin_number or str(pkg.pin_count + 1)).strip()
+        _add(report, severity="REVIEW_REQUIRED", code="V4_EPAD_DIMS_MISSING",
+             category="package",
+             message=(
+                 f"EPAD 尺寸待人工补填：封装声明含散热焊盘（EPAD 脚 {epad_num}），"
+                 "但 epad_x / epad_y 缺失（可能为无文字层矢量机械图），触发 L2 软熔断"
+             ),
+             subject="EPAD_DIMS",
+             evidence_page=pkg.evidence_page,
+             detail="has_exposed_pad=True 但 epad_x 或 epad_y 为 None；严禁猜填或改写为 false，"
+                    "请查阅原厂数据手册机械图后人工补填 EPAD 尺寸",
+             suggestion="查阅原厂数据手册机械图（如 Figure 7-1 / Mechanical Data）量取后补填 epad_x / epad_y（mm）")
+
     # EPAD 尺寸自洽：仅 no-lead 家族（QFN/DFN）且该轴两侧均有引脚时，
     # 才按「本体 − 2×引脚长」卡 EPAD 上限；其余家族（HTSSOP/SOIC/LQFP 外伸引脚
     # 带散热盘、DFN 无脚轴）按本体标称卡上限，杜绝误杀。
+    # 复审 P2：同时校验 nom_mm 与 max_mm 均严格小于可用区上限（防止 nom=4.0 但 max=6.5 绕过）。
     if pkg.has_exposed_pad and pkg.epad_x is not None and pkg.epad_y is not None:
         n_left, n_bottom, n_right, n_top = (pkg.pins_per_side or (0, 0, 0, 0))
         nolead = pkg.family in ("QFN", "DFN")
@@ -327,11 +349,19 @@ def _check_v4(chip: ChipSpecIR, report: VerificationReport,
             2 * pkg.lead_length.nom_mm if nolead and n_left > 0 and n_right > 0 else 0.0)
         limit_y = pkg.body_y.nom_mm - (
             2 * pkg.lead_length.nom_mm if nolead and n_top > 0 and n_bottom > 0 else 0.0)
-        if pkg.epad_x.nom_mm >= limit_x or pkg.epad_y.nom_mm >= limit_y:
+        if (
+            pkg.epad_x.nom_mm >= limit_x
+            or pkg.epad_x.max_mm >= limit_x
+            or pkg.epad_y.nom_mm >= limit_y
+            or pkg.epad_y.max_mm >= limit_y
+        ):
             _add(report, severity="ERROR", code="V4_PACKAGE_DIM_INCONSISTENT",
                  category="package",
-                 message=f"EPAD 尺寸过大：{pkg.epad_x.nom_mm}x{pkg.epad_y.nom_mm}mm "
-                         f"未满足 EPAD < 可用区（界限 {limit_x:.2f}x{limit_y:.2f}mm）",
+                 message=(
+                     f"EPAD 尺寸过大：nom={pkg.epad_x.nom_mm}x{pkg.epad_y.nom_mm}mm"
+                     f"（max={pkg.epad_x.max_mm}x{pkg.epad_y.max_mm}mm）"
+                     f"未满足 EPAD < 可用区（界限 {limit_x:.2f}x{limit_y:.2f}mm）"
+                 ),
                  subject=pkg.package_name, evidence_page=pkg.evidence_page)
 
     # 跨距自洽：任一轴 span 标称不得小于本体标称（span >= body）
@@ -344,15 +374,31 @@ def _check_v4(chip: ChipSpecIR, report: VerificationReport,
                          f"{span_d.nom_mm}mm < 本体标称 {body_d.nom_mm}mm",
                  subject=pkg.package_name, evidence_page=pkg.evidence_page)
 
-    # 若已有求解后的封装几何，进一步校验（H5③）：
-    # ① 焊盘编号集合与引脚表 100% 一致；② EPAD 与外围焊盘实际间隙 ≥ 0.20 mm；
+    # 若已有求解后的封装几何，进一步校验（H5③ + P1#2）：
+    # ① 焊盘编号集合与引脚表 100% 一致：当存在唯一无冲突 EPAD 别名（如 EP ↔ 57）时，
+    #    贯穿 L2 暂停与 --resolve 重跑两段统一归一（57+EP 共存或双别名仍保持原集合触发 L1）；
+    #    EPAD 尺寸缺失时仅豁免该 EPAD 脚号，防把 L2 误升 L1；
+    # ② EPAD 与外围焊盘实际间隙 ≥ 0.20 mm；
     # ③ 外围焊盘两两边到边最小间隙实算（防 calc_trace 谎报）。
     if footprint is not None and footprint.pads:
         pad_nums = {p.number.strip() for p in footprint.pads}
         pin_nums = {p.number.strip() for p in chip.pin_table.pins}
-        if pad_nums != pin_nums:
-            missing = sorted(pin_nums - pad_nums, key=lambda s: (len(s), s))
-            extra = sorted(pad_nums - pin_nums, key=lambda s: (len(s), s))
+        if pkg.has_exposed_pad:
+            epad_num = (pkg.epad_pin_number or str(pkg.pin_count + 1)).strip()
+            epad_alias = _resolve_unique_epad_alias(pin_nums, epad_num)
+            canon_pin_nums = (
+                (pin_nums - {epad_alias}) | {epad_num}
+                if epad_alias is not None
+                else pin_nums
+            )
+            pin_nums_to_check = (
+                canon_pin_nums - {epad_num} if epad_dims_missing else canon_pin_nums
+            )
+        else:
+            pin_nums_to_check = pin_nums
+        if pad_nums != pin_nums_to_check:
+            missing = sorted(pin_nums_to_check - pad_nums, key=lambda s: (len(s), s))
+            extra = sorted(pad_nums - pin_nums_to_check, key=lambda s: (len(s), s))
             _add(report, severity="ERROR", code="V2_PIN_MISSING_OR_DUPLICATE",
                  category="package",
                  message=f"封装焊盘编号集合与引脚表不一致：缺 {missing[:10]}，多 {extra[:10]}",
@@ -568,23 +614,224 @@ def adjudication_reject_reason(item: AdjudicationItem,
     return None
 
 
-def apply_adjudications(report: VerificationReport,
-                        adjudications: list[AdjudicationItem] | None) -> list[AdjudicationItem]:
-    """L2 → 放行：仅当 pin_or_field 与 chosen_value 均非空、**chosen_value 命中该问题
-    双通道候选值白名单**（或显式 ``allow_custom=True`` 且备注非空且通过保留名/字符集校验）
-    且命中 subject 时降级为 INFO。
+REVIEWER_MAX_LEN = 40
+SOURCE_MAX_LEN = 200
+_INVISIBLE_EXTRA = frozenset({"\u2800", "\u3164", "\uffa0", "\u115f", "\u1160"})
 
-    返回**实际放行**的裁决项列表（四审 #8）——CLI 据此把签字值回写到引脚名，
-    并对改名后的芯片重跑一轮 ``cross_check`` 复验；被拒绝的裁决项绝不放行、绝不改名。
+
+def _has_control_chars(text: str) -> bool:
+    """检查字符串任一位置是否包含 Unicode Cc 控制字符（含 NUL、换行、回车、制表符等）。"""
+    return any(unicodedata.category(ch) == "Cc" for ch in text)
+
+
+def _visible_chars(text: str) -> str:
+    """过滤空白、零宽、组合/包围标记（Mn/Me）、格式/控制及常见空白占位字符，提取真正可见字符（防伪非空）。"""
+    out: list[str] = []
+    for ch in text:
+        if ch.isspace() or ch in _INVISIBLE_EXTRA:
+            continue
+        if unicodedata.category(ch) in ("Cf", "Cc", "Cs", "Cn", "Zl", "Zp", "Zs", "Mn", "Me"):
+            continue
+        out.append(ch)
+    return "".join(out)
+
+
+def is_epad_adjudication_item(item: AdjudicationItem) -> bool:
+    """判断裁决项是否指向 EPAD 尺寸人工补填（P3#7：pin_or_field 必须精确等于 EPAD_DIMS）。"""
+    return item.pin_or_field.strip() == EPAD_DIMS_SUBJECT
+
+
+def _has_epad_payload(item: AdjudicationItem) -> bool:
+    return item.epad_x is not None or item.epad_y is not None
+
+
+def _coerce_positive_dim_range(
+    raw: float | DimensionRange | None,
+    axis_name: str,
+) -> tuple[DimensionRange | None, str | None]:
+    if raw is None:
+        return None, f"缺少 {axis_name} 补填值（mm）"
+    if isinstance(raw, DimensionRange):
+        if raw.min_mm <= 0 or raw.nom_mm <= 0 or raw.max_mm <= 0:
+            return None, (
+                f"{axis_name} 所有数值必须严格 > 0 mm"
+                f"（当前 {raw.min_mm}/{raw.nom_mm}/{raw.max_mm} mm）"
+            )
+        return raw, None
+    val = float(raw)
+    if not math.isfinite(val) or val <= 0:
+        return None, f"{axis_name} 必须严格 > 0 mm（当前 {val} mm）"
+    return DimensionRange(min_mm=val, nom_mm=val, max_mm=val), None
+
+
+def validate_epad_adjudication(
+    item: AdjudicationItem,
+    package: PackageDimsIR | None,
+) -> tuple[DimensionRange | None, DimensionRange | None, str | None]:
+    """校验 L2 EPAD 尺寸人工补填裁决项（阶段二 + 独立审查 P1/P2/P3 硬门禁）。
+
+    必填与边界（缺一或越界即拒并给明确原因）：
+    1. ``pin_or_field`` 必须精确等于 ``"EPAD_DIMS"``；
+    2. ``reviewer``（人工签字）任一位置不含 ``Cc`` 控制符、含可见字符（排除 ``Mn``/``Me`` 等）且长度 ``<= 40``；
+    3. ``source``（数据来源说明）任一位置不含 ``Cc`` 控制符、含可见字符（排除 ``Mn``/``Me`` 等）且长度 ``<= 200``；
+    4. ``epad_x`` 与 ``epad_y`` 均须提供且严格 ``> 0 mm``（bool/str 已在解析期由 Strict 类型拒绝）；
+    5. 若提供 ``package``，``max_mm`` 必须严格小于 ``body.min_mm``（判等拒绝，复审 P2）。
     """
-    accepted: list[AdjudicationItem] = []
+    if not is_epad_adjudication_item(item):
+        return None, None, (
+            f"携带 epad_x / epad_y 补填字段时，pin_or_field 必须精确等于 "
+            f"\"{EPAD_DIMS_SUBJECT}\"（当前 {item.pin_or_field!r}），已拒绝"
+        )
+    if _has_control_chars(item.reviewer):
+        return None, None, "人工签字 reviewer 含非法控制字符（如 NUL/换行/制表符），整串拒绝"
+    reviewer_clean = item.reviewer.strip()
+    if not _visible_chars(reviewer_clean):
+        return None, None, "缺少有效人工签字 reviewer（禁止空串或仅含零宽/组合/不可见字符的伪非空）"
+    if len(reviewer_clean) > REVIEWER_MAX_LEN:
+        return None, None, (
+            f"人工签字 reviewer 超出长度上限（{len(reviewer_clean)} > {REVIEWER_MAX_LEN} 字符），已拒绝"
+        )
+    if _has_control_chars(item.source):
+        return None, None, "数据来源说明 source 含非法控制字符（如 NUL/换行/制表符），整串拒绝"
+    source_clean = item.source.strip()
+    if not _visible_chars(source_clean):
+        return None, None, (
+            "缺少有效数据来源说明 source（如 \"查 Figure 7-1 人工量取\"，"
+            "禁止空串或仅含零宽/组合/不可见字符的伪非空）"
+        )
+    if len(source_clean) > SOURCE_MAX_LEN:
+        return None, None, (
+            f"数据来源说明 source 超出长度上限（{len(source_clean)} > {SOURCE_MAX_LEN} 字符），已拒绝"
+        )
+    rx, err_x = _coerce_positive_dim_range(item.epad_x, "epad_x")
+    if err_x is not None:
+        return None, None, f"EPAD 补填值非法：{err_x}"
+    ry, err_y = _coerce_positive_dim_range(item.epad_y, "epad_y")
+    if err_y is not None:
+        return None, None, f"EPAD 补填值非法：{err_y}"
+    assert rx is not None and ry is not None
+    if package is not None:
+        if rx.nom_mm >= package.body_x.min_mm or rx.max_mm >= package.body_x.min_mm:
+            return None, None, (
+                f"EPAD 补填宽 epad_x={rx.nom_mm:.2f} mm（max {rx.max_mm:.2f} mm）"
+                f"必须严格小于封装本体最小宽 body_x.min_mm={package.body_x.min_mm:.2f} mm，"
+                "越界或判等拒绝"
+            )
+        if ry.nom_mm >= package.body_y.min_mm or ry.max_mm >= package.body_y.min_mm:
+            return None, None, (
+                f"EPAD 补填长 epad_y={ry.nom_mm:.2f} mm（max {ry.max_mm:.2f} mm）"
+                f"必须严格小于封装本体最小长 body_y.min_mm={package.body_y.min_mm:.2f} mm，"
+                "越界或判等拒绝"
+            )
+    return rx, ry, None
+
+
+def apply_adjudications(report: VerificationReport,
+                        adjudications: list[AdjudicationItem] | None,
+                        *,
+                        package: PackageDimsIR | None = None) -> list[AdjudicationItem]:
+    """L2 → 放行（P2#6 原子整批校验：混合提交中任一项非法即整批阻断，绝不部分降级）。
+
+    - 引脚/通道 B 裁决：要求 ``pin_or_field`` 与 ``chosen_value`` 均非空并命中候选值白名单；
+    - EPAD 尺寸人工补填（P3#7：``pin_or_field`` 必须精确等于 ``"EPAD_DIMS"``）：
+      仅允许在非 L1 且存在活跃 L2 ``V4_EPAD_DIMS_MISSING`` 时生效；非 L2 态强行补填追加
+      ``ERROR ADJUDICATION_NON_L2_REJECTED`` 显式拒绝；携带 ``epad_x/y`` 但字段名非
+      ``EPAD_DIMS`` 直接拒绝；缺签字/缺来源/零宽伪非空/超长/值 <=0/判等或超本体均拒绝。
+
+    返回**实际放行**的裁决项列表——批次含任何拒绝项时返回空列表 ``[]`` 且原 ``REVIEW_REQUIRED``
+    全部保持未降级状态。
+    """
     if not adjudications:
-        return accepted
-    valid_items: list[AdjudicationItem] = []
+        return []
+
+    pre_hard_halted = report.hard_halted
+    has_active_epad_l2 = (not pre_hard_halted) and any(
+        i.severity == "REVIEW_REQUIRED" and i.code == "V4_EPAD_DIMS_MISSING"
+        for i in report.issues
+    )
+
+    rejected_issues: list[CheckIssue] = []
+    planned: list[tuple[CheckIssue, AdjudicationItem, str]] = []
+    unused_issues: list[CheckIssue] = []
+    claimed_issue_ids: set[int] = set()
+
     for item in adjudications:
+        exact_epad = is_epad_adjudication_item(item)
+        has_epad_fields = _has_epad_payload(item)
+
+        # P3#7：携带 epad_x/y 但 pin_or_field 不是精确 "EPAD_DIMS" → 直接拒绝
+        if has_epad_fields and not exact_epad:
+            rejected_issues.append(CheckIssue(
+                severity="ERROR" if not has_active_epad_l2 else "INFO",
+                code="ADJUDICATION_NON_L2_REJECTED" if not has_active_epad_l2 else "ADJUDICATION_REJECTED",
+                category="adjudication",
+                message=(
+                    f"携带 epad_x / epad_y 补填字段时，pin_or_field 必须精确等于 "
+                    f"\"{EPAD_DIMS_SUBJECT}\"（当前 {item.pin_or_field!r}），已拒绝"
+                ),
+                subject=item.pin_or_field or EPAD_DIMS_SUBJECT,
+            ))
+            continue
+
+        if exact_epad:
+            if not has_active_epad_l2:
+                rejected_issues.append(CheckIssue(
+                    severity="ERROR",
+                    code="ADJUDICATION_NON_L2_REJECTED",
+                    category="adjudication",
+                    message=(
+                        "非 L2 状态禁止强行使用 --resolve 补填 EPAD 尺寸"
+                        "（仅无 L1 硬熔断且存在 V4_EPAD_DIMS_MISSING L2 项时允许补填）"
+                    ),
+                    subject=EPAD_DIMS_SUBJECT,
+                    detail=f"pre_hard_halted={pre_hard_halted}, "
+                           f"has_active_epad_l2={has_active_epad_l2}",
+                ))
+                continue
+            target = next(
+                (
+                    i for i in report.issues
+                    if i.severity == "REVIEW_REQUIRED"
+                    and i.code == "V4_EPAD_DIMS_MISSING"
+                    and id(i) not in claimed_issue_ids
+                ),
+                None,
+            )
+            if target is None:
+                rejected_issues.append(CheckIssue(
+                    severity="INFO",
+                    code="ADJUDICATION_REJECTED",
+                    category="adjudication",
+                    message="重复提交多条 EPAD_DIMS 裁决项，已拒绝",
+                    subject=EPAD_DIMS_SUBJECT,
+                ))
+                continue
+            rx, ry, epad_err = validate_epad_adjudication(item, package)
+            if epad_err is not None or rx is None or ry is None:
+                rejected_issues.append(CheckIssue(
+                    severity="INFO",
+                    code="ADJUDICATION_REJECTED",
+                    category="adjudication",
+                    message=f"EPAD 尺寸人工补填被拒绝且绝不放行：{epad_err}",
+                    subject=EPAD_DIMS_SUBJECT,
+                    detail=(
+                        f"epad_x={item.epad_x}, epad_y={item.epad_y}, "
+                        f"reviewer={item.reviewer!r}, source={item.source!r}"
+                    ),
+                ))
+                continue
+            claimed_issue_ids.add(id(target))
+            note_tail = f"；备注：{item.reviewer_note.strip()}" if item.reviewer_note.strip() else ""
+            detail_add = (
+                f"［已人工补填放行 → EPAD {rx.nom_mm:.2f} × {ry.nom_mm:.2f} mm"
+                f"；签字：{item.reviewer.strip()}；来源：{item.source.strip()}{note_tail}］"
+            )
+            planned.append((target, item, detail_add))
+            continue
+
+        # 非 EPAD 常规裁决项（引脚名 / 通道 B 降级确认）
         if not item.pin_or_field.strip() or not item.chosen_value.strip():
-            _add(
-                report,
+            rejected_issues.append(CheckIssue(
                 severity="INFO",
                 code="ADJUDICATION_INCOMPLETE",
                 category="adjudication",
@@ -593,45 +840,86 @@ def apply_adjudications(report: VerificationReport,
                     f"{item.pin_or_field or '<empty>'}"
                 ),
                 subject=item.pin_or_field or None,
-            )
+            ))
             continue
-        valid_items.append(item)
 
-    remaining = list(valid_items)
-    for issue in report.issues:
-        if issue.severity != "REVIEW_REQUIRED":
+        target = next(
+            (
+                i for i in report.issues
+                if i.severity == "REVIEW_REQUIRED"
+                and i.code != "V4_EPAD_DIMS_MISSING"
+                and i.subject == item.pin_or_field.strip()
+                and id(i) not in claimed_issue_ids
+            ),
+            None,
+        )
+        if target is None:
+            unused_issues.append(CheckIssue(
+                severity="INFO",
+                code="ADJUDICATION_UNUSED",
+                category="adjudication",
+                message=f"裁决项未命中任何待裁决问题（可能问题已消失或字段不符）："
+                        f"{item.pin_or_field} → {item.chosen_value}",
+                subject=item.pin_or_field,
+            ))
             continue
-        hit = next((a for a in remaining if a.pin_or_field.strip() == issue.subject), None)
-        if hit is None:
+        if pre_hard_halted:
+            rejected_issues.append(CheckIssue(
+                severity="INFO",
+                code="ADJUDICATION_REJECTED",
+                category="adjudication",
+                message="当前存在 L1 硬熔断，禁止通过 --resolve 放行 L2 裁决项",
+                subject=target.subject,
+            ))
             continue
-        remaining.remove(hit)
         reason = adjudication_reject_reason(
-            hit, issue.candidates,
-            exact_match_only=(CHANNEL_B_ACK_VALUE if issue.code == "V3_CHANNEL_B_DEGRADED"
+            item, target.candidates,
+            exact_match_only=(CHANNEL_B_ACK_VALUE if target.code == "V3_CHANNEL_B_DEGRADED"
                               else None),
         )
         if reason is not None:
-            _add(report, severity="INFO", code="ADJUDICATION_REJECTED",
-                 category="adjudication",
-                 message=f"裁决被拒绝且绝不放行（候选值白名单校验失败）：{reason}",
-                 subject=issue.subject,
-                 detail=f"候选值白名单：{issue.candidates or '<empty>'}；"
-                        f"chosen_value=\"{hit.chosen_value.strip()}\"；"
-                        f"allow_custom={hit.allow_custom}")
+            rejected_issues.append(CheckIssue(
+                severity="INFO",
+                code="ADJUDICATION_REJECTED",
+                category="adjudication",
+                message=f"裁决被拒绝且绝不放行（候选值白名单校验失败）：{reason}",
+                subject=target.subject,
+                detail=f"候选值白名单：{target.candidates or '<empty>'}；"
+                       f"chosen_value=\"{item.chosen_value.strip()}\"；"
+                       f"allow_custom={item.allow_custom}",
+            ))
             continue
-        issue.severity = "INFO"
-        chosen = hit.chosen_value.strip()
-        cand = {c.strip() for c in issue.candidates if c and c.strip()}
+        claimed_issue_ids.add(id(target))
+        chosen = item.chosen_value.strip()
+        cand = {c.strip() for c in target.candidates if c and c.strip()}
         origin = "候选值白名单命中" if chosen in cand else "自定义第三值（allow_custom）"
-        issue.detail = ((issue.detail or "") +
-                        f"［已人工裁决放行（{origin}） → {chosen}；{hit.reviewer_note}］")
-        accepted.append(hit)
-    for unused in remaining:
-        _add(report, severity="INFO", code="ADJUDICATION_UNUSED",
-             category="adjudication",
-             message=f"裁决项未命中任何待裁决问题（可能问题已消失或字段不符）："
-                     f"{unused.pin_or_field} → {unused.chosen_value}",
-             subject=unused.pin_or_field)
+        detail_add = f"［已人工裁决放行（{origin}） → {chosen}；{item.reviewer_note}］"
+        planned.append((target, item, detail_add))
+
+    # P2#6 原子整批提交：混合提交中任一项非法 → 整批阻断，绝不部分降级！
+    if rejected_issues:
+        for rej in rejected_issues:
+            report.add_issue(rej)
+        if planned:
+            report.add_issue(CheckIssue(
+                severity="INFO",
+                code="ADJUDICATION_BATCH_ABORTED",
+                category="adjudication",
+                message=(
+                    f"混合裁决批次中存在 {len(rejected_issues)} 条非法项，"
+                    f"已整批阻断其余 {len(planned)} 条合法项（禁止部分降级）"
+                ),
+                subject="ADJUDICATION_BATCH",
+            ))
+        return []
+
+    accepted: list[AdjudicationItem] = []
+    for target, item, detail_add in planned:
+        target.severity = "INFO"
+        target.detail = (target.detail or "") + detail_add
+        accepted.append(item)
+    for unused in unused_issues:
+        report.add_issue(unused)
     return accepted
 
 
@@ -655,5 +943,5 @@ def cross_check(chip: ChipSpecIR,
     _check_channel_b_coverage(chip, report, truth, channel_b_mode)
     _check_v4(chip, report, footprint)
     _check_v5(chip, report, footprint)
-    apply_adjudications(report, adjudications)
+    apply_adjudications(report, adjudications, package=chip.package)
     return report

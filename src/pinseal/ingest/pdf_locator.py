@@ -79,8 +79,12 @@ _ANY_PKG_TOKEN_RE = re.compile(
     r"(?<![A-Za-z0-9])(U?F?QFPN?|L?QFP|W?QFN|DFN|SOIC|HTSSOP|TSSOP|WLCSP|TFBGA|UFBGA|BGA)[\s\-_]*(\d+)(?![A-Za-z0-9])",
     re.IGNORECASE,
 )
+_DECIMAL_MM_RE = re.compile(r"\b\d+\.\d{2,3}\b")
+_MIN_NOM_MAX_TABLE_RE = re.compile(r"\bMIN\b.{0,40}\bNOM\b.{0,40}\bMAX\b", re.IGNORECASE | re.DOTALL)
 
 DEFAULT_MAX_TOTAL_CHARS = 96_000  # ≈ 24,000 tokens（安全低于单芯片 30,000 input tokens 红线）
+HIGH_VECTOR_DRAWINGS_MIN = 1000   # 带说明文字的纯矢量 CAD 机械图页图元数阈值（如 ESP32-S3 P77: 37455）
+HIGH_VECTOR_MAX_TEXT_CHARS = 1500  # 高矢量机械图页允许的说明文字上限（排除长篇正文页）
 
 
 @dataclass
@@ -137,6 +141,14 @@ def _is_toc_page(text: str) -> bool:
     if _TOC_HEADER_RE.search(text):
         return True
     return len(_DOT_LEADER_RE.findall(text)) >= 5
+
+
+def _has_numeric_mech_table(text: str) -> bool:
+    """判断页面文本层是否含真实机械尺寸数值表（防止把 ST Table 92 类纯文本尺寸表误判为 vector-only）。"""
+    dec_count = len(_DECIMAL_MM_RE.findall(text))
+    if _MIN_NOM_MAX_TABLE_RE.search(text) and dec_count >= 4:
+        return True
+    return dec_count >= 12
 
 
 def _parse_package_hint(hint: str) -> tuple[str, str] | None:
@@ -381,18 +393,43 @@ def locate_datasheet_pages(
             rule_scores.append((page_num, rs, rm))
             pkg_score_by_page[page_num] = ks
 
-        # 识别机械图锚点页后紧随的连续无文字层高矢量/纯图像页（最多向后看 4 页）
+        def _page_vector_stats(pno: int) -> tuple[int, int]:
+            if pno not in page_drawings:
+                pg = doc[pno - 1]
+                try:
+                    page_drawings[pno] = len(pg.get_drawings())
+                except (RuntimeError, ValueError, TypeError):
+                    page_drawings[pno] = 0
+                try:
+                    page_images[pno] = len(pg.get_images())
+                except (RuntimeError, ValueError, TypeError):
+                    page_images[pno] = 0
+            return page_drawings[pno], page_images[pno]
+
+        def _is_vector_mechanical_page(pno: int) -> bool:
+            txt = page_texts[pno]
+            stripped_len = len(txt.strip())
+            if _has_numeric_mech_table(txt):
+                return False
+            drw, img = _page_vector_stats(pno)
+            if stripped_len < 120:
+                return drw >= 20 or img >= 1
+            if stripped_len <= HIGH_VECTOR_MAX_TEXT_CHARS:
+                return drw >= HIGH_VECTOR_DRAWINGS_MIN
+            return False
+
+        # 识别机械图锚点页本身（如 ESP32-S3 P77：875 字符 + 37455 矢量图元）及其紧随的无文字层/高矢量页（向后最多 4 页）
         for page_num in range(1, total_pages + 1):
             txt = page_texts[page_num]
             if _is_toc_page(txt) or not _VECTOR_ANCHOR_RE.search(txt):
                 continue
+            if _is_vector_mechanical_page(page_num):
+                vector_only_nums.add(page_num)
             for offset in range(1, 5):
                 nxt = page_num + offset
                 if nxt > total_pages:
                     break
-                if len(page_texts[nxt].strip()) >= 120:
-                    break
-                if page_drawings.get(nxt, 0) >= 20 or page_images.get(nxt, 0) >= 1:
+                if _is_vector_mechanical_page(nxt):
                     vector_only_nums.add(nxt)
                 else:
                     break
@@ -408,6 +445,12 @@ def locate_datasheet_pages(
             package_sel = [
                 item for item in package_sel if "other_package_discounted" not in item[2]
             ]
+        # 复检已命中的机械页本身是否属于无数值表的高矢量图页（即使未命中锚点正则亦不遗漏）
+        for page_num, _score, kws in package_sel:
+            if page_num not in vector_only_nums and _is_vector_mechanical_page(page_num):
+                vector_only_nums.add(page_num)
+            if page_num in vector_only_nums and "vector_only_package" not in kws:
+                kws.append("vector_only_package")
         # 召回无文字层矢量/图像机械图页，确保不被普通正文页挤出 max_package_pages
         if vector_only_nums:
             existing_pkg = {p for p, _, _ in package_sel}

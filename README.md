@@ -154,6 +154,10 @@ python -m pinseal build-from-ir `
   --out tmp/l2_resolved --layers 2
 ```
 
+### 4. L2 续跑完整性校验与诚实威胁模型
+- **三方上下文哈希绑定**：L2 暂停落盘时，系统将审计上下文锚点（`board_layers`、`channel_b_mode`、覆盖率结果、`truth_table_sha256`、`ingest_summary`、`manual_epad_fill`）嵌入 `chip_spec_ir.json` 的 `audit_context` 段，并与 `pending_review.json` 及旁车 `.meta.json` / `.truth.json` 共同受 `ir_sha256` 与 `context_sha256` 约束；`--resolve` 续跑（及无 `--resolve` 路径存在 `.meta.json` 时）均强制核对三方一致性，零有效命中或上下文冲突一律 `Exit Code 2` 拦截并清理脏工程文件。
+- **防护边界与威胁模型（诚实声明）**：该哈希绑定机制用于防范**人工误改、跨文件版本漂移以及单文件篡改**（例如误删旁车、只改 `pending_review.json` 并重算哈希、只改 `.meta.json` 伪造模型名/签字人、或篡改 IR 本体/规则/引脚）。作为本地 CLI 工具，PinSeal **不引入同机可读密钥的伪 HMAC 方案，亦不承诺对抗拥有本机全盘写权限攻击者同步重写全套本地文件与源码的本地伪造**；跨会话与团队协作的最终可信审计锚点为 **Git 提交历史**（或 CI 不可变产物归档）。
+
 ---
 
 ## 八、单文件零外链交互式审查看板（`audit_report.html`）

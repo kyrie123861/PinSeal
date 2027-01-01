@@ -1,7 +1,7 @@
 """零容错交叉验证的三级分级熔断契约（Phase 1 数据契约，方案 §4.1 / 3.1 第 4 条）。
 
 状态机（全部由 issues 派生，``@computed_field`` 保证不可能构造出自相矛盾的报告）：
-- ``hard_halted``（别名 ``halted``）≡ 任一 ``ERROR``        -> L1 硬熔断，Exit Code 2，不可绕过
+- ``hard_halted``（别名 ``halted``）≡ 任一 ``ERROR``        -> L1 硬熔断，Exit Code 2，不支持 ``--resolve`` 放行
 - ``needs_review``      ≡ 无 ERROR 且任一 ``REVIEW_REQUIRED`` -> L2 软熔断，Exit Code 3，支持
   ``--resolve adjudications.json`` 人工签字放行
 - ``passed``            ≡ 无 ERROR 且无 REVIEW_REQUIRED       -> 正常落盘（WARNING/INFO 不阻断）
@@ -11,7 +11,19 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, computed_field, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictFloat,
+    StrictInt,
+    computed_field,
+    model_validator,
+)
+
+from pinseal.models.ir import DimensionRange
+
+StrictNumber = StrictFloat | StrictInt
 
 Severity = Literal["ERROR", "REVIEW_REQUIRED", "WARNING", "INFO"]
 
@@ -27,6 +39,7 @@ _DERIVED_KEYS = frozenset(
 # 离线 build-from-ir（offline_ir）豁免门禁但标注"离线/未经提取验证"。
 CHANNEL_B_COVERAGE_MIN: float = 1.0
 CHANNEL_B_ACK_VALUE: str = "ACK_CHANNEL_B_DEGRADED"
+EPAD_DIMS_SUBJECT: str = "EPAD_DIMS"
 # 受门槛约束的通道 B 模式（含 0 产出改名的 single_channel_unverified，杜绝改名绕过门禁）
 CHANNEL_B_GATED_MODES = frozenset(
     {"ground_truth", "cross_model", "deterministic_table", "single_channel_unverified"})
@@ -62,18 +75,34 @@ class AdjudicationItem(BaseModel):
 
     语义：针对某条 ``REVIEW_REQUIRED`` 问题，人工确认后给出的最终取值；
     Phase 2/4 读取裁决文件后放行落盘，并在报告中记录裁决人与理由（可审计）。
+    阶段二扩展：针对 ``V4_EPAD_DIMS_MISSING``（``pin_or_field="EPAD_DIMS"``），可人工补填
+    ``epad_x`` / ``epad_y``（mm），必须同时提供签字 ``reviewer`` 与数据来源说明 ``source``。
     """
 
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     pin_or_field: str = Field(
-        description="被裁决的引脚编号或字段路径，如 \"12\"、\"USB_DP.name\"、\"epad_x\"")
-    chosen_value: str = Field(description="人工确认的最终取值（字符串承载，含单位由字段自解释）")
+        description="被裁决的引脚编号或字段路径，如 \"12\"、\"CHANNEL_B_COVERAGE\"、\"EPAD_DIMS\"")
+    chosen_value: str = Field(
+        default="",
+        description="人工确认的最终取值（引脚名或固定签字串；EPAD_DIMS 补填可留空或填摘要）")
     reviewer_note: str = Field(default="", description="裁决人 / 理由备注（审计留痕）")
     allow_custom: bool = Field(
         default=False,
         description="chosen_value 不在候选值白名单内时的显式自定义开关：必须同时提供非空 "
                     "reviewer_note 方可放行第三值，且禁止电源/地保留名与非法字符（四审 #8 防橡皮章裁决）")
+    epad_x: StrictNumber | DimensionRange | None = Field(
+        default=None,
+        description="阶段二 L2 人工补填 EPAD 宽（mm；严格数值 int/float 或 min/nom/max DimensionRange）")
+    epad_y: StrictNumber | DimensionRange | None = Field(
+        default=None,
+        description="阶段二 L2 人工补填 EPAD 长（mm；严格数值 int/float 或 min/nom/max DimensionRange）")
+    reviewer: str = Field(
+        default="",
+        description="人工裁决签字人（EPAD 补填必填，如工程师姓名/工号）")
+    source: str = Field(
+        default="",
+        description="人工补填数据来源说明（EPAD 补填必填，如 \"查 Figure 7-1 人工量取\"）")
 
 
 class VerificationReport(BaseModel):
@@ -106,7 +135,7 @@ class VerificationReport(BaseModel):
     @computed_field  # type: ignore[prop-decorator]
     @property
     def hard_halted(self) -> bool:
-        """L1 硬熔断：存在任一 ERROR（Exit Code 2，不可绕过）。"""
+        """L1 硬熔断：存在任一 ERROR（Exit Code 2，不支持 --resolve 放行）。"""
         return any(i.severity == "ERROR" for i in self.issues)
 
     @computed_field  # type: ignore[prop-decorator]

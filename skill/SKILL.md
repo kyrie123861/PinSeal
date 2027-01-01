@@ -5,7 +5,7 @@ description: "PinSeal（芯印）：复杂芯片 Datasheet 零容错建库（符
 
 # PinSeal（芯印）零容错芯片建库与规则提取 SOP
 
-> **核心原则**：AI 只负责非结构化 Datasheet 信息提取；**全部焊盘公差、钢网分块、符号坐标、交叉核验与 `.eprj3` 格式发射均由 100% 确定性 Python 内核执行**，严禁让大模型心算任何坐标或绕过 L1 硬熔断。
+> **核心原则**：AI 只负责非结构化 Datasheet 信息提取；**全部焊盘公差、钢网分块、符号坐标、交叉核验与 `.eprj3` 格式发射均由 100% 确定性 Python 内核执行**，严禁让大模型心算任何坐标或跳过 L1 硬熔断。
 
 ## 1. 触发场景
 
@@ -42,10 +42,10 @@ python -m pinseal doctor
     --layers 2 --validate
   ```
 
-### Step 3 · 严守三级分级熔断铁律（绝不可绕过！）
+### Step 3 · 严守三级分级熔断规范（L1 不支持 `--resolve` 放行）
 根据 CLI 退出码执行严格分支：
 - **`Exit Code 0`（PASS）**：已生成 `.eprj3` 工程、`rules_manifest.json`、`verification_report.json` 与 `audit_report.html`。
-- **`Exit Code 2`（L1 硬熔断 · 不可绕过）**：触发缺脚/重脚（`V1`/`V2`）、电源/地或原厂真值冲突（`V3_POWER_OR_TRUTH_CONFLICT`）、规则引用未知引脚（`V3_RULE_PIN_UNKNOWN`）、封装尺寸矛盾（`V4`）或阻焊桥 `< 0.10 mm` / 钢网面积比 `< 0.66`（`V5`）。
+- **`Exit Code 2`（L1 硬熔断 · 不支持 `--resolve` 放行）**：触发缺脚/重脚（`V1`/`V2`）、电源/地或原厂真值冲突（`V3_POWER_OR_TRUTH_CONFLICT`）、规则引用未知引脚（`V3_RULE_PIN_UNKNOWN`）、封装尺寸矛盾（`V4`）或阻焊桥 `< 0.10 mm` / 钢网面积比 `< 0.66`（`V5`）。
   - **护卫红线**：此时目标目录**绝不存在任何 `.eprj3`/`.esch2`/`.epcb2`/`.ecfg` 工程文件**；**严禁**手工改代码跳过熔断或直接拼装 `.eprj3`！必须打开 `<out_dir>/audit_report.html` 与 `verification_report.json` 定位 PDF 原文页码并修正源数据后重跑。
 - **`Exit Code 3`（L2 软熔断 · 人工签字放行）**：
   - **普通 IO 引脚名差异**（`V3_IO_NAME_DIFF`）：查看 `<out_dir>/pending_review.json` 与黄牌 `audit_report.html`，从双通道 `candidates` 白名单选取非空 `chosen_value` 并填写 `reviewer_note`（若双通道皆错确需第三值，须显式 `"allow_custom": true` + 非空 `reviewer_note`，且禁止电源/地保留名与非法字符，改名后会重跑一轮 `cross_check` 复验）；
@@ -78,7 +78,7 @@ python -m pinseal verify --eprj3 <out_dir>
 ## 3. 安全与合规红线
 
 1. **严禁**硬编码或提交任何 LLM API Key（仅允许环境变量注入）；
-2. **严禁**绕过 L1 硬熔断（`Exit Code 2`）强行输出 `.eprj3`；
+2. **严禁**跳过 L1 硬熔断（`Exit Code 2`）强行输出 `.eprj3`；
 3. **诚实三档声明**：Tier 1（`TRACK` / `DIFFER_ENTAIL` / `REGION PROHIBIT`）进原生 DRC；Tier 2（Layer 7 钢网 `FILL` / 散热 `VIA`）物理实体落盘；Tier 3（去耦距离 / Strapping）写元属性由 `pinseal verify` 补充审计，绝不虚标。
 
 ## 4. 参考手册（按需查阅）

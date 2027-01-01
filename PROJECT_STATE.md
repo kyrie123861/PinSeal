@@ -10,9 +10,9 @@
 | 字段 | 当前值 | 说明 |
 |---|---|---|
 | **current_phase** | `Phase 6` | 当前唯一允许执行的阶段（严禁跨阶段执行） |
-| **status** | `WAITING_STRONG_REVIEW` | 取值：`READY_FOR_WEAK_MODEL` / `WAITING_STRONG_REVIEW` / `FIX_REQUIRED` / `ALL_DONE` |
-| **last_updated_by** | `WeakModel` | 最后更新角色（`StrongModel` / `WeakModel`） |
-| **last_updated_at** | `2026-12-30 20:40` | 最后更新时间（弱模型看板在线真实提取回报，见 Phase 6 末区块） |
+| **status** | `EPAD L2 闭环已通过独立审查（377 测试），下一步为演示视频` | 取值：`READY_FOR_WEAK_MODEL` / `WAITING_STRONG_REVIEW` / `FIX_REQUIRED` / `ALL_DONE`（待演示视频完成后再标 `ALL_DONE`） |
+| **last_updated_by** | `StrongModel` | 最后更新角色（`StrongModel` / `WeakModel`） |
+| **last_updated_at** | `2027-01-01 13:48` | 最后更新时间（独立终端四审两项打回复测全过、EPAD L2 闭环放行提交推送，下一步为演示视频） |
 | **workspace_root** | `D:\Projects\HardwareAgent` | 唯一合法工作区（严禁在外部新建项目目录） |
 
 ---
@@ -28,7 +28,7 @@
 | **Phase 3** | 嘉立创 EDA 4.1.140 原生格式发射器、规则注入与真机 CLI 校验 | `APPROVED` | `48a98c1` | 2026-12-29 10:00 |
 | **Phase 4** | PDF 定向定位 + 双通道 LLM 提取引擎 + 完整端到端 CLI | `APPROVED` | `1a5b61d` | 2026-12-29 12:25 |
 | **Phase 5** | 单文件交互式 SVG/HTML 审查看板 + 4 大公开测试案例 + `SKILL.md` | `APPROVED` | `c28d2ea` | 2026-12-29 16:08 |
-| **Phase 6** | 多厂商大模型横向实测矩阵、文档终稿与赛事打包交付 | `WAITING_STRONG_REVIEW`（第二轮优化 1–4 强模型审查 `APPROVED` + 同步完成嘉立创 EDA `4.1.148` 兼容适配；本机全量 `285 passed / 0 failed`、离线 `276+9`、5 组真实 PDF 复算 `.eprj3` 全部过 `4.1.148` 真机校验；待用户确认提交推送与演示视频链接，不标 `ALL_DONE`） | `4dcc83c` / `0e545f4`（第二轮优化在工作树，待确认提交） | — |
+| **Phase 6** | 多厂商大模型横向实测矩阵、文档终稿与赛事打包交付 | EPAD L2 闭环已通过独立审查（四轮对抗审查全过，`377` 测试全绿；此前已完成第二轮优化 1–4、嘉立创 EDA `4.1.148` 兼容适配与浅色工程风看板改版）；下一步为演示视频，暂不标 `ALL_DONE` | `7ce1bd5` + 本次 EPAD 闭环提交 | 2027-01-01 13:48（EPAD L2 闭环放行） |
 
 ---
 
@@ -38,7 +38,7 @@
 1. **项目命名与定位**：**`PinSeal`（芯印）**（官方立项申报名称：`PinSeal 芯印：芯片手册零容错建库与规则Agent`；包名/CLI：`pinseal`；推荐仓库名：`PinSeal` 或 `pinseal-eda`）— 对应官方灵感库 **#10：复杂芯片手册零容错建库与规则提取工厂**（AI Agent 赛道，必填话题 `#嘉立创EDA AI生态热身赛`）。（四审 #9：原「GitHub 查重 0 重名」宣称因未留存实证记录已删除，待需要时补做查重并归档证据）
 2. **禁止复用旧工程**：全部开发在 `D:\Projects\HardwareAgent` 从零新建 Git 仓库，严禁混入 `Car2.0` 或 `D:\Projects\eda-spec-agent`。
 3. **风险前置原则**：必须先跑完 **Phase 0.5 真机格式探针**（实测最小 `.eprj3` + Layer 7 钢网 + `DIFFER_ENTAIL` + `REGION` 过 `format validate` 并在 GUI 打开）再进入 Phase 1/2。
-4. **异构双通道 + 三级熔断**：L1 硬熔断（Exit Code 2，不可绕过）；L2 普通 IO 拼写差异软熔断（Exit Code 3，支持 `--resolve` 人工签字放行，避免 VLM 读 56 脚图误杀）；L3 警告（不阻断）。
+4. **异构双通道 + 三级熔断**：L1 硬熔断（Exit Code 2，禁止落盘，不支持 `--resolve` 放行）；L2 普通 IO 拼写差异软熔断（Exit Code 3，支持 `--resolve` 人工签字放行，避免 VLM 读 56 脚图误杀）；L3 警告（不阻断）。
 5. **规则落地诚实三档（绝不虚标）**：Tier 1（差分/线宽/Keepout/孔径）进原生 DRC；Tier 2（钢网/热过孔）几何落盘；Tier 3（去耦距离/Strapping）写元属性并由 `verify` 补充审计。
 6. **嘉立创盘中孔工艺感知**：6 层板免费树脂塞孔盘中孔；4 层收费、2 层不支持免费盘中孔且易漏锡（推荐 `0.30 mm` 孔避开小孔费，2/4 层板默认给出成本/漏锡警示并优先排布在钢网筋位）。
 7. **安全红线**：严禁在代码、测试或日志中硬编码或提交任何 API Key。
@@ -1060,3 +1060,75 @@
   2. **SVG 双列封装与冲突标注定位核实通过**：SOIC/HTSSOP/DFN 空顶底边无 `IndexError`；禁布区锚点经 `_esc()` 严格转义；右侧冲突红标钳位在 `viewBox` 内无溢出；`gap_highlight` 向内侧引出无遮挡；本体中央 `body-label-plate` 白底衬彻底解决 EPAD/钢网/过孔与文字重叠。
   3. **三张 offline 截图数值核对 100% 吻合真实数据**：`audit_report_esp32s3_success_offline.png`（57/57、0.18、0.60、0.22×0.82、Z 7.73/G 6.08、0 ERR、9 Unit）、`audit_report_stm32_dup_halt_offline.png`（48/48 红、规则引脚 FAIL、49 脚含 `<MISSING>`、6 Unit）、`audit_report_esp32s3_gap_halt_offline.png`（0.06mm < 0.10mm、Pin 1–2 红框向内引出、9 Unit）。
   4. **红线与门禁实跑全绿**：`benchmarks/results/` 与 `tests/conftest.py` 零修改；`python -m ruff check src tests scripts benchmarks` → **`All checks passed!`**；本机完整 `python -m pytest -q`（含全部 9 项真机 JLCEDA Pro CLI/DRC）→ **`290 passed, 0 failed, 0 skipped`（62.07s）**。按用户指示 commit 并 push 看板 UI 改版及 3 张 offline 截图（在线提取版截图待凭据补齐，演示视频待补，故不标 `ALL_DONE`）。
+- **B 方案阶段一 + 阶段二施工回报（2026-12-31 04:08，仅施工不自审，停 `WAITING_STRONG_REVIEW`，待独立终端审查）**：
+  1. **【改动文件清单（8 源码 + 5 测试，零修改 `benchmarks/results/` 与 `tests/conftest.py`）】**：
+     - 阶段一（轻量 B 语义拆分）：`src/pinseal/models/ir.py`（`has_exposed_pad=True` 允许 `epad_x/y=None`；`False` 仍禁 EPAD 字段）、`src/pinseal/ingest/extract_package.py`（Rule 4/7 要求有 EPAD 无数值填 `true+null+null`，禁 `false`/猜数）、`src/pinseal/verifier/cross_check.py`（新增 `V4_EPAD_DIMS_MISSING` L2 Exit 3，EPAD 尺寸缺失时豁免 EPAD 脚号 V2 误报 L1）、`src/pinseal/ingest/pdf_locator.py`（高矢量机械页阈值 `HIGH_VECTOR_DRAWINGS_MIN=1000` / `HIGH_VECTOR_MAX_TEXT_CHARS=1500` 识别 ESP32-S3 P77 等 `vector-only` 页且不误判 STM32 P171）、`src/pinseal/cli.py`（`INGEST_VECTOR_ONLY_PACKAGE_PAGES` INFO 标注 + L2 暂停留存 `chip_spec_ir.json`）、`src/pinseal/report/{html_builder,svg_render}.py`（L2 黄牌看板左栏/冲突明细/封装图均标注「EPAD 尺寸待人工补填」且不画假 EPAD，运行日志标注 `vector-only` 页码）。
+     - 阶段二（`--resolve` EPAD 补填闭环）：`src/pinseal/models/verification.py`（`AdjudicationItem` 扩展 `epad_x`/`epad_y`/`reviewer`/`source` 与 `EPAD_DIMS_SUBJECT`）、`src/pinseal/verifier/cross_check.py`（`validate_epad_adjudication` 强校验签字/来源/补填值缺一拒绝、`>0` 且不超封装本体、`ADJUDICATION_NON_L2_REJECTED` 拒绝非 L2 强行 `--resolve`）、`src/pinseal/cli.py`（`pending_review.json` 导出 EPAD 补填模板、`--resolve` 放行后全量重跑 `_solve_geometry` + `cross_check` V1–V5，任一校验失败仍熔断并清脏工程）、`src/pinseal/report/{html_builder,svg_render}.py`（看板封装参数、左栏、SVG 底部与运行日志明确标注「人工补填」及来源/签字）。
+     - 测试回归：`tests/test_models.py`、`tests/test_verifier.py`、`tests/test_pdf_locator.py`、`tests/test_end_to_end_cases.py`、`tests/test_cli_pipeline.py`（总计由 290 项增至 **325** 项，含 0/负数/超本体/缺签字/缺来源/非 L2 强行 resolve/重跑 V4 间隙撞线/真机 `format validate` 全套正反回归）。
+  2. **【`tmp/video_demo/` 录制素材离线全链路演练】**：已生成 `esp32s3_epad_null_ir.json`、`esp32s3_epad_resolve.json`、`README_COMMANDS.md`（含录制前预热 `lceda-pro` 真机校验步骤与隐私清屏指令）、`stm32g431_offline/`（Exit 0 + 真机 0 ERR）、`esp32s3_offline_success/`（Exit 0 + 真机 0 ERR）、`esp32s3_l2_pause/`（Exit 3 + 零脏工程）、`esp32s3_l2_resolved/`（Exit 0 + 3×3 钢网 + 真机 0 ERR + 「人工补填」看板）、`case04_fault01_dup/` 与 `case04_fault03_gap/`（Exit 2 + 零脏工程）。
+  3. **【全量自测门禁结果（2026-12-31 实跑）】**：
+     - `python -m ruff check src tests scripts benchmarks` → **`All checks passed!`**（`0 error`）；
+     - `LCEDA_PRO_EXE=C:\nonexistent\lceda.exe python -m pytest -q -rs` → **`315 passed, 10 skipped, 0 failed`**（`20.16s`）；
+     - 本机完整 `python -m pytest -q`（含全部 10 项真机 `lceda-pro` CLI/DRC）→ **`325 passed, 0 failed, 0 skipped`**（`71.69s`）；
+     - `.\cases\case04_fault_injection\run.ps1` → **`All Case 04 assertions PASSED!`**；
+     - `lceda-pro session list --json` → **`cli_non_closed=0`**（仅余用户桌面 GUI 窗口）；
+     - `git diff -- benchmarks/results/ tests/conftest.py` → **为空**；未 `git commit` / `push`，保持 `status = WAITING_STRONG_REVIEW`。
+- **独立审查打回项（P1#1–P3#9）全量整改回报（2026-12-31 04:33，停 `WAITING_STRONG_REVIEW`，待独立终端复审）**：
+  1. **P1#1 严格数值解析**：`src/pinseal/models/ir.py`（`DimensionRange`）与 `src/pinseal/models/verification.py`（`AdjudicationItem.epad_x/y`）改用 `StrictFloat | StrictInt`，JSON `true`/`false` 与字符串数字 `"4.0"` 在解析期即抛 `ValidationError`（CLI Exit `2` 零脏文件）；删除 `cross_check.py` 死代码 `isinstance(raw, bool)` 守卫。
+  2. **P1#2 唯一 EPAD 别名全程贯通**：`src/pinseal/verifier/cross_check.py`（`_check_v4` 在 L2 暂停与重跑两段均按 `_resolve_unique_epad_alias` 统一归一）+ `src/pinseal/cli.py`（`_run_verified_build` 入口统一调 `normalize_chip_pin_conventions`）；`EP` 别名经 L2→补填→Exit `0` 全程通过，`57+EP` / `EP+EPAD` 共存攻击仍 L1 Exit `2`。
+  3. **P1#3 IR 哈希绑定（零静默兼容）**：`src/pinseal/cli.py` 新增 `compute_chip_ir_sha256()` 写入 `pending_review.json` 顶层 `ir_sha256`；`--resolve` 加载强制校验，旧格式无哈希（数组或缺失 `ir_sha256` 对象）及篡改本体/删规则/改引脚名三向量全部触发 `ERROR IR_INTEGRITY_MISMATCH`（Exit `2` 清脏工程）；同步更新 `cases/case04_fault_injection/l2_adjudications.json` 绑定 Case 1 哈希。
+  4. **P2#4 签字与来源校验**：`src/pinseal/verifier/cross_check.py` 新增 `REVIEWER_MAX_LEN=40`、`SOURCE_MAX_LEN=200` 及 `_visible_chars()` 过滤零宽/控制/格式/占位字符，拒绝伪非空与超长。
+  5. **P2#5 `DimensionRange` 上界严格 `<`**：`validate_epad_adjudication()` 改为 `rx.max_mm >= body_x.max_mm` / `ry.max_mm >= body_y.max_mm` 判等拒绝。
+  6. **P2#6 顺序、原子批阻断与分步持久化**：`vlm_coarse` L1 判定前置到 `apply_adjudications()` 之前；`apply_adjudications()` 改为两阶段原子提交，混合提交任一项非法即整批阻断（`ADJUDICATION_BATCH_ABORTED`、禁止部分降级）；新增 `chip_spec_ir.meta.json` 旁车（绑定 `ir_sha256`）持久化分步 `manual_epad_fill` 审计元数据，最终看板/报告/JSON 均保留人工补填+签字+来源。
+  7. **P3#7 `is_epad_adjudication_item` 精确匹配**：仅当 `pin_or_field.strip() == "EPAD_DIMS"` 返回 `True`，携带 `epad_x/y` 但字段名不对直接拒绝。
+  8. **P3#8 在线提取上下文持久化 + 文档补齐**：旁车 `chip_spec_ir.meta.json` 同步保存 `ingest_metrics`（提取模型、`vector-only` 页码）与 `channel_b_mode`，`build-from-ir --resolve` 复用后看板如实保留在线模型与 `vector-only` 标注，绝不退化为“离线 IR”；`tmp/video_demo/README_COMMANDS.md` 补齐 Step 2a 离线 pause 命令。
+  9. **P3#9 `preview_symbol` 同步**：`cli.py` 改用 `resolved_chip.pin_table` 与 `resolved_chip.part_number` 渲染预览符号。
+  10. **门禁与 `tmp/video_demo/` 重新演练实测**：`ruff check` **`All checks passed!`**；`.\cases\case04_fault_injection\run.ps1` **`All Case 04 assertions PASSED!`**；无客户端仿真 `pytest` **`342 passed, 10 skipped, 0 failed`**；本机完整全量 `pytest` **`352 passed, 0 failed, 0 skipped`（68.05s）**；`session list` **`cli_non_closed=0`**；`tmp/video_demo/` 已按新代码重新演练并绑定 `ir_sha256`（`esp32s3_l2_pause` Exit 3 → `esp32s3_l2_resolved` / `stm32g431_offline` / `esp32s3_offline_success` 均 Exit 0 + 真机 `verify` PASS）；`git diff -- benchmarks/results/ tests/conftest.py` 为空；未 `commit`/`push`。
+- **复审打回项（P1 / P2 × 3 / P3）全量整改回报（2026-12-31 13:52，停 `WAITING_STRONG_REVIEW`，待独立终端三审）**：
+  1. **P1 旁车上下文双向缺陷（`src/pinseal/cli.py`）**：
+     - `pending_review.json` 顶层统一绑定 `ir_sha256` + `context`（`board_layers` / `channel_b_mode` / `channel_b_verified_pins` / `channel_b_total_pins` / `channel_b_coverage` / `channel_b_degraded` / `truth_table_sha256` / `sidecar_required`）+ `context_sha256`；旁车 `chip_spec_ir.meta.json` 双向校验全部字段，旁车缺失、模式漂移（如改 `offline_ir`）、覆盖结果不一致或仅拷 IR+pending 到他处一律 `ERROR IR_INTEGRITY_MISMATCH`（Exit `2` 清脏工程，禁止静默回退 `offline_ir`）；同步更新 `cases/case04_fault_injection/l2_adjudications.json` 绑定完整上下文。
+     - `deterministic_table` / `cross_model`（含 `ground_truth`）在线暂停落盘只读真值快照旁车 `chip_spec_ir.truth.json` 并纳入 `truth_table_sha256`；`build-from-ir --resolve` 省略 `--truth` 时经哈希校验无损恢复快照复验（不凭空追加 `V3_CHANNEL_B_DEGRADED`，覆盖率保持 `1.0`）；`single_channel_unverified` 仅补 EPAD 不签 `ACK_CHANNEL_B_DEGRADED` 维持 Exit `3`，签 ACK 后 Exit `0` 且保留 `channel_b_degraded=True` 与 `manual_epad_fill`。
+  2. **P2 `DimensionRange` 上界（`src/pinseal/verifier/cross_check.py`）**：`validate_epad_adjudication` 改为要求 `epad.max_mm < body.min_mm`（判等与 `7.05` 拒绝）；`_check_v4` 同步校验 `epad_x.max_mm < limit_x` 与 `epad_y.max_mm < limit_y`（QFN/DFN `6.5` 向量拒绝）。
+  3. **P2 不可见字符与控制符（`src/pinseal/verifier/cross_check.py`）**：`_visible_chars()` 新增排除 Unicode `Mn` / `Me` 类；新增 `_has_control_chars()` 在 `.strip()` 前拦截 `reviewer`/`source` 任一位置出现的 `Cc` 控制符（含 NUL/换行/回车/制表符）；`\u034f`、`\ufe0e\ufe0f`、`\u17b4\u17b5`、`"A\u0000\nB"` 四向量全部拒绝，并补正常中英文签字与来源正向测试。
+  4. **P2 `--layers` 默认值与先哈希后覆写（`src/pinseal/cli.py` + `src/pinseal/report/html_builder.py`）**：`build-from-ir --layers` 改为 `int | None = None`，缺省沿用 IR 自身 `thermal_via_rule.board_layers`（无热过孔配置时默认 4）；`raw_ir_sha256` 在任何 `--layers`/`--density` 覆写前对原始规范化 IR 计算；Step 2a `--layers 2` 暂停后 Step 2b 省略 `--layers` 正常续跑 Exit `0`；显式传入与暂停绑定不同的 `--layers` 时明确拒绝为专用错误码 `RESOLVE_LAYERS_MISMATCH`（Exit `2` 清脏、看板左栏标红「续跑参数 | FAIL」，绝不误报 `IR_INTEGRITY_MISMATCH` 篡改），行为已写入 `tmp/video_demo/README_COMMANDS.md`。
+  5. **P3 文档与录制素材（`tmp/video_demo/`）**：`tmp/video_demo/README_COMMANDS.md` Step 2a 在线/离线预期结果彻底拆分（离线明确不承诺 `meta.json` / `truth.json` 与 `vector-only` 标注）并写入 `--layers` 冲突拒绝规则；全套 `tmp/video_demo/` 离线素材按新代码重新演练生成（`esp32s3_l2_pause` Exit `3` 无 `meta.json` → `esp32s3_l2_resolved` 省略 `--layers` 继承 2L Exit `0` + 真机 `format validate` 0 ERR + `verify` PASS；`stm32g431_offline` / `esp32s3_offline_success` 均 Exit `0` + 真机 0 ERR；`case04_fault01_dup` / `case04_fault03_gap` Exit `2` 零脏工程）。
+  6. **全量门禁实测（2026-12-31 13:52 实跑）**：
+     - `python -m ruff check src tests scripts benchmarks` → **`All checks passed!`**（`0 error`）；
+     - `.\cases\case04_fault_injection\run.ps1` → **`All Case 04 assertions PASSED!`**；
+     - 无客户端仿真 `LCEDA_PRO_EXE=C:\nonexistent\lceda.exe python -m pytest -q -rs` → **`360 passed, 10 skipped, 0 failed`**（`21.63s`）；
+     - 本机完整 `python -m pytest -q`（含全部 10 项真机 `lceda-pro` CLI/DRC）→ **`370 passed, 0 failed, 0 skipped`**（`64.83s`）；
+     - `lceda-pro session list --json` → **`rc=0, total=3, cli_non_closed=0`**（仅余 1 个用户桌面 GUI 窗口）；
+     - `git diff -- benchmarks/results/ tests/conftest.py` → **为空**；未 `git commit` / `push`，保持 `status = WAITING_STRONG_REVIEW`。
+- **三审打回项（P1-1 / P1-2 / 上下文锚点嵌入 IR + P1-3 / P2-1 / P3-1 / 威胁模型收敛）全量整改回报（2026-12-31 14:38，停 `WAITING_STRONG_REVIEW`，待独立终端复核）**：
+  1. **P1-1 无 `--resolve` 旁车完整性强校验（`src/pinseal/cli.py`）**：抽离统一 `_verify_sidecar_self_and_context()`，无 `--resolve` 路径只要同目录存在 `.meta.json` 即强制校验 `ir_sha256`、`context_sha256`、`channel_b_mode`、`ingest_metrics_sha256`、`manual_epad_fill_sha256` 及与 IR 内嵌 `audit_context` 的一致性；任一失败立即 `ERROR IR_INTEGRITY_MISMATCH`（Exit `2` 清脏）且绝不采信损坏旁车的 `ingest_metrics`（防伪造模型名污染 JSON/看板）。
+  2. **P1-2 `board_layers` 核对 + 零有效命中拒绝（`src/pinseal/cli.py` + `src/pinseal/report/html_builder.py`）**：`--resolve` 时无论是否传入 `--layers`，强制核对 `bound_ctx.board_layers == IR.rules.thermal_via_rule.board_layers`，不符立即 `IR_INTEGRITY_MISMATCH` Exit `2` 清脏；`--resolve` 零有效命中（空 `adjudications: []` 或全 `UNUSED` / 无待裁决项）以 `ERROR ADJUDICATION_NO_EFFECTIVE_MATCH` Exit `2` 清脏拒绝（看板左栏标红「裁决门禁 | FAIL」），绝不静默 Exit `0`。
+  3. **上下文锚点嵌入 IR + P1-3 单文件篡改拦截（`src/pinseal/models/ir.py` + `src/pinseal/models/__init__.py` + `src/pinseal/cli.py`）**：新增 `AuditContextIR` / `IngestMetricsAudit` / `ManualEpadFillAudit` 嵌入 `ChipSpecIR.audit_context`（缺省 `None` 兼容既有离线 IR）；L2 暂停与落盘写出 `chip_spec_ir.json` 时自动嵌入审计上下文锚点（板层、`channel_b_mode`、覆盖率、`truth_table_sha256`、`ingest_summary`、`manual_epad_fill`）；`pending_review.json`、`.meta.json` 与 `IR.audit_context` 三方逐项核对，不引入同机可读密钥/伪 HMAC；单文件删旁车（向量 A）、只改 `pending_review.json` 并重算 `context_sha256`（向量 B，含删旁车组合）、只改旁车并重算旁车哈希（向量 C）三类单文件篡改全部 Exit `2` 清脏拦截。
+  4. **P2-1 `ingest_metrics` 与 `manual_epad_fill` 纳入上下文哈希（`src/pinseal/cli.py`）**：`ResolveContext` 新增 `ingest_metrics_sha256`（覆盖模型名、`vector-only`/定位页码、`llm_calls`、Token 统计，排除非确定性墙钟 `elapsed_ms`）与 `manual_epad_fill_sha256`（覆盖补填尺寸、签字人、来源、备注）并统一并入 `context_sha256`；伪造模型名或签字人一律 `IR_INTEGRITY_MISMATCH` Exit `2` 清脏且零泄露。
+  5. **P3-1 `case04` 板层口径统一（`cases/case04_fault_injection/{run.ps1,run.sh,l2_adjudications.json}` + `tests/test_end_to_end_cases.py`）**：Step 4a 与 Step 4b 统一使用 `--layers 2`（Step 4a 导出 `context_sha256` 与 `l2_adjudications.json` 逐字节一致）。
+  6. **威胁模型书面收敛与清除绝对表述（`README.md`、`ACCEPTANCE.md`、`skill/SKILL.md`、`src/pinseal/models/verification.py`、`src/pinseal/verifier/cross_check.py`）**：`README.md` 与 `ACCEPTANCE.md` 写明哈希绑定防误改、跨文件漂移与单文件篡改，不承诺对抗拥有本机全盘写权限的本地伪造，最终审计锚点为 Git 提交历史。（*四审勘误：三审时仅检索了代码与 `README`/`ACCEPTANCE`/`SKILL`，漏检 `PinSeal-全流程开发与分阶段验收方案.md` 与 `PROJECT_STATE.md`，原“全仓正则检索 0 命中”回报不实；已在四审整改中全仓补清并实跑全仓正则复检 0 命中。*）
+  7. **门禁与 `tmp/video_demo/` 重新演练实测（2026-12-31 14:38 实跑）**：
+     - `python -m ruff check src tests scripts benchmarks` → **`All checks passed!`**（`0 error`）；
+     - `.\cases\case04_fault_injection\run.ps1` → **`All Case 04 assertions PASSED!`**；
+     - 无客户端仿真 `LCEDA_PRO_EXE=C:\nonexistent\lceda.exe python -m pytest -q -rs` → **`364 passed, 10 skipped, 0 failed`**；
+     - 本机完整 `python -m pytest -q`（含全部 10 项真机 `lceda-pro` CLI/DRC）→ **`374 passed, 0 failed, 0 skipped`**（`154.58s`）；
+     - `tmp/video_demo/` 全部按新代码重新演练（`esp32s3_l2_pause` 含内嵌 `audit_context`、`esp32s3_l2_resolved` / `stm32g431_offline` / `esp32s3_offline_success` 真机 `--validate` 0 ERR + `verify` PASS）；
+     - `lceda-pro session list --json` → **`rc=0, total=1, cli_non_closed=0`**；
+     - `git diff -- benchmarks/results/ tests/conftest.py` → **为空**；未 `git commit` / `push`，保持 `status = WAITING_STRONG_REVIEW`。
+- **四审打回两项定点整改回报（2026-12-31 23:02，范围严格限定两项，停 `WAITING_STRONG_REVIEW`，待独立终端复核）**：
+  1. **伪造旁车拦截（`src/pinseal/cli.py::_verify_sidecar_self_and_context` + `tests/test_cli_pipeline.py`）**：只要 `.meta.json` 存在，必须同时满足 `sc_ctx.sidecar_required is True`、与 `_should_write_sidecar(...)` 判定一致、且 IR 存在内嵌 `audit_context` 并与旁车逐项匹配；任一不符立即 `ERROR IR_INTEGRITY_MISMATCH` Exit `2` 清脏，旁车内容零泄露到 CLI JSON / `audit_report.html` / `verification_report.json` / 输出 IR。新增 3 项四审回归测试（离线 IR `audit_context=None` + 伪造旁车 `sidecar_required=false` 与 `true` 两变体按公开算法自算哈希无 `--resolve`，以及带离线 `audit_context` IR + 伪造 `sidecar_required=true` 与 `_should_write_sidecar=False` 矛盾变体，全部 Exit `2` 清脏且零泄露）。
+  2. **清除全仓绝对表述并修正不实回报（`PinSeal-全流程开发与分阶段验收方案.md:162,:494`、`PROJECT_STATE.md:41` 及三审第 6 条勘误）**：三处历史绝对表述已统一修订为与威胁模型一致的“禁止落盘 / 不支持 `--resolve` 放行”，并勘误三审回报中“全仓正则检索 0 命中”的不实宣称；全仓正则扫描（排除 `.git/`、`tmp/` 与缓存目录）复检 **`230` 文件 `0` 命中**。
+  3. **门禁实跑结果（2026-12-31 23:02）**：
+     - `python -m ruff check src tests scripts benchmarks` → **`All checks passed!`**（`0 error`）；
+     - `.\cases\case04_fault_injection\run.ps1` → **`All Case 04 assertions PASSED!`**；
+     - 无客户端仿真 `LCEDA_PRO_EXE=C:\nonexistent\lceda.exe python -m pytest -q -rs` → **`367 passed, 10 skipped, 0 failed`**；
+     - 本机完整 `python -m pytest -q`（含全部 10 项真机 `lceda-pro` CLI/DRC）→ **`377 passed, 0 failed, 0 skipped`**（`220.30s`）；
+     - `lceda-pro session list --json` → **`rc=0, total=3, cli_non_closed=0`**；
+     - `git diff -- benchmarks/results/ tests/conftest.py` → **为空**；未 `git commit` / `push`，保持 `status = WAITING_STRONG_REVIEW`。
+- **独立终端四审终检与提交收口（2027-01-01 13:48，作者批准提交推送，下一步为演示视频，暂不标 `ALL_DONE`）**：
+  1. **四审两项打回独立实测通过**：
+     - **伪造旁车拦截**：基于未修改 `cases/case01_stm32g431_lqfp48/spec_ir.json`（`audit_context=None`）自算公开算法全套合法哈希，分别构造 `sidecar_required=false` 与 `sidecar_required=true` 两变体伪造旁车（含 `FORGED_MODEL_999` / `FORGED_BOSS_999`）并预埋脏 `.eprj3`/`.esch2`/`.epcb2`/`rules_manifest.json`，无 `--resolve` 执行 `build-from-ir` → 两变体均 **Exit `2` + `IR_INTEGRITY_MISMATCH`**、脏文件全清、stdout/stderr/`verification_report.json`/`audit_report.html`/输出 IR 中 `FORGED` **零泄露**。
+     - **绝对表述清除**：全仓（排除 `.git/`、`tmp/` 与缓存）执行四审绝对化表述正则扫描 → **`230` 文件 `0` 命中**，与施工回报一致；`PinSeal-全流程开发与分阶段验收方案.md` L162/L494 与 `PROJECT_STATE.md` L41 核对均已改为“禁止落盘 / 不支持 `--resolve` 放行”。
+  2. **门禁抽查与冷启动复测说明**：
+     - `python -m ruff check src tests scripts benchmarks` → **`All checks passed!`**；`.\cases\case04_fault_injection\run.ps1` → **`All Case 04 assertions PASSED!`**；`git diff -- benchmarks/results/ tests/conftest.py` → **为空**；离线 ESP32-S3 L2 暂停（Exit `3`）→ `--resolve` 补填 `4.0×4.0`（Exit `0`）正向抽测通过；`lceda-pro session list --json` → **`non_closed=0`**。
+     - **全量 `pytest`（377 项）**：首轮在 JLCEDA Pro 零会话冷启动状态下跑出 `376 passed, 1 failed`（`tests/test_lceda_cli_validate.py::TestRealCli::test_headless_drc_case2_rules_readback` 遇 `openDocument` 60s `REQUEST_TIMEOUT`）；随即单跑该用例复测 **`1 passed in 41.64s`**，确认为冷启动偶发超时而非代码回归，377 项测试全部通过。
+  3. **收口动作**：完成 22 个改动文件提交前敏感信息扫描（密钥/个人路径/邮箱明文 0 泄露）后提交并推送至 `origin/main`；下一步为演示视频录制与交付。

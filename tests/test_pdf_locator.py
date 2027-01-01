@@ -307,6 +307,73 @@ class TestPdfLocator:
         pkg_nums = [p.page_number for p in loc.package_pages]
         assert {62, 63, 64}.issubset(set(pkg_nums))
 
+    def test_high_vector_package_page_with_prose_detected_as_vector_only(self, tmp_path):
+        """阶段一 B 方案：含 800+ 说明文字但无数值表且图元 >=1000 的矢量机械页须标 vector-only。"""
+        pdf = tmp_path / "esp32_like_vector.pdf"
+        doc = fitz.open()
+        p1 = doc.new_page()
+        p1.insert_text((40, 50), "Overview of wireless MCU.", fontsize=10)
+        p2 = doc.new_page()
+        prose = (
+            "7 Packaging\n"
+            "• For information about tape, reel, and product marking, refer to packaging info.\n"
+            "• The pins of the chip are numbered in anti-clockwise order starting from Pin 1.\n"
+            "• The recommended land pattern source file (asc) is available for download.\n"
+            "• All chip variants have identical land pattern except bigger EPAD in Figure 7-2.\n"
+            "Figure 7-1. QFN56 (7x7 mm) Package\n"
+        ) + ("Packaging mechanical outline notes without numeric dimensions. " * 8)
+        assert 700 <= len(prose) <= 1300
+        p2.insert_text((40, 40), prose, fontsize=9)
+        for k in range(1050):
+            shape = p2.new_shape()
+            x = 40 + (k % 50) * 8
+            y = 260 + (k // 50) * 8
+            shape.draw_rect(fitz.Rect(x, y, x + 5, y + 5))
+            shape.finish(color=(0, 0, 0), width=0.4)
+            shape.commit()
+        doc.save(pdf)
+        doc.close()
+
+        loc = locate_datasheet_pages(pdf, package_hint="QFN-56")
+        assert 2 in loc.summary()["vector_only_package_pages"]
+        p2_obj = next(p for p in loc.package_pages if p.page_number == 2)
+        assert p2_obj.is_vector_or_image_only is True
+
+    @pytest.mark.skipif(
+        not Path("tmp/datasheets/esp32-s3_datasheet_en.pdf").is_file(),
+        reason="需要本机真实 Espressif esp32-s3_datasheet_en.pdf",
+    )
+    def test_real_esp32s3_p77_detected_as_vector_only(self):
+        """真实 ESP32-S3 手册：P77（875 字符 + 37455 矢量图元）须被识别为 vector-only 机械页。"""
+        loc = locate_datasheet_pages(
+            Path("tmp/datasheets/esp32-s3_datasheet_en.pdf"),
+            package_hint="QFN-56",
+        )
+        vec_nums = loc.summary()["vector_only_package_pages"]
+        assert 77 in vec_nums, f"ESP32-S3 P77 未识别为 vector-only: {vec_nums}"
+        assert 77 in [p.page_number for p in loc.package_pages]
+
+    @pytest.mark.skipif(
+        not Path("tmp/datasheets/stm32g431cb.pdf").is_file(),
+        reason="需要本机真实 ST stm32g431cb.pdf",
+    )
+    def test_real_stm32_p171_numeric_table_not_vector_only(self):
+        """真实 STM32G431 手册：P171（纯文本 Table 92 机械表）不得误判为 vector-only。"""
+        loc = locate_datasheet_pages(
+            Path("tmp/datasheets/stm32g431cb.pdf"),
+            package_hint="LQFP-48",
+        )
+        assert 171 not in loc.summary()["vector_only_package_pages"]
+
+    def test_extract_package_prompt_forbids_false_or_guessing_for_missing_epad(self):
+        """阶段一 B 方案：extract_package 提示词 Rule 4/7 明确要求有 EPAD 无尺寸填 true+null，严禁 false 或猜数。"""
+        from pinseal.ingest.extract_package import _PACKAGE_SYSTEM_PROMPT
+
+        assert "has_exposed_pad=true" in _PACKAGE_SYSTEM_PROMPT
+        assert "epad_x=null" in _PACKAGE_SYSTEM_PROMPT
+        assert "epad_y=null" in _PACKAGE_SYSTEM_PROMPT
+        assert "NEVER set has_exposed_pad=false" in _PACKAGE_SYSTEM_PROMPT
+
 
 # ---------------------------------------------------------------- 确定性表格解析测试
 

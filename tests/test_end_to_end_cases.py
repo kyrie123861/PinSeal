@@ -493,7 +493,8 @@ class TestPublicCasesOffline:
 
         out_l2 = tmp_path / "l2_pause"
         r_pause = runner.invoke(app, [
-            "build-from-ir", "--ir", str(base_ir), "--truth", str(truth_file), "--out", str(out_l2),
+            "build-from-ir", "--ir", str(base_ir), "--truth", str(truth_file),
+            "--out", str(out_l2), "--layers", "2",
         ])
         assert r_pause.exit_code == l2["initial_exit_code"] == 3, r_pause.output
         assert _dirty_eda_files(out_l2) == []
@@ -531,6 +532,59 @@ class TestPublicCasesOffline:
         html_text = html_path.read_text(encoding="utf-8")
         _assert_zero_external_links(html_text)
         assert 'id="halt-alert"' in html_text and "badge-HARD_HALTED" in html_text
+
+    def test_epad_missing_dims_l2_yellow_report_no_fake_epad_and_vector_note(self, tmp_path: Path):
+        """阶段一 B 方案：has_exposed_pad=True 且尺寸 None → L2 黄牌看板、明确写待人工补填、不画假 EPAD、标注 vector-only。"""
+        from pinseal.models import ChipSpecIR
+        from pinseal.report import render_audit_report_html
+        from pinseal.solvers.ipc7351 import solve_footprint
+        from pinseal.verifier.cross_check import cross_check
+
+        raw = json.loads((CASES_DIR / "case02_esp32s3_qfn56" / "spec_ir.json").read_text(encoding="utf-8"))
+        raw["package"]["epad_x"] = None
+        raw["package"]["epad_y"] = None
+        ir_path = tmp_path / "esp32_epad_null.json"
+        ir_path.write_text(json.dumps(raw, ensure_ascii=False, indent=2), encoding="utf-8")
+
+        out = tmp_path / "l2_epad_null"
+        res = runner.invoke(
+            app,
+            [
+                "build-from-ir", "--ir", str(ir_path),
+                "--truth", str(CASES_DIR / "case02_esp32s3_qfn56" / "ground_truth_pins.json"),
+                "--out", str(out), "--layers", "2",
+            ],
+        )
+        assert res.exit_code == 3, res.output
+        data = json.loads(res.output)
+        assert data["status"] == "REVIEW_REQUIRED"
+        assert _dirty_eda_files(out) == []
+        html_text = Path(data["audit_report"]).read_text(encoding="utf-8")
+        _assert_zero_external_links(html_text)
+        assert 'data-state="REVIEW_REQUIRED"' in html_text
+        assert "EXIT 3 · REVIEW" in html_text
+        assert "EPAD 尺寸待人工补填" in html_text
+        assert "V4_EPAD_DIMS_MISSING" in html_text
+        assert 'class="check-row st-review"' in html_text
+        assert "待人工补填" in html_text
+        # 绝不画假 EPAD 焊盘矩形（#e4e7ea 为 EPAD_GRAY，57 号焊盘不得出现）
+        assert 'data-pad="57"' not in html_text
+        assert 'fill="#e4e7ea"' not in html_text
+
+        # 带 ingest_metrics.located.vector_only_package_pages=[77, 78] 时看板显式标注 vector-only 页码
+        chip = ChipSpecIR.model_validate(raw)
+        fp = solve_footprint(chip.package)
+        rep = cross_check(chip, footprint=fp)
+        html_vec = render_audit_report_html(
+            chip, rep, footprint=fp,
+            ingest_metrics={
+                "models": ["deepseek-v4.1-flash-1214-cheap"],
+                "located": {"vector_only_package_pages": [77, 78]},
+            },
+        )
+        assert "vector-only" in html_vec and "p.77, 78" in html_vec
+        assert "EPAD 尺寸待人工补填" in html_vec
+        assert 'data-pad="57"' not in html_vec
 
     def test_redundant_gitkeep_files_removed(self):
         """回归（Item 4②）：已有真实文件的目录不得残留冗余 .gitkeep。"""

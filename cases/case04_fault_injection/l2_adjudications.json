@@ -1,4 +1,18 @@
 {
+  "ir_sha256": "b4880ed4035071c8a31f1adace9ddf2d28ef4b1a0dd2829ede5fec90a937afc3",
+  "context": {
+    "board_layers": 2,
+    "channel_b_mode": "offline_ir",
+    "channel_b_verified_pins": null,
+    "channel_b_total_pins": null,
+    "channel_b_coverage": null,
+    "channel_b_degraded": false,
+    "truth_table_sha256": "adcf997b8227084e150bd96bdf911931f3a4d3c0ae82d4a9da5fd265145fd32e",
+    "sidecar_required": false,
+    "ingest_metrics_sha256": null,
+    "manual_epad_fill_sha256": null
+  },
+  "context_sha256": "6f85396d1f4facd7fa9e940b6ffcf6fc5d43af4476d12ff23c3b7e90b3200c46",
   "adjudications": [
     {
       "pin_or_field": "8",
