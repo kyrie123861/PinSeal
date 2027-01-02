@@ -11,16 +11,62 @@
 |---|---|
 | **便携交付目录** | `D:\Projects\HardwareAgent\desktop\release\PinSeal\` |
 | **主程序路径** | `D:\Projects\HardwareAgent\desktop\release\PinSeal\pinseal-workbench.exe` |
-| **主程序大小** | `4,625,408` bytes（4.41 MB） |
-| **主程序修改时间** | `2027-01-02 16:11:13` |
-| **主程序 SHA-256** | `86F102A364D901D343AFE431608056ED86730FECDEF9ED13BC83F9523E5378B1` |
-| **内置 Sidecar** | `D:\Projects\HardwareAgent\desktop\release\PinSeal\resources\sidecar\pinseal-sidecar\pinseal-sidecar.exe`（`16,255,268` bytes，修改时间 `2027-01-02 18:53:59`，SHA-256 `C4AC31A75E780BAD2B90CE106D669F498304FF935DE00171FAABF1D31910E0D1`） |
-| **便携包总大小** | `286,107,029` bytes（`272.85 MB`，含 `--design-guide` 终审尾项修复 sidecar 同步） |
+| **主程序大小** | `4,712,960` bytes（4.49 MB，已嵌入生产 `dist` 前端资产，含强审剩余三项修复） |
+| **主程序修改时间** | `2027-01-02 21:38:40` |
+| **主程序 SHA-256** | `1834FB79BFFE481C66D885E4B1A014FF5CAF64A8A610B7930B645A5FE54AF5B7` |
+| **内置 Sidecar** | `D:\Projects\HardwareAgent\desktop\release\PinSeal\resources\sidecar\pinseal-sidecar\pinseal-sidecar.exe`（`16,258,388` bytes，修改时间 `2027-01-02 21:37:40`，SHA-256 `4762DEFF552BC65D6818110A7DB74572A74F6258DEF4CAC71F11C9814EA45389`） |
+| **便携包总大小** | `286,198,748` bytes（`272.94 MB`，含强审剩余三项修复 + P0 矢量页防记忆填充 + 独立设置页） |
 | **运行依赖** | 无需安装 Python（依赖系统 WebView2 Runtime）；真机校验自动探测本机 `lceda-pro.exe`（实测 `JLCEDA 4.1.148.7025a4ca`） |
 
 ---
 
-## 二、本轮强审整改逐项落实
+## 二、本轮强审剩余三项修复
+
+1. **`vlm_coarse` 引脚计数口径**：
+   - [cli.py](file:///D:/Projects/HardwareAgent/src/pinseal/cli.py)：分开比对外围脚数与含 EPAD 总脚数，`56 外围 + EPAD = 57` 不判 `V1_PIN_COUNT_MISMATCH`。
+   - [html_builder.py](file:///D:/Projects/HardwareAgent/src/pinseal/report/html_builder.py)：冲突表从 `issue.message` 解析真实双方值（如 `57` vs `52`），禁错显 `57 vs 57`。
+   - 回归测试：`test_vlm_coarse_56_peripheral_plus_epad_57_no_conflict_and_conflict_table_real_values`。
+2. **STM32 两行合并表头**：
+   - [extract_pins.py](file:///D:/Projects/HardwareAgent/src/pinseal/ingest/extract_pins.py)：新增 `_merge_header_rows`，遇 ST 两行合并表头时先查第二行封装子表头按目标封装选列（如 `LQFP48` 第 3 列），再结合第一行定引脚名/复用列；未匹配时仍禁盲抓首列与纯文本回退。
+   - 回归测试：`test_two_row_merged_header_selects_lqfp48_col3`。
+3. **打开 `.eprj3` 正确语法与实机验证**：
+   - [commands.rs](file:///D:/Projects/HardwareAgent/desktop/src-tauri/src/commands.rs)：改为 `lceda-pro.exe open --path <abs> --no-headless --mode offline`（exe 二进制已扫描确认 `--no-headless` 命中 `1`、`localhost:1420` 命中 `0`）。
+   - 实机验证：`lceda-pro.exe open --path D:\Projects\HardwareAgent\tmp\desktop_runs\ESP32-S3_20270102_133940\ESP32-S3.eprj3 --no-headless --mode offline` → `ExitCode: 0`，返回 `{"ok":true,"value":{"headless":false,"mode":"OFFLINE","durationMs":558,...}}`。
+
+---
+
+## 三、此前全功能测试整改 + 独立设置页 + P0 生产构建
+
+- **P0 矢量页尺寸防记忆填充**：
+  - [vlm_extract.py](file:///D:/Projects/HardwareAgent/src/pinseal/ingest/vlm_extract.py)：`detect_missing_package_fields` 新增 `force_vlm_verify: bool = False`，开启且存在矢量页时强制将 `lead_width`/`lead_length`/`epad_x`/`epad_y` 加入待对账列表（无矢量页仍零触发）。
+  - [ingest/__init__.py](file:///D:/Projects/HardwareAgent/src/pinseal/ingest/__init__.py) & [cli.py](file:///D:/Projects/HardwareAgent/src/pinseal/cli.py)：`--use-vlm` 时传入 `force_vlm_vector_check=True`，清掉文本通道未经证实的 EPAD 内存值，必须经 VLM+OCR 三方对账一致（`source="vlm+ocr"`）才可落盘，否则降 L2，禁止凭记忆直通绿屏。
+  - 新增回归测试：`test_detect_missing_forces_epad_and_lead_when_use_vlm`、`test_vector_page_text_filled_4mm_triggers_reconcile_and_blocks_memory_green`。
+- **P1 四项**：
+  - **STM32 多封装合表**：[extract_pins.py](file:///D:/Projects/HardwareAgent/src/pinseal/ingest/extract_pins.py) 遇到显式多封装表头但未命中目标封装列时，清掉 `last_cols` 并跳过纯文本行正则回退，绝不盲抓首列误红；新增回归测试 `test_multi_package_unmatched_skips_text_fallback`。
+  - **401 停留建库台**：[App.tsx](file:///D:/Projects/HardwareAgent/desktop/src/App.tsx) 识别 401/403/鉴权失败后停留在建库台展示错误，不跳转红屏审查看板。
+  - **打开 `.eprj3` 传离线参数**：[commands.rs](file:///D:/Projects/HardwareAgent/desktop/src-tauri/src/commands.rs) 自动探测 `lceda-pro.exe` 并以 `--mode offline <path>` 打开本地工程（未探测到则回退 `cmd /C start`）。
+  - **切页签保留建库台表单状态**：[App.tsx](file:///D:/Projects/HardwareAgent/desktop/src/App.tsx) 保持 `WorkbenchView` 常驻挂载，切换页签仅隐藏显示不重置表单。
+- **小项四项**：
+  - [audit_report.html.j2](file:///D:/Projects/HardwareAgent/src/pinseal/report/templates/audit_report.html.j2)：冲突表列宽优化；Tier 2 几何实体参数可读化（覆盖率/面积比/宽高比/单格尺寸/`盘中孔`，不再倾倒裸 Python dict），已补回归测试 `test_tier2_geometry_readable_in_audit_report`。
+  - [HistoryView.tsx](file:///D:/Projects/HardwareAgent/desktop/src/components/HistoryView.tsx)：历史删除增加行内二次确认（`确认删除` / `取消`）。
+  - [WorkbenchView.tsx](file:///D:/Projects/HardwareAgent/desktop/src/components/WorkbenchView.tsx)：拖放/选择新 PDF 或 IR JSON 时直接按文件名更新芯片型号与封装，不再受已有文本阻挡。
+- **独立「设置」页 & P0 生产构建**：
+  - 左侧导航新增「系统 / 设置」，模型凭据/默认输出目录/Windows DPAPI 说明全部移入 [SettingsView.tsx](file:///D:/Projects/HardwareAgent/desktop/src/components/SettingsView.tsx)，建库台仅保留状态徽章 +「前往设置 →」。
+  - `tauri.conf.json` 移除 `devUrl` 与 `beforeDevCommand`，携 `--remap-path-prefix` 执行 `tauri build --no-bundle`。
+- **二进制字符串扫描实测**：
+  - `localhost:1420` = **`0`**、`127.0.0.1:1420` = **`0`**、`http://localhost` = **`0`**（ASCII & UTF-16LE）
+  - 嵌入前端资产：`/assets/index-_9Dvk0ra.js`、`/assets/index-CrHYY0Hb.css` 均已打入 exe
+  - 个人路径：`C:\Users\` = **`0`**、`C:/Users/` = **`0`**、`HardwareAgent` = **`0`**（`omen` 13 处均为英文/JS 子串）
+- **干净目录冷启动五界面验收**（`tmp\clean_coldstart_test\PinSeal\`，无 Vite/Node/1420 监听，进程零 TCP 连接）：
+  - [01_workbench.png](file:///D:/Projects/HardwareAgent/tmp/settings_coldstart_evidence/01_workbench.png)：建库台（仅留状态徽章 +「前往设置 →」入口）
+  - [02_audit.png](file:///D:/Projects/HardwareAgent/tmp/settings_coldstart_evidence/02_audit.png)：审查看板空态正常
+  - [03_resolve.png](file:///D:/Projects/HardwareAgent/tmp/settings_coldstart_evidence/03_resolve.png)：黄屏裁决空态正常
+  - [04_history.png](file:///D:/Projects/HardwareAgent/tmp/settings_coldstart_evidence/04_history.png)：历史记录空态正常（`全部 (0)`）
+  - [05_settings.png](file:///D:/Projects/HardwareAgent/tmp/settings_coldstart_evidence/05_settings.png)：独立设置页（双通道凭据 + 默认输出目录 + Windows DPAPI 说明，分区排版留白）
+
+---
+
+## 三、此前强审整改逐项落实
 
 ### P0-1：路径脱敏破坏修复
 - [redact.rs](file:///D:/Projects/HardwareAgent/desktop/src-tauri/src/redact.rs) 拆分为：
@@ -75,7 +121,7 @@
 
 ## 四、内核回归门禁
 
-- `python -m pytest`（宿主机全量，含真实 `JLCEDA 4.1.148.7025a4ca` 与新增 19 项设计指南/终审回归测试）→ **`444 passed, 0 failed`**
+- `python -m pytest`（宿主机全量，含真实 `JLCEDA 4.1.148.7025a4ca` 与新增回归测试）→ **`450 passed, 0 failed`**
 - `python -m ruff check src tests` → **`All checks passed!`**
 - `pnpm --dir desktop exec tsc --noEmit` → **`0 errors`**
 - `git diff --name-only -- benchmarks/results/ tests/conftest.py skill/` → **空**（基线红线文件零改动；`src/` 含本轮设计指南挂载与复审整改改动）

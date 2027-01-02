@@ -236,14 +236,20 @@ def run_vector_vlm_ocr_fallback(
     evidence_dir: Path | None = None,
     ocr_runner: Callable[[list[RenderedPageImage]], OcrResult] | None = None,
     dpi: int = DEFAULT_VECTOR_RENDER_DPI,
+    force_unverified_vector: bool = False,
 ) -> tuple[ReconcileResult, list[LLMCallMetrics]]:
     """矢量页缺失关键尺寸时触发 VLM + 本地 OCR 双路独立提取与三方对账。
 
-    触发条件（红线 #6）：
-    - 仅当 ``vector_pages`` 非空 **且** ``detect_missing_package_fields(...)`` 非空时才渲染与调用；
+    触发条件（红线 #6 + P0 防记忆填充）：
+    - 当 ``vector_pages`` 非空 **且** ``detect_missing_package_fields(...)`` 非空时触发；
+    - ``force_unverified_vector=True``（``--use-vlm`` 且存在矢量机械页）时，
+      文本通道给出的 EPAD/引脚尺寸一律视为未证并清掉 EPAD 内存值，
+      必须经 VLM+OCR 三方对账通过才可落盘，否则降 L2，禁止凭记忆直通绿屏；
     - STM32 等文本页完整的器件直接返回 ``not_triggered``，零渲染、零 VLM/OCR 调用。
     """
-    missing_fields = detect_missing_package_fields(package_ir, vector_pages)
+    missing_fields = detect_missing_package_fields(
+        package_ir, vector_pages, force_vlm_verify=force_unverified_vector,
+    )
     if not missing_fields or not vector_pages:
         rec = reconcile_vlm_ocr_geometry(
             package_ir,
@@ -257,6 +263,18 @@ def run_vector_vlm_ocr_fallback(
             part_number=chip_name,
         )
         return rec, []
+
+    # P0 防记忆填充：矢量页 + --use-vlm 下，清除文本通道未经证实的 EPAD 尺寸，
+    # 确保若 VLM/OCR 对账失败或未启用，绝不会带着文本记忆值直通绿屏。
+    working_pkg = package_ir
+    if force_unverified_vector and package_ir.has_exposed_pad:
+        clear_updates: dict = {}
+        if "epad_x" in missing_fields:
+            clear_updates["epad_x"] = None
+        if "epad_y" in missing_fields:
+            clear_updates["epad_y"] = None
+        if clear_updates:
+            working_pkg = package_ir.model_copy(update=clear_updates)
 
     run_ocr = ocr_runner or run_local_ocr
     # P1-1：仅当存在 VLM 可读（fillable）的缺失字段时才调用 VLM；
@@ -296,7 +314,7 @@ def run_vector_vlm_ocr_fallback(
             vlm_error = "VLM 独立凭据未配置（需设置 PINSEAL_VLM_API_KEY 与 PINSEAL_VLM_MODEL）"
 
         rec = reconcile_vlm_ocr_geometry(
-            package_ir,
+            working_pkg,
             missing_fields=missing_fields,
             vector_pages=vector_pages,
             rendered_images=[item.record for item in rendered],
@@ -332,6 +350,7 @@ def extract_chip_spec_from_pdf(
     vector_render_dpi: int = DEFAULT_VECTOR_RENDER_DPI,
     strict_rule_pages: bool = False,
     design_guide_paths: Sequence[Path] | None = None,
+    force_vlm_vector_check: bool = False,
 ) -> IngestResult:
     """Stage 1 + Stage 2 完整串联：PDF 定向定位 → 双通道提取 → 矢量页 VLM+OCR 三方对账 → 规则清单 → ChipSpecIR。"""
     located = locate_datasheet_pages(
@@ -357,7 +376,7 @@ def extract_chip_spec_from_pdf(
         use_images=vlm_client is not None,
     )
 
-    # 触发条件 #6：仅当存在矢量页且文本提取缺失关键尺寸时才触发 VLM+OCR 双路对账
+    # 触发条件 #6 + P0 防记忆填充：矢量页缺失关键尺寸或 --use-vlm 下强制复核 EPAD/引脚尺寸
     rec_res, vlm_metrics = run_vector_vlm_ocr_fallback(
         pdf_path,
         package_ir,
@@ -368,6 +387,7 @@ def extract_chip_spec_from_pdf(
         evidence_dir=vlm_evidence_dir,
         ocr_runner=ocr_runner,
         dpi=vector_render_dpi,
+        force_unverified_vector=force_vlm_vector_check,
     )
     package_ir = rec_res.package
 

@@ -24,6 +24,7 @@ export function HistoryView({
   onGoWorkbench,
 }: Props) {
   const [filter, setFilter] = useState<"all" | "0" | "3" | "2">("all");
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const filtered = records.filter((r) => {
     if (filter === "all") return true;
@@ -139,13 +140,41 @@ export function HistoryView({
                     >
                       目录
                     </button>
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-danger-ghost"
-                      onClick={() => onDelete(rec.id)}
-                    >
-                      删除
-                    </button>
+                    {confirmDeleteId === rec.id ? (
+                      <>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          style={{
+                            marginRight: 4,
+                            color: "var(--err-text)",
+                            borderColor: "#ebb5b3",
+                            background: "var(--err-bg)",
+                          }}
+                          onClick={() => {
+                            setConfirmDeleteId(null);
+                            onDelete(rec.id);
+                          }}
+                        >
+                          确认删除
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          onClick={() => setConfirmDeleteId(null)}
+                        >
+                          取消
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-danger-ghost"
+                        onClick={() => setConfirmDeleteId(rec.id)}
+                      >
+                        删除
+                      </button>
+                    )}
                   </td>
                 </tr>
               ))}

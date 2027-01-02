@@ -184,6 +184,25 @@ def _detect_table_columns(
     return None
 
 
+def _header_has_package_cols(header_row: list[str]) -> bool:
+    """判断表头是否显式包含封装列（如 UFQFPN32 / LQFP48 / LQFP64）。"""
+    return any(_norm_pkg_token(cell) is not None for cell in header_row if cell.strip())
+
+
+def _merge_header_rows(row0: list[str], row1: list[str]) -> list[str]:
+    """合并两行表头（ST 常见：第 1 行主表头 ``Pin number | ... | Pin name``，第 2 行封装子表头）。
+
+    子表头非空时优先使用第 2 行（保留 ``LQFP48`` 等具体封装列），否则继承第 1 行（保留 ``Pin name`` 等列）。
+    """
+    width = max(len(row0), len(row1))
+    merged: list[str] = []
+    for i in range(width):
+        c0 = row0[i].strip() if i < len(row0) else ""
+        c1 = row1[i].strip() if i < len(row1) else ""
+        merged.append(c1 or c0)
+    return merged
+
+
 def extract_pins_deterministic(
     pages: list[LocatedPage],
     *,
@@ -192,21 +211,47 @@ def extract_pins_deterministic(
     """通道 B（零 LLM 确定性解析器）：从 PyMuPDF 表格与纯文本行中独立提取引脚表。
 
     支持真实多封装并列表按 ``package_name``（如 ``LQFP-48`` ↔ ``LQFP48``）精准选列，
-    并自动跳过该封装列为 ``-`` / ``—`` / ``N/A`` 的非本封装行。
+    包括 ST 两行合并表头（先查第二行封装子表头按目标封装选列，再定引脚列），
+    并自动跳过该封装列为 ``-`` / ``—`` / ``N/A`` 的非本封装行；
+    若遇到多封装并列表但无法匹配目标封装列，安全跳过并避免误抓首列，交由上层降 L2。
     """
     table: TruthTable = {}
     last_cols: tuple[int, int, int | None] | None = None
 
     for page in pages:
         page_hits = 0
+        unmatched_pkg_table = False
         for raw_tbl in page.tables:
             if len(raw_tbl) < 2:
                 continue
-            cols = _detect_table_columns(raw_tbl[0], package_name=package_name)
+            cols: tuple[int, int, int | None] | None = None
             start_row = 1
-            if cols is None and len(raw_tbl) >= 3:
-                cols = _detect_table_columns(raw_tbl[1], package_name=package_name)
-                start_row = 2
+            header_has_pkgs = _header_has_package_cols(raw_tbl[0])
+
+            # 强审②：ST 两行合并表头——先查第二行封装子表头按目标封装选列，再结合第一行定引脚名/复用列
+            if len(raw_tbl) >= 3 and _header_has_package_cols(raw_tbl[1]):
+                header_has_pkgs = True
+                merged_hdr = _merge_header_rows(raw_tbl[0], raw_tbl[1])
+                cols = _detect_table_columns(merged_hdr, package_name=package_name)
+                if cols is not None:
+                    start_row = 2
+                else:
+                    cols = _detect_table_columns(raw_tbl[1], package_name=package_name)
+                    start_row = 2
+
+            if cols is None and not (len(raw_tbl) >= 3 and _header_has_package_cols(raw_tbl[1])):
+                cols = _detect_table_columns(raw_tbl[0], package_name=package_name)
+                start_row = 1
+                if cols is None and len(raw_tbl) >= 3:
+                    cols = _detect_table_columns(raw_tbl[1], package_name=package_name)
+                    start_row = 2
+                    header_has_pkgs = header_has_pkgs or _header_has_package_cols(raw_tbl[1])
+
+            if cols is None and header_has_pkgs:
+                # 显式多封装表头但未命中目标封装列：禁止沿用上一表列或盲抓第 0 列
+                last_cols = None
+                unmatched_pkg_table = True
+                continue
             if cols is None and last_cols is not None and max(last_cols[0], last_cols[1]) < len(raw_tbl[0]):
                 # 跨页续表无重复表头时沿用上一表列映射
                 cols = last_cols
@@ -240,8 +285,8 @@ def extract_pins_deterministic(
                 table.setdefault(pnum, TruthPin(number=pnum, name=pname, alt_functions=alts))
                 page_hits += 1
 
-        # 该页未提取到线框表格时，回落到纯文本行正则解析
-        if page_hits == 0:
+        # 该页未提取到线框表格且非未匹配多封装表时，回落到纯文本行正则解析
+        if page_hits == 0 and not unmatched_pkg_table:
             for line in page.text.splitlines():
                 m = _TEXT_PIN_LINE_RE.match(line)
                 if not m:

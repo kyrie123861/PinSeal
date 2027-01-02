@@ -59,15 +59,20 @@ def load_vlm_only_config() -> LLMConfig | None:
 def detect_missing_package_fields(
     pkg: PackageDimsIR,
     vector_pages: list[int],
+    *,
+    force_vlm_verify: bool = False,
 ) -> list[str]:
-    """判定是否满足 VLM 矢量页触发条件，返回缺失的关键尺寸字段列表。
+    """判定是否满足 VLM 矢量页触发条件，返回缺失或未证实的关键尺寸字段列表。
 
     P1-1 扩展：通过 ``is_dim_missing_or_nonpositive`` 统一判定覆盖
     ``body_x/body_y/span_x/span_y/lead_width/lead_length`` 全字段
     （None 或 min/nom/max 任一 <=0 视为缺失，如零值 ``0/0/0``、半零 ``0/nom/max``），
     有 EPAD 时追加 ``epad_x/epad_y``；
-    触发红线：仅当存在矢量机械页（``vector_pages`` 非空）**且**存在缺失字段时触发；
-    STM32 等文本页完整（``vector_pages=[]`` 或无缺失尺寸）的器件返回 ``[]``，绝不触发 VLM。
+    P0 防记忆填充：当 ``force_vlm_verify=True``（即 ``--use-vlm`` 且存在矢量页）时，
+    文本通道给出的 EPAD/引脚尺寸一律视为未证，强制加入待对账列表，
+    必须经 VLM+OCR 对账或降 L2，禁止凭记忆直通绿屏。
+    触发红线：仅当存在矢量机械页（``vector_pages`` 非空）**且**存在缺失/未证字段时触发；
+    STM32 等文本页完整（``vector_pages=[]``）的器件返回 ``[]``，绝不触发 VLM。
     """
     if not vector_pages:
         return []
@@ -80,12 +85,14 @@ def detect_missing_package_fields(
         ("lead_width", pkg.lead_width),
         ("lead_length", pkg.lead_length),
     ):
-        if is_dim_missing_or_nonpositive(dim):
+        if is_dim_missing_or_nonpositive(dim) or (
+            force_vlm_verify and fname in ("lead_width", "lead_length")
+        ):
             missing.append(fname)
     if pkg.has_exposed_pad:
-        if is_dim_missing_or_nonpositive(pkg.epad_x):
+        if is_dim_missing_or_nonpositive(pkg.epad_x) or force_vlm_verify:
             missing.append("epad_x")
-        if is_dim_missing_or_nonpositive(pkg.epad_y):
+        if is_dim_missing_or_nonpositive(pkg.epad_y) or force_vlm_verify:
             missing.append("epad_y")
     return missing
 

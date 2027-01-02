@@ -701,10 +701,23 @@ def _conflict_rows(
                 "title": issue.message,
             })
         elif code == "V1_PIN_COUNT_MISMATCH":
+            a_disp = str(len(chip.pin_table.pins))
+            truth_disp = str(expected_total)
+            m_vlm = re.search(
+                r"提取\s*(\d+)\s*脚.*?vs\s*VLM[^\d]*(\d+)",
+                issue.message or "",
+            )
+            if m_vlm:
+                a_disp = m_vlm.group(1)
+                truth_disp = m_vlm.group(2)
+            else:
+                m_vs = re.search(r"vs[^\d]*(\d+)", issue.message or "")
+                if m_vs:
+                    truth_disp = m_vs.group(1)
             rows.append({
                 "pin": "总脚数",
-                "a_value": str(len(chip.pin_table.pins)),
-                "truth": str(expected_total),
+                "a_value": a_disp,
+                "truth": truth_disp,
                 "page": str(issue.evidence_page or "—"),
                 "level": level_short,
                 "code": code,

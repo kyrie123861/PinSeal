@@ -436,6 +436,45 @@ class TestDeterministicPinParser:
         # 指定一个表中不存在的封装时返回空表（不误取其他封装列制造全表假冲突）
         assert extract_pins_deterministic([page], package_name="QFN-56") == {}
 
+    def test_multi_package_unmatched_skips_text_fallback(self):
+        """P1 回归：页面含未匹配目标封装的多封装表时，禁止回退到首列或纯文本行正则误抓。"""
+        from pinseal.ingest.pdf_locator import LocatedPage
+
+        st_table = [
+            ["UFQFPN32", "LQFP48", "Pin name", "Pin type"],
+            ["1", "1", "VBAT", "S"],
+            ["2", "2", "PC13", "I/O"],
+        ]
+        page = LocatedPage(
+            page_number=21,
+            score=10.0,
+            text="1 1 VBAT S\n2 2 PC13 I/O\n",
+            tables=[st_table],
+        )
+        assert extract_pins_deterministic([page], package_name="QFN-56") == {}
+
+    def test_two_row_merged_header_selects_lqfp48_col3(self):
+        """强审②回归：ST 两行合并表头，先查第二行封装子表头选中 LQFP48（第 3 列），再定引脚名/复用列。"""
+        from pinseal.ingest.pdf_locator import LocatedPage
+
+        merged_table = [
+            ["Pin number", "", "", "", "Pin name", "Pin type", "Alternate functions"],
+            ["UFQFPN32", "UFQFPN48", "LQFP48", "LQFP64", "", "", ""],
+            ["1", "1", "1", "1", "VBAT", "S", "POWER"],
+            ["-", "-", "2", "2", "PC13", "I/O", "RTC_OUT"],
+            ["-", "10", "11", "14", "PA1", "I/O", "ADC1_IN2, TIM2_CH2"],
+            ["99", "99", "-", "15", "NOT_LQFP48", "I/O", ""],
+        ]
+        page = LocatedPage(page_number=40, score=10.0, text="", tables=[merged_table])
+        truth = extract_pins_deterministic([page], package_name="LQFP-48")
+        assert set(truth.keys()) == {"1", "2", "11"}
+        assert truth["1"].name == "VBAT"
+        assert truth["2"].name == "PC13"
+        assert truth["11"].name == "PA1"
+        assert "ADC1_IN2" in truth["11"].alt_functions
+        # 表中不存在的目标封装必须安全返回空表（不误抓第 0 列）
+        assert extract_pins_deterministic([page], package_name="QFN-56") == {}
+
 
 # ---------------------------------------------------------------- LLM 客户端测试
 

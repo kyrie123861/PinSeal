@@ -149,8 +149,8 @@
     white-space: nowrap;
   }
   .conflicts td {
-    padding: 5px 3px; border-bottom: 1px solid var(--border);
-    font-family: var(--mono); vertical-align: top; word-break: break-all;
+    padding: 5px 4px; border-bottom: 1px solid var(--border);
+    font-family: var(--mono); vertical-align: top; word-break: normal; overflow-wrap: anywhere;
   }
   .conflicts td.lv { color: var(--err-text); }
   .conflicts td.lv .lv-short { font-weight: 700; font-size: 11px; }
@@ -355,7 +355,7 @@
     <div class="side-group"{% if gate_state == "HARD_HALTED" %} id="halt-alert"{% elif gate_state == "REVIEW_REQUIRED" %} id="review-alert"{% endif %}>
       <div class="side-title">冲突明细</div>
       <table class="conflicts">
-        <colgroup><col style="width:46px"><col style="width:58px"><col style="width:48px"><col style="width:34px"><col></colgroup>
+        <colgroup><col style="width:52px"><col style="width:66px"><col style="width:60px"><col style="width:42px"><col></colgroup>
         <thead><tr><th>冲突引脚</th><th>通道A值</th><th>手册真值</th><th>手册页</th><th>熔断级别</th></tr></thead>
         <tbody>
           {% for r in conflicts %}
@@ -490,8 +490,18 @@
               <td><span class="tier-tag tier-2">Tier 2 · 几何实体</span></td>
               <td class="mono">{{ r.kind }}</td>
               <td class="mono dim">
-                {% if r.kind == "STENCIL_APERTURES" %}Layer 7 分块开窗 × {{ r.count }} {{ r.summary }}
-                {% elif r.kind == "THERMAL_VIAS" %}散热过孔 × {{ r.count }} (mode={{ r.mode }}, {{ r.board_layers }}L)
+                {% if r.kind == "STENCIL_APERTURES" %}
+                  Layer 7 分块开窗 × {{ r.count }}
+                  {%- if r.summary is mapping and r.summary %}
+                    {%- if r.summary.coverage_ratio is defined %} · 覆盖率 {{ "%.1f"|format(r.summary.coverage_ratio * 100) }}%{% endif %}
+                    {%- if r.summary.area_ratio is defined %} · 面积比 {{ "%.2f"|format(r.summary.area_ratio) }}{% endif %}
+                    {%- if r.summary.aspect_ratio is defined %} · 宽高比 {{ "%.2f"|format(r.summary.aspect_ratio) }}{% endif %}
+                    {%- if r.summary.window_w_mm is defined and r.summary.window_h_mm is defined %} · 单格 {{ "%.2f"|format(r.summary.window_w_mm) }}×{{ "%.2f"|format(r.summary.window_h_mm) }}mm{% endif %}
+                    {%- if r.summary.coverage_ratio is not defined and r.summary.area_ratio is not defined and r.summary.aspect_ratio is not defined %}
+                      {% for k, v in r.summary.items() %} · {{ k }}={{ v }}{% endfor %}
+                    {%- endif %}
+                  {%- endif %}
+                {% elif r.kind == "THERMAL_VIAS" %}散热过孔 × {{ r.count }} · {{ "盘中孔" if r.mode == "via_in_pad" else r.mode }} · {{ r.board_layers }}L
                 {% else %}{{ r }}{% endif %}
               </td>
               <td class="mono">{% if r.source_file %}<div style="font-size:10.5px;color:var(--txt-2);">{{ r.source_file }}</div>{% endif %}p.{{ r.evidence_page or chip.package.evidence_page }}{% if r.quote_sha256 %}<div style="font-size:9.5px;color:var(--txt-3);" title="{{ r.quote_sha256 }}">sha:{{ r.quote_sha256[:8] }}</div>{% endif %}</td>

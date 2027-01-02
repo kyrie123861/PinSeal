@@ -1991,22 +1991,30 @@ def _run_verified_build(
     for issue in solver_issues:
         report.add_issue(issue)
 
-    # P2#6：vlm_coarse 总脚数 L1 判定必须前置到 apply_adjudications 之前，防止 L1 态下仍放行裁决
-    if (
-        vlm_coarse is not None
-        and vlm_coarse.total_pin_count > 0
-        and vlm_coarse.total_pin_count != len(chip.pin_table.pins)
-    ):
-        report.add_issue(CheckIssue(
-            severity="ERROR",
-            code="V1_PIN_COUNT_MISMATCH",
-            category="pin_table",
-            message=(
-                f"VLM 粗粒度总脚数核对冲突：通道 A 提取 {len(chip.pin_table.pins)} 脚 "
-                f"vs VLM 图示识别 {vlm_coarse.total_pin_count} 脚"
-            ),
-            subject=chip.part_number,
-        ))
+    # P2#6 + 强审①：vlm_coarse 总脚数 L1 判定前置到 apply_adjudications 之前；
+    # 分开比对外围脚数与含 EPAD 总脚数——56 外围 + EPAD = 57 不判冲突。
+    if vlm_coarse is not None and vlm_coarse.total_pin_count > 0:
+        actual_total = len(chip.pin_table.pins)
+        peripheral_count = chip.package.pin_count
+        matches_total = vlm_coarse.total_pin_count == actual_total
+        matches_peripheral = (
+            chip.package.has_exposed_pad
+            and vlm_coarse.total_pin_count == peripheral_count
+            and actual_total == peripheral_count + 1
+        )
+        if not (matches_total or matches_peripheral):
+            epad_note = "+EPAD" if chip.package.has_exposed_pad else ""
+            report.add_issue(CheckIssue(
+                severity="ERROR",
+                code="V1_PIN_COUNT_MISMATCH",
+                category="pin_table",
+                message=(
+                    f"VLM 粗粒度总脚数核对冲突：通道 A 提取 {actual_total} 脚"
+                    f"（外围 {peripheral_count}{epad_note}） "
+                    f"vs VLM 图示识别 {vlm_coarse.total_pin_count} 脚"
+                ),
+                subject=chip.part_number,
+            ))
 
     # 复审 P1：复核当前计算出的通道 B 覆盖结果与裁决上下文绑定值一致
     if bound_ctx is not None and not integrity_issues and not param_mismatch_issues:
@@ -2963,6 +2971,7 @@ def build(
                     image_dir=Path(tmp_img_dir),
                     vlm_evidence_dir=vlm_evidence_dir,
                     design_guide_paths=design_guide,
+                    force_vlm_vector_check=True,
                 )
         else:
             ingest_res = extract_chip_spec_from_pdf(

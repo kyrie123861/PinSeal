@@ -1,4 +1,4 @@
-export type ViewKey = "workbench" | "audit" | "resolve" | "history";
+export type ViewKey = "workbench" | "audit" | "resolve" | "history" | "settings";
 
 export interface ChannelConfigView {
   base_url: string;

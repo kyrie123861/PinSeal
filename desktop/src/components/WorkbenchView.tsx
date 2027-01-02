@@ -9,12 +9,11 @@ import type {
   LogEvent,
   StageState,
 } from "../types";
-import { ModelConfigPanel } from "./ModelConfigPanel";
 import { DEFAULT_STAGES, PipelineBar } from "./PipelineBar";
 
 interface Props {
   config: AppConfigView | null;
-  onConfigSaved: (next: AppConfigView) => void;
+  onGoSettings: () => void;
   running: boolean;
   stages: StageState[];
   logs: LogEvent[];
@@ -52,7 +51,7 @@ const PACKAGE_PRESETS = [
 
 export function WorkbenchView({
   config,
-  onConfigSaved,
+  onGoSettings,
   running,
   stages,
   logs,
@@ -75,7 +74,6 @@ export function WorkbenchView({
   const [validate, setValidate] = useState(true);
   const [dryRun, setDryRun] = useState(false);
   const [dragging, setDragging] = useState(false);
-  const [configExpanded, setConfigExpanded] = useState(false);
   const [formError, setFormError] = useState("");
   const logEndRef = useRef<HTMLDivElement>(null);
 
@@ -105,23 +103,23 @@ export function WorkbenchView({
               setMode("pdf");
               setPdfPath(norm);
               setFormError("");
-              if (!chip.trim()) {
-                const name = norm.split("/").pop() || "";
-                if (name.toLowerCase().includes("stm32g431")) {
-                  setChip("STM32G431CBT6");
-                  setPkg("LQFP-48");
-                } else if (name.toLowerCase().includes("esp32-s3") || name.toLowerCase().includes("esp32s3")) {
-                  setChip("ESP32-S3");
-                  setPkg("QFN-56");
-                } else if (name.toLowerCase().includes("bq25895")) {
-                  setChip("BQ25895");
-                  setPkg("WQFN-24");
-                }
+              const name = (norm.split("/").pop() || "").toLowerCase();
+              if (name.includes("stm32g431")) {
+                setChip("STM32G431CBT6");
+                setPkg("LQFP-48");
+              } else if (name.includes("esp32-s3") || name.includes("esp32s3")) {
+                setChip("ESP32-S3");
+                setPkg("QFN-56");
+              } else if (name.includes("bq25895")) {
+                setChip("BQ25895");
+                setPkg("WQFN-24");
               }
             } else if (lower.endsWith(".json")) {
               setMode("offline_ir");
               setIrPath(norm);
               setFormError("");
+              const base = norm.split("/").pop() || "offline_chip";
+              setChip(base.replace(/\.json$/i, ""));
             } else {
               setFormError("仅支持拖放 .pdf 数据手册或 .json 离线 IR 文件");
             }
@@ -134,7 +132,7 @@ export function WorkbenchView({
     return () => {
       if (unlisten) unlisten();
     };
-  }, [chip]);
+  }, []);
 
   async function pickPdf() {
     const selected = await openDialog({
@@ -146,18 +144,16 @@ export function WorkbenchView({
       const norm = selected.replace(/\\/g, "/");
       setPdfPath(norm);
       setFormError("");
-      if (!chip.trim()) {
-        const name = (norm.split("/").pop() || "").toLowerCase();
-        if (name.includes("stm32g431")) {
-          setChip("STM32G431CBT6");
-          setPkg("LQFP-48");
-        } else if (name.includes("esp32-s3") || name.includes("esp32s3")) {
-          setChip("ESP32-S3");
-          setPkg("QFN-56");
-        } else if (name.includes("bq25895")) {
-          setChip("BQ25895");
-          setPkg("WQFN-24");
-        }
+      const name = (norm.split("/").pop() || "").toLowerCase();
+      if (name.includes("stm32g431")) {
+        setChip("STM32G431CBT6");
+        setPkg("LQFP-48");
+      } else if (name.includes("esp32-s3") || name.includes("esp32s3")) {
+        setChip("ESP32-S3");
+        setPkg("QFN-56");
+      } else if (name.includes("bq25895")) {
+        setChip("BQ25895");
+        setPkg("WQFN-24");
       }
     }
   }
@@ -171,10 +167,8 @@ export function WorkbenchView({
     if (typeof selected === "string" && selected) {
       setIrPath(selected.replace(/\\/g, "/"));
       setFormError("");
-      if (!chip.trim()) {
-        const base = selected.replace(/\\/g, "/").split("/").pop() || "offline_chip";
-        setChip(base.replace(/\.json$/i, ""));
-      }
+      const base = selected.replace(/\\/g, "/").split("/").pop() || "offline_chip";
+      setChip(base.replace(/\.json$/i, ""));
     }
   }
 
@@ -224,13 +218,11 @@ export function WorkbenchView({
         return;
       }
       if (!config?.text_channel.has_key) {
-        setConfigExpanded(true);
-        setFormError("未配置文本通道 API Key，请先在下方模型配置中填写并加密保存");
+        setFormError("未配置文本通道 API Key，请先前往左侧「设置」页面填写并加密保存");
         return;
       }
       if (useVlm && (!config?.vlm_channel.has_key || !config?.vlm_channel.model)) {
-        setConfigExpanded(true);
-        setFormError("已勾选 VLM+OCR 对账，请先补齐 VLM 通道的 API Key 与模型名");
+        setFormError("已勾选 VLM+OCR 对账，请先前往左侧「设置」页面补齐 VLM 通道的 API Key 与模型名");
         return;
       }
     } else if (!irPath.trim()) {
@@ -265,6 +257,8 @@ export function WorkbenchView({
 
   const activeStages = stages.length ? stages : DEFAULT_STAGES;
   const lastRec = lastOutcome?.record ?? null;
+  const textReady = Boolean(config?.text_channel.has_key);
+  const vlmReady = Boolean(config?.vlm_channel.has_key && config?.vlm_channel.model);
 
   return (
     <div className="pane-scroll">
@@ -550,12 +544,22 @@ export function WorkbenchView({
             </div>
           </div>
 
-          <ModelConfigPanel
-            config={config}
-            onSaved={onConfigSaved}
-            expanded={configExpanded}
-            onToggle={() => setConfigExpanded((v) => !v)}
-          />
+          <div className="section-block" style={{ marginBottom: 0 }}>
+            <div className="section-head" style={{ borderBottom: "none" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                <span className="section-label">模型凭据</span>
+                <span className={`tag ${textReady ? "ok" : ""}`}>
+                  文本 {textReady ? "已配置" : "未配置"}
+                </span>
+                <span className={`tag ${vlmReady ? "ok" : ""}`}>
+                  VLM {vlmReady ? "已配置" : "未配置"}
+                </span>
+              </div>
+              <button type="button" className="btn btn-sm" onClick={onGoSettings}>
+                前往设置 →
+              </button>
+            </div>
+          </div>
         </div>
 
         {/* Right column: Real-time log stream */}

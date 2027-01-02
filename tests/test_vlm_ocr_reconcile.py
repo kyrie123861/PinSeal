@@ -1036,3 +1036,177 @@ class TestTruncationAndDashboardAnnotation:
         # 左栏 unresolvable_l1 专项红标
         assert "FAIL（VLM 补不齐 · 无裁决通道）" in html
         assert "来源 · EPAD 宽 D2" not in html  # EPAD 字段仍由上方专用行动态标注，不重复
+
+
+# ---------------------------------------------------------------- 12. P0 矢量页 + --use-vlm 防记忆填充回归
+
+
+class TestVectorPageAntiMemoryFill:
+    """P0：机械图为矢量页且 --use-vlm 时，文本通道给出的 EPAD/引脚尺寸一律视为未证。"""
+
+    def test_detect_missing_forces_epad_and_lead_when_use_vlm(self):
+        pkg = make_qfn56(
+            epad_x=dim(3.95, 4.0, 4.05),
+            epad_y=dim(3.95, 4.0, 4.05),
+            evidence_page=77,
+        )
+        # 不带 force_vlm_verify 时维持旧口径
+        assert detect_missing_package_fields(pkg, [77]) == []
+        # 带 force_vlm_verify=True 且有矢量页时，强制把 EPAD 与引脚尺寸加入待对账列表
+        forced = detect_missing_package_fields(pkg, [77], force_vlm_verify=True)
+        assert forced == ["lead_width", "lead_length", "epad_x", "epad_y"]
+        # 无矢量页（如 STM32 文本页）仍零触发
+        assert detect_missing_package_fields(pkg, [], force_vlm_verify=True) == []
+
+    def test_vector_page_text_filled_4mm_triggers_reconcile_and_blocks_memory_green(self, tmp_path):
+        import fitz
+
+        pdf_path = tmp_path / "esp32_vec.pdf"
+        doc = fitz.open()
+        page = doc.new_page(width=595, height=842)
+        page.draw_rect(fitz.Rect(100, 100, 300, 300))
+        doc.save(str(pdf_path))
+        doc.close()
+
+        # 文本通道“凭记忆”填了 EPAD 4.00
+        pkg_mem = make_qfn56(
+            epad_x=dim(3.95, 4.0, 4.05),
+            epad_y=dim(3.95, 4.0, 4.05),
+            evidence_page=1,
+        )
+
+        # 场景 A：无 VLM 凭据 → 强制触发对账，清掉文本记忆值（epad=None）→ 降 L2，禁止直通绿屏
+        rec_unavail, _ = run_vector_vlm_ocr_fallback(
+            pdf_path,
+            pkg_mem,
+            vector_pages=[1],
+            chip_name="ESP32-S3",
+            package_name="QFN-56",
+            vlm_dims_client=None,
+            evidence_dir=tmp_path / "ev_a",
+            ocr_runner=lambda _imgs: OcrResult(engine="unavailable", available=False),
+            dpi=300,
+            force_unverified_vector=True,
+        )
+        assert rec_unavail.audit.triggered is True
+        assert rec_unavail.auto_applied is False
+        assert rec_unavail.audit.reconcile_status == "vlm_unavailable"
+        assert rec_unavail.package.epad_x is None
+        assert rec_unavail.package.epad_y is None
+
+        # 场景 B：VLM + OCR 三方独立印证一致 → 才允许以 vlm+ocr 来源落盘
+        vlm_payload = VlmExtractedDims(
+            epad_x_mm=DimensionRange(min_mm=3.95, nom_mm=4.0, max_mm=4.05),
+            epad_y_mm=DimensionRange(min_mm=3.95, nom_mm=4.0, max_mm=4.05),
+            lead_width_mm=DimensionRange(min_mm=0.15, nom_mm=0.20, max_mm=0.25),
+            lead_length_mm=DimensionRange(min_mm=0.30, nom_mm=0.40, max_mm=0.50),
+            evidence_page=1,
+        )
+        vlm_client, _ = _make_mock_client([vlm_payload.model_dump_json()])
+        rec_ok, metrics = run_vector_vlm_ocr_fallback(
+            pdf_path,
+            pkg_mem,
+            vector_pages=[1],
+            chip_name="ESP32-S3",
+            package_name="QFN-56",
+            vlm_dims_client=vlm_client,
+            evidence_dir=tmp_path / "ev_b",
+            ocr_runner=lambda _imgs: _ocr_with_nums(
+                ["3.950", "4.000", "4.050", "0.15", "0.20", "0.25", "0.30", "0.40", "0.50"],
+                page=1,
+            ),
+            dpi=300,
+            force_unverified_vector=True,
+        )
+        assert rec_ok.audit.triggered is True
+        assert rec_ok.auto_applied is True
+        assert rec_ok.audit.reconcile_status == "agreed"
+        assert rec_ok.audit.source == "vlm+ocr"
+        assert len(metrics) == 1
+        assert rec_ok.package.epad_x is not None
+        assert rec_ok.package.epad_x.nom_mm == 4.0
+
+    def test_tier2_geometry_readable_in_audit_report(self):
+        """小项回归：audit_report.html 中 Tier2 参数可读化，不直接倾倒裸 dict。"""
+        pkg = make_qfn56()
+        chip = make_chip(pkg)
+        report = cross_check(chip)
+        manifest = {
+            "tier1_native_drc": [],
+            "tier2_geometry": [
+                {
+                    "kind": "STENCIL_APERTURES",
+                    "count": 4,
+                    "summary": {
+                        "coverage_ratio": 0.625,
+                        "area_ratio": 0.72,
+                        "aspect_ratio": 1.85,
+                        "window_w_mm": 1.60,
+                        "window_h_mm": 1.60,
+                    },
+                },
+                {
+                    "kind": "THERMAL_VIAS",
+                    "count": 9,
+                    "mode": "via_in_pad",
+                    "board_layers": 6,
+                },
+            ],
+            "tier3_metadata_audit": [],
+        }
+        html = render_audit_report_html(chip, report, manifest=manifest)
+        assert "覆盖率 62.5%" in html
+        assert "面积比 0.72" in html
+        assert "宽高比 1.85" in html
+        assert "单格 1.60×1.60mm" in html
+        assert "盘中孔" in html
+        assert "{'coverage_ratio'" not in html
+
+    def test_vlm_coarse_56_peripheral_plus_epad_57_no_conflict_and_conflict_table_real_values(self, tmp_path):
+        """强审①回归：56 外围 + EPAD = 57 不判冲突；真实冲突时冲突表显示双方真实值，禁错显 57 vs 57。"""
+        from pinseal.cli import _run_verified_build
+        from pinseal.ingest.extract_pins import VlmCoarsePinCheck
+
+        pkg = make_qfn56()  # pin_count=56, has_exposed_pad=True → 57 pins total
+        chip = make_chip(pkg)
+        assert len(chip.pin_table.pins) == 57
+
+        # 场景 A：VLM 图示识别外围 56 脚，通道 A 含 EPAD 共 57 脚 → 不判 V1_PIN_COUNT_MISMATCH
+        out_ok = tmp_path / "vlm_56_ok"
+        _run_verified_build(
+            chip,
+            out_ok,
+            layers_override=4,
+            density_level="B",
+            truth=None,
+            adjudication_bundle=None,
+            dry_run=True,
+            validate=False,
+            channel_b_mode="vlm_coarse",
+            vlm_coarse=VlmCoarsePinCheck(total_pin_count=56, power_gnd_pins={}),
+        )
+        ok_html = (out_ok / "audit_report.html").read_text(encoding="utf-8")
+        assert "V1_PIN_COUNT_MISMATCH" not in ok_html
+
+        # 场景 B：VLM 识别 52 脚（真冲突）→ 冲突表显示 57 vs 52，绝不能错显 57 vs 57
+        import typer
+
+        out_bad = tmp_path / "vlm_52_bad"
+        with pytest.raises(typer.Exit) as exc_info:
+            _run_verified_build(
+                chip,
+                out_bad,
+                layers_override=4,
+                density_level="B",
+                truth=None,
+                adjudication_bundle=None,
+                dry_run=True,
+                validate=False,
+                channel_b_mode="vlm_coarse",
+                vlm_coarse=VlmCoarsePinCheck(total_pin_count=52, power_gnd_pins={}),
+            )
+        assert exc_info.value.exit_code == 2
+        bad_html = (out_bad / "audit_report.html").read_text(encoding="utf-8")
+        assert "V1_PIN_COUNT_MISMATCH" in bad_html
+        assert "<td>57</td>" in bad_html
+        assert "<td>52</td>" in bad_html

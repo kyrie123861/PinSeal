@@ -80,6 +80,31 @@ pub fn read_json_file(path: String) -> Result<Value, String> {
     serde_json::from_str(&text).map_err(|e| format!("解析 JSON 失败: {e}"))
 }
 
+#[cfg(target_os = "windows")]
+fn find_lceda_exe() -> Option<String> {
+    let candidates = [
+        "D:\\Develop\\Lceda-pro\\lceda-pro.exe",
+        "D:\\Develop\\Lceda-pro\\lceda-pro.EXE",
+        "C:\\Program Files\\lceda-pro\\lceda-pro.exe",
+        "C:\\Program Files (x86)\\lceda-pro\\lceda-pro.exe",
+    ];
+    for c in candidates {
+        if Path::new(c).is_file() {
+            return Some(c.to_string());
+        }
+    }
+    if let Ok(local_app) = std::env::var("LOCALAPPDATA") {
+        let p = Path::new(&local_app)
+            .join("Programs")
+            .join("lceda-pro")
+            .join("lceda-pro.exe");
+        if p.is_file() {
+            return Some(p.to_string_lossy().to_string());
+        }
+    }
+    None
+}
+
 #[tauri::command]
 pub fn open_in_shell(path: String) -> Result<(), String> {
     let p = Path::new(&path);
@@ -88,14 +113,27 @@ pub fn open_in_shell(path: String) -> Result<(), String> {
     }
     #[cfg(target_os = "windows")]
     {
+        let win_path = path.replace('/', "\\");
         if p.is_dir() {
             Command::new("explorer")
-                .arg(path.replace('/', "\\"))
+                .arg(&win_path)
                 .spawn()
                 .map_err(|e| format!("打开目录失败: {e}"))?;
+        } else if win_path.to_lowercase().ends_with(".eprj3") {
+            if let Some(lceda_exe) = find_lceda_exe() {
+                Command::new(lceda_exe)
+                    .args(["open", "--path", &win_path, "--no-headless", "--mode", "offline"])
+                    .spawn()
+                    .map_err(|e| format!("启动嘉立创离线打开工程失败: {e}"))?;
+            } else {
+                Command::new("cmd")
+                    .args(["/C", "start", "", &win_path])
+                    .spawn()
+                    .map_err(|e| format!("打开文件失败: {e}"))?;
+            }
         } else {
             Command::new("cmd")
-                .args(["/C", "start", "", &path.replace('/', "\\")])
+                .args(["/C", "start", "", &win_path])
                 .spawn()
                 .map_err(|e| format!("打开文件失败: {e}"))?;
         }

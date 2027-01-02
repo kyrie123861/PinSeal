@@ -5,6 +5,7 @@ import { AdjudicationView } from "./components/AdjudicationView";
 import { AuditBoardView } from "./components/AuditBoardView";
 import { HistoryView } from "./components/HistoryView";
 import { DEFAULT_STAGES } from "./components/PipelineBar";
+import { SettingsView } from "./components/SettingsView";
 import { WorkbenchView } from "./components/WorkbenchView";
 import type {
   AppConfigView,
@@ -89,7 +90,14 @@ export default function App() {
       setLogs(outcome.logs);
       setSelectedRecord(outcome.record);
       await refreshHistory();
-      if (outcome.record.exit_code === 0) {
+      const isAuthFailure =
+        outcome.stages.some(
+          (s) => s.status === "fail" && /401|403|鉴权|unauthorized|api\s*key/i.test(s.note),
+        ) || /401|403|鉴权|unauthorized|invalid api key/i.test(outcome.record.summary || "");
+      if (isAuthFailure) {
+        // P1: 401/鉴权失败停留在建库台展示错误，不跳转到红屏审查看板。
+        setView("workbench");
+      } else if (outcome.record.exit_code === 0) {
         setView("audit");
       } else if (outcome.record.exit_code === 3 && outcome.record.pending_review_path) {
         setView("resolve");
@@ -147,6 +155,7 @@ export default function App() {
   );
   const pendingCount = history.filter((h) => h.exit_code === 3 && !resolvedParentIds.has(h.id)).length;
   const activePending = selectedRecord?.exit_code === 3 && Boolean(selectedRecord?.pending_review_path);
+  const textKeyReady = Boolean(config?.text_channel.has_key);
 
   return (
     <div className="app-shell">
@@ -219,6 +228,17 @@ export default function App() {
               <span>历史</span>
               {history.length > 0 && <span className="nav-badge muted">{history.length}</span>}
             </button>
+
+            <div className="nav-divider" />
+            <div className="nav-section-title">系统</div>
+            <button
+              type="button"
+              className={`nav-btn ${view === "settings" ? "active" : ""}`}
+              onClick={() => setView("settings")}
+            >
+              <span className={`lamp ${textKeyReady ? "lamp-ok" : "lamp-off"}`} />
+              <span>设置</span>
+            </button>
           </div>
 
           <div className="nav-foot">
@@ -228,10 +248,17 @@ export default function App() {
         </nav>
 
         <main className="main-pane">
-          {view === "workbench" && (
+          <div
+            style={{
+              display: view === "workbench" ? "flex" : "none",
+              flexDirection: "column",
+              flex: 1,
+              minHeight: 0,
+            }}
+          >
             <WorkbenchView
               config={config}
-              onConfigSaved={setConfig}
+              onGoSettings={() => setView("settings")}
               running={running}
               stages={stages}
               logs={logs}
@@ -247,7 +274,7 @@ export default function App() {
               }}
               onClearLogs={() => setLogs([])}
             />
-          )}
+          </div>
           {view === "audit" && (
             <AuditBoardView
               record={selectedRecord}
@@ -280,6 +307,9 @@ export default function App() {
               onDelete={handleDeleteHistory}
               onGoWorkbench={() => setView("workbench")}
             />
+          )}
+          {view === "settings" && (
+            <SettingsView config={config} onSaved={setConfig} />
           )}
         </main>
       </div>
