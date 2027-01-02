@@ -27,6 +27,7 @@ from pinseal.models import (
     FootprintGeom,
     PackageDimsIR,
     PinSpec,
+    RuleConflictRecord,
     VerificationReport,
     is_dim_missing_or_nonpositive,
 )
@@ -598,6 +599,24 @@ def _check_rule_pin_refs(chip: ChipSpecIR, report: VerificationReport) -> None:
         if strap.pin_number.strip() not in valid_nums:
             _report_missing(strap.pin_number, f"Strapping {strap.pin_name}", strap.evidence_page)
 
+    # P1：电源线宽 net 精确匹配核对，unmatched 产 WARNING（不阻断，但绝不静默伪称命中）
+    valid_pin_names = {p.name.strip().upper() for p in chip.pin_table.pins if p.name.strip()}
+    for tr in rules.power_track_rules:
+        net_upper = tr.net_pattern.strip().upper()
+        if tr.net_match_status == "unmatched" or (net_upper and net_upper not in valid_pin_names):
+            _add(
+                report,
+                severity="WARNING",
+                code="V3_POWER_TRACK_NET_UNMATCHED",
+                category="rules",
+                subject=tr.net_pattern,
+                evidence_page=tr.evidence_page,
+                message=(
+                    f"电源线宽规则网络 \"{tr.net_pattern}\" 未在芯片引脚表中精确匹配（unmatched），"
+                    "仅写入规则清单供人工复核网络映射"
+                ),
+            )
+
 
 # 四审 #8：L2 裁决候选值白名单——自定义第三值的合法字符集与电源/地保留名黑名单
 _CUSTOM_PIN_NAME_RE = re.compile(r"^[A-Za-z0-9_+#./-]{1,40}$")
@@ -956,23 +975,79 @@ def apply_adjudications(report: VerificationReport,
     return accepted
 
 
+def _check_rule_source_conflicts(
+    report: VerificationReport,
+    rule_conflicts: list[RuleConflictRecord] | None,
+) -> None:
+    """设计指南与主手册规则冲突 / 通道 B 差异 → L2 REVIEW_REQUIRED（Exit 3 黄屏，严禁静默覆盖）。"""
+    if not rule_conflicts:
+        return
+    for c in rule_conflicts:
+        if c.conflict_kind == "channel_diff":
+            _add(
+                report,
+                severity="REVIEW_REQUIRED",
+                code="V3_RULE_CHANNEL_DIFF",
+                category="rules",
+                subject=c.subject,
+                evidence_page=c.evidence_page,
+                candidates=[c.main_value, c.guide_value],
+                message=(
+                    f"双通道规则提取差异（{c.subject}）："
+                    f"通道 A {c.main_source}=「{c.main_value}」 vs "
+                    f"通道 B {c.guide_source}=「{c.guide_value}」"
+                    "（禁止静默忽略，请人工裁决）"
+                ),
+                detail=(
+                    f"category={c.category}; conflict_kind=channel_diff; "
+                    f"main_quote_sha256={c.main_quote_sha256[:12]}; "
+                    f"guide_quote_sha256={c.guide_quote_sha256[:12]}"
+                ),
+                suggestion=f"核对 {c.main_source} 与 {c.guide_source} 原文后选定唯一值",
+            )
+        else:
+            _add(
+                report,
+                severity="REVIEW_REQUIRED",
+                code="V3_RULE_SOURCE_CONFLICT",
+                category="rules",
+                subject=c.subject,
+                evidence_page=c.evidence_page,
+                candidates=[c.main_value, c.guide_value],
+                message=(
+                    f"设计指南与主手册规则冲突（{c.subject}）："
+                    f"主手册 {c.main_source}=「{c.main_value}」 vs "
+                    f"设计指南 {c.guide_source}=「{c.guide_value}」"
+                    "（已保留主手册规则，禁止静默覆盖，请人工裁决）"
+                ),
+                detail=(
+                    f"category={c.category}; conflict_kind=source_conflict; "
+                    f"main_quote_sha256={c.main_quote_sha256[:12]}; "
+                    f"guide_quote_sha256={c.guide_quote_sha256[:12]}"
+                ),
+                suggestion=f"核对 {c.main_source} 与 {c.guide_source} 原文后选定唯一值",
+            )
+
+
 def cross_check(chip: ChipSpecIR,
                 footprint: FootprintGeom | None = None,
                 truth: TruthTable | None = None,
                 adjudications: list[AdjudicationItem] | None = None,
                 *,
                 channel_b_mode: str = "none",
+                rule_conflicts: list[RuleConflictRecord] | None = None,
                 ) -> VerificationReport:
     """对一颗芯片的 IR 做全部交叉校验并产出三级分级熔断报告。
 
-    顺序：V1/V2 → V3（真值 + 规则引脚引用）→ 通道 B 覆盖率门禁（四审 #7，mode 详见
-    ``_check_channel_b_coverage``）→ V4（封装自洽）→ V5（IPC 工艺）→ L2 裁决降级。
+    顺序：V1/V2 → V3（真值 + 规则引脚引用 + 指南/主手册规则冲突）→ 通道 B 覆盖率门禁（四审 #7，
+    mode 详见 ``_check_channel_b_coverage``）→ V4（封装自洽）→ V5（IPC 工艺）→ L2 裁决降级。
     报告状态（passed/needs_review/hard_halted/exit_code）全部由 issues 派生。
     """
     report = VerificationReport(subject=chip.part_number)
     _check_v1_v2(chip, report)
     _check_v3(chip, report, truth)
     _check_rule_pin_refs(chip, report)
+    _check_rule_source_conflicts(report, rule_conflicts)
     _check_channel_b_coverage(chip, report, truth, channel_b_mode)
     _check_v4(chip, report, footprint)
     _check_v5(chip, report, footprint)

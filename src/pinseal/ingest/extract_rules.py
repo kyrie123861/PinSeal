@@ -27,12 +27,17 @@ from pinseal.models import (
     DesignRulesIR,
     DiffPairRule,
     KeepoutRule,
+    LayoutGuidelineRule,
     PackageDimsIR,
     PinTableIR,
     PowerTrackRule,
     StrappingRule,
     ThermalViaRule,
 )
+
+MAX_LAYOUT_GUIDELINES_PER_GUIDE = 12
+ALLOWED_GUIDELINE_UNITS = frozenset({"mm", "mil", "ohm", "deg", "count", "pct"})
+_NUM_IN_VAL_RE = re.compile(r"\d+(?:\.\d+)?")
 
 RuleCategoryKey = Literal[
     "decoupling_rules",
@@ -41,6 +46,7 @@ RuleCategoryKey = Literal[
     "thermal_via_rule",
     "keepout_rules",
     "strapping_rules",
+    "layout_guidelines",
 ]
 
 # ---------------------------------------------------------------- 规则类型清单（逐项提取）
@@ -67,7 +73,8 @@ RULE_TYPE_CHECKLIST: tuple[tuple[RuleCategoryKey, str, str], ...] = (
         "Tier 1",
         (
             "High-current or power rail trace width constraints such as VBUS/SW/BAT/SYS/VDD/VDD3P3 "
-            "(net_pattern, min_width_mm, default_width_mm, max_current_a)."
+            "(net_pattern, min_width_mm, default_width_mm, OPTIONAL max_current_a — omit max_current_a "
+            "or set null if current is not stated on the same page; set spec_scope='width_only')."
         ),
     ),
     (
@@ -94,18 +101,31 @@ RULE_TYPE_CHECKLIST: tuple[tuple[RuleCategoryKey, str, str], ...] = (
             "(pin_number, pin_name, default_state, pull_resistor_ohm)."
         ),
     ),
+    (
+        "layout_guidelines",
+        "Tier 3",
+        (
+            "Additional PCB layout/routing/stackup guidelines NOT already captured in the 6 categories above. "
+            "Closed domains: rf_impedance, signal_impedance, length_match, clearance, via_spec, trace_geometry, stackup. "
+            "Unit whitelist ONLY: mm, mil, ohm, deg, count, pct (FORBID V, A, F, Hz). "
+            "Quote MUST be a verbatim sentence/phrase 12-280 chars from that exact page containing the numeric value. "
+            "Max 12 items."
+        ),
+    ),
 )
 
 _RULES_SYSTEM_PROMPT = (
     "You are a senior PCB layout & SI/PI engineer performing a systematic checklist-based "
-    "rule extraction from a chip datasheet.\n"
+    "rule extraction from a chip datasheet or hardware design guide.\n"
     "Process EVERY rule category in the checklist one by one:\n"
     "1. decoupling_rules (Tier 3)\n"
     "2. diff_pair_rules (Tier 1)\n"
-    "3. power_track_rules (Tier 1)\n"
+    "3. power_track_rules (Tier 1; max_current_a is OPTIONAL — use null/width_only when only trace width is stated)\n"
     "4. thermal_via_rule (Tier 2)\n"
-    "5. keepout_rules (Tier 1)\n"
+    "5. keepout_rules (Tier 1; prohibit_types MUST match what the text states, do not fabricate)\n"
     "6. strapping_rules (Tier 3)\n"
+    "7. layout_guidelines (STRICT Tier 3 ONLY; closed domain enum, unit whitelist mm/mil/ohm/deg/count/pct, "
+    "FORBID V/A/F/Hz, verbatim quote 12-280 chars containing the numeric value, max 12 items, no duplicates of categories 1-6)\n"
     "Strict grounding rules:\n"
     "- Return ONLY valid JSON matching the DesignRulesIR schema.\n"
     "- Every single rule MUST include exact `evidence_page` (>= 1) from the provided excerpt "
@@ -113,6 +133,8 @@ _RULES_SYSTEM_PROMPT = (
     "- Pin references (`pos_pin`, `neg_pin`, `target_pins`, `pin_number`, `anchor_pins`) "
     "MUST match the known pin numbers in the chip's pin index.\n"
     "- Extract ONLY constraints EXPLICITLY stated with numeric values in the provided pages. "
+    "Unit conversion of explicitly stated values is allowed (e.g. 1 mil = 0.0254 mm, "
+    "20 mil = 0.508 mm, 25 mil = 0.635 mm; 0.1 uF = 100nF), while keeping the verbatim quote. "
     "If a category is discussed only qualitatively (e.g. 'place as close as possible' without mm, "
     "or 'sufficient thermal vias' without drill/pad diameter), do NOT fabricate numbers — leave it empty.\n"
     "- Do NOT invent rules or copy generic industry defaults (e.g. 90 ohm, 10 kOhm, 3.0 mm) unless "
@@ -143,6 +165,11 @@ _CATEGORY_KEYWORDS: dict[RuleCategoryKey, re.Pattern[str]] = {
     ),
     "strapping_rules": re.compile(
         r"\b(?:strapping|BOOT0|boot\s+mode|boot\s+config|GPIO0|GPIO46|ILIM|pull[\s-]?(?:up|down)|R_?ILIM)",
+        re.IGNORECASE,
+    ),
+    "layout_guidelines": re.compile(
+        r"\b(?:50\s*(?:Ω|Ω|ohm)|90\s*(?:Ω|Ω|ohm)|100\s*(?:Ω|Ω|ohm)|impedance|stack[\s-]?up|"
+        r"length\s+match|serpentine|skew|clearance|crystal|oscillator|via|trace\s+width|mil|mm)\b",
         re.IGNORECASE,
     ),
 }
@@ -289,6 +316,48 @@ def _validate_and_ground_rules(
         kept_diff.append(r.model_copy(update={"pos_pin": pos_n, "neg_pin": neg_n}))
     report_items["diff_pair_rules"].accepted_count = len(kept_diff)
 
+    def _norm_ws(s: str) -> str:
+        return re.sub(r"\s+", " ", (s or "").strip()).lower()
+
+    page_text_norm: dict[int, str] = {
+        p.page_number: _norm_ws(p.text or "") for p in pages
+    }
+
+    def _quote_locatable(page_no: int, quote: str) -> tuple[bool, str]:
+        q_raw = (quote or "").strip()
+        if not q_raw:
+            return False, "quote 为空"
+        if not strict_page_match or page_no not in page_text_norm:
+            return True, ""
+        q_norm = _norm_ws(q_raw)
+        if q_norm in page_text_norm[page_no]:
+            return True, ""
+        # 容忍 PDF 断行连字符差异（只做安全去连字符换行）
+        p_compact = page_text_norm[page_no].replace("- ", "")
+        q_compact = q_norm.replace("- ", "")
+        if q_compact in p_compact:
+            return True, ""
+        return False, f"quote 无法在 p.{page_no} 原文定位"
+
+    def _is_fragment_quote(quote: str) -> bool:
+        q = (quote or "").strip()
+        words = [w for w in re.split(r"\s+", q) if w]
+        if len(words) < 3:
+            return True
+        if "\n" in q:
+            lines = [ln.strip() for ln in q.splitlines() if ln.strip()]
+            if lines and (sum(len(ln) for ln in lines) / len(lines)) < 12.0:
+                return True
+        return False
+
+    def _net_matched(net_pattern: str) -> bool:
+        if pin_table is None:
+            return False
+        target = net_pattern.strip().upper()
+        if not target:
+            return False
+        return any(p.name.strip().upper() == target for p in pin_table.pins)
+
     # 3. Power tracks (Tier 1)
     kept_track: list[PowerTrackRule] = []
     for r in rules.power_track_rules:
@@ -298,7 +367,17 @@ def _validate_and_ground_rules(
             it.rejected_count += 1
             it.rejected_reasons.append(f"power_track({r.net_pattern}): 页码 p.{r.evidence_page} 不在规则章节")
             continue
-        kept_track.append(r)
+        q_ok, q_err = _quote_locatable(r.evidence_page, r.quote)
+        if not q_ok:
+            it.rejected_count += 1
+            it.rejected_reasons.append(f"power_track({r.net_pattern}): {q_err}")
+            continue
+        scope = "width_only" if r.max_current_a is None else "width_and_current"
+        match_st = "matched" if _net_matched(r.net_pattern) else "unmatched"
+        kept_track.append(r.model_copy(update={
+            "spec_scope": scope,
+            "net_match_status": match_st,
+        }))
     report_items["power_track_rules"].accepted_count = len(kept_track)
 
     # 4. Thermal via (Tier 2)
@@ -352,6 +431,71 @@ def _validate_and_ground_rules(
         kept_strap.append(r.model_copy(update={"pin_number": pn}))
     report_items["strapping_rules"].accepted_count = len(kept_strap)
 
+    # 7. Layout guidelines (STRICT Tier 3 ONLY)
+    core_quotes_norm = {
+        _norm_ws(q)
+        for q in (
+            *[r.quote for r in kept_dec],
+            *[r.quote for r in kept_diff],
+            *[r.quote for r in kept_track],
+            *([kept_thermal.quote] if kept_thermal is not None else []),
+            *[r.quote for r in kept_ko],
+            *[r.quote for r in kept_strap],
+        )
+        if (q or "").strip()
+    }
+    kept_lg: list[LayoutGuidelineRule] = []
+    seen_lg_keys: set[tuple[str, str, str, str]] = set()
+    for r in rules.layout_guidelines:
+        it = report_items["layout_guidelines"]
+        it.extracted_count += 1
+        if r.unit not in ALLOWED_GUIDELINE_UNITS:
+            it.rejected_count += 1
+            it.rejected_reasons.append(f"layout_guideline({r.topic}): 非法单位 {r.unit!r}（仅允许 mm/mil/ohm/deg/count/pct）")
+            continue
+        if not _page_ok(r.evidence_page):
+            it.rejected_count += 1
+            it.rejected_reasons.append(f"layout_guideline({r.topic}): 页码 p.{r.evidence_page} 不在规则章节")
+            continue
+        q_strip = (r.quote or "").strip()
+        if not (12 <= len(q_strip) <= 280):
+            it.rejected_count += 1
+            it.rejected_reasons.append(f"layout_guideline({r.topic}): quote 长度 {len(q_strip)} 超出 [12, 280]")
+            continue
+        if _is_fragment_quote(q_strip):
+            it.rejected_count += 1
+            it.rejected_reasons.append(f"layout_guideline({r.topic}): quote 为碎片文本已拦截")
+            continue
+        q_ok, q_err = _quote_locatable(r.evidence_page, q_strip)
+        if not q_ok:
+            it.rejected_count += 1
+            it.rejected_reasons.append(f"layout_guideline({r.topic}): {q_err}")
+            continue
+        nums = _NUM_IN_VAL_RE.findall(r.value or "")
+        if not nums or not all(
+            re.search(rf"(?<![0-9.]){re.escape(n)}(?![0-9.])", q_strip) for n in nums
+        ):
+            it.rejected_count += 1
+            it.rejected_reasons.append(f"layout_guideline({r.topic}): value={r.value!r} 数值未全量边界命中 quote 原文")
+            continue
+        q_norm = _norm_ws(q_strip)
+        if q_norm in core_quotes_norm or any(q_norm in cq or cq in q_norm for cq in core_quotes_norm if len(cq) >= 12):
+            it.rejected_count += 1
+            it.rejected_reasons.append(f"layout_guideline({r.topic}): 与原 6 类核心规则重复已去重")
+            continue
+        dedup_key = (r.domain, _norm_ws(r.topic), _norm_ws(r.value), r.unit)
+        if dedup_key in seen_lg_keys:
+            it.rejected_count += 1
+            it.rejected_reasons.append(f"layout_guideline({r.topic}): 单指南内部重复已去重")
+            continue
+        if len(kept_lg) >= MAX_LAYOUT_GUIDELINES_PER_GUIDE:
+            it.rejected_count += 1
+            it.rejected_reasons.append(f"layout_guideline({r.topic}): 超过单指南上限 {MAX_LAYOUT_GUIDELINES_PER_GUIDE} 条")
+            continue
+        seen_lg_keys.add(dedup_key)
+        kept_lg.append(r.model_copy(update={"quote": q_strip}))
+    report_items["layout_guidelines"].accepted_count = len(kept_lg)
+
     for it in report_items.values():
         if it.accepted_count > 0:
             it.status = "accepted"
@@ -366,7 +510,7 @@ def _validate_and_ground_rules(
         items=[report_items[k] for k, _t, _d in RULE_TYPE_CHECKLIST],
         tier1_count=len(kept_diff) + len(kept_track) + len(kept_ko),
         tier2_count=1 if kept_thermal is not None else 0,
-        tier3_count=len(kept_dec) + len(kept_strap),
+        tier3_count=len(kept_dec) + len(kept_strap) + len(kept_lg),
         rejected_total=sum(it.rejected_count for it in report_items.values()),
     )
     cleaned = DesignRulesIR(
@@ -376,6 +520,7 @@ def _validate_and_ground_rules(
         thermal_via_rule=kept_thermal,
         keepout_rules=kept_ko,
         strapping_rules=kept_strap,
+        layout_guidelines=kept_lg,
     )
     return cleaned, summary
 
@@ -404,7 +549,7 @@ def extract_design_rules(
         f"Rule Type Checklist:\n{checklist_lines}\n"
         f"JSON Schema:\n{json.dumps(schema, ensure_ascii=False, separators=(',', ':'))}\n\n"
         "<datasheet_excerpt>\n"
-        f"{format_pages_for_prompt(pages, max_chars=24_000)}\n"
+        f"{format_pages_for_prompt(pages, max_chars=32_000)}\n"
         "</datasheet_excerpt>"
     )
     return client.complete_model(

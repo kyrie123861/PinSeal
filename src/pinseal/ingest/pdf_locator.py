@@ -68,6 +68,14 @@ _TOC_HEADER_RE = re.compile(
     r"\b(?:table\s+of\s+contents|list\s+of\s+(?:figures|tables))\b|^\s*contents\s*$",
     re.IGNORECASE | re.MULTILINE,
 )
+_CHANGELOG_HEADER_RE = re.compile(
+    r"\b(?:revision\s+history|release\s+notes|document\s+history|change\s+log)\b",
+    re.IGNORECASE,
+)
+_NUMERIC_RULE_VALUE_RE = re.compile(
+    r"\b\d+(?:\.\d+)?\s*(?:mil|mm|Ω|Ω|ohm|kΩ|kΩ|kohm|µF|μF|uF|nF|mA|A)\b",
+    re.IGNORECASE,
+)
 _DOT_LEADER_RE = re.compile(r"\.{5,}\s*\d+")
 _PIN_ROW_LINE_RE = re.compile(
     r"^\s*(?:(?:\d{1,3}|-|—)\s+){1,4}[A-Z][A-Z0-9_/\-\+]{1,20}\b",
@@ -102,6 +110,7 @@ class LocatedPage:
     tables: list[list[list[str]]] = field(default_factory=list)
     image_path: Path | None = None
     is_vector_or_image_only: bool = False
+    source_file: str = ""
 
 
 @dataclass
@@ -535,6 +544,101 @@ def locate_datasheet_pages(
         package_pages=_materialize(package_sel),
         rule_pages=_materialize(rule_sel),
         rendered_images=rendered,
+        total_chars=total_chars,
+    )
+
+
+_DESIGN_GUIDE_PATTERNS: tuple[tuple[re.Pattern[str], float, str], ...] = (
+    *_RULE_PATTERNS,
+    (re.compile(r"\b(?:routing|layout)\s+(?:rules?|recommendations?|guidelines?|considerations?)\b", re.IGNORECASE), 6.0, "routing_guide"),
+    (re.compile(r"\b(?:thermal\s+design|heat\s+dissipation|thermal\s+relief|ground\s+plane)\b", re.IGNORECASE), 5.0, "thermal_design"),
+    (re.compile(r"\b(?:pcb\s+stack[\s-]?up|layer\s+stack|controlled\s+impedance|50\s*(?:Ω|ohm))\b", re.IGNORECASE), 5.0, "stackup_impedance"),
+    (re.compile(r"\b(?:length\s+matching|trace\s+spacing|trace\s+separation|serpentine|skew)\b", re.IGNORECASE), 4.5, "length_match"),
+    (re.compile(r"\b(?:pull[\s-]?(?:up|down)|strapping|boot\s+mode|reset\s+circuit|10\s*k(?:Ω|ohm)?)\b", re.IGNORECASE), 4.0, "strapping_pull"),
+    (re.compile(r"\b(?:via\s+diameter|drill\s+(?:size|diameter)|hole\s+size|via\s+pitch|0\.\d+\s*mm|\d+\s*mil)\b", re.IGNORECASE), 4.0, "numeric_geom"),
+    (re.compile(r"\b(?:power\s+supply|supply\s+pins?|filtering|bulk\s+capacitor|esr|ferrite\s+bead)\b", re.IGNORECASE), 3.5, "power_filter"),
+    (re.compile(r"\b(?:crystal|oscillator|xtal|hse|lse|clock\s+(?:trace|source|layout|routing))\b", re.IGNORECASE), 5.0, "crystal_clock"),
+)
+
+_SCHEMATIC_BOM_RE = re.compile(
+    r"\b(?:bill\s+of\s+materials|reference\s+designator|qty\s+value|part\s+number\s+description|"
+    r"schematic\s+(?:diagram|page)|mfr\.?\s*part|manufacturer\s+part\s+number|"
+    r"component\s+list)\b",
+    re.IGNORECASE,
+)
+
+
+def assert_pdf_magic(pdf_path: Path) -> None:
+    """校验文件头 `%PDF-` 魔数，阻止 HTML 拦截页/损坏文件伪装成 PDF。"""
+    p = Path(pdf_path)
+    if not p.is_file():
+        raise FileNotFoundError(f"PDF 文件不存在: {p}")
+    with p.open("rb") as f:
+        header = f.read(5)
+    if header != b"%PDF-":
+        raise ValueError(
+            f"非有效 PDF 文件（缺少 %PDF- 魔数头，收到 {header!r}）：{p.name}"
+        )
+
+
+def locate_design_guide_pages(
+    pdf_path: Path,
+    *,
+    package_hint: str = "",
+    max_pages: int = 12,
+    min_score: float = 4.0,
+    max_total_chars: int = DEFAULT_MAX_TOTAL_CHARS,
+) -> LocatedDatasheet:
+    """扫描配套设计指南 PDF，定向定位布局/布线/电源/热设计/晶振时钟章节页。"""
+    pdf_path = Path(pdf_path)
+    assert_pdf_magic(pdf_path)
+
+    rule_scores: list[tuple[int, float, list[str]]] = []
+    with fitz.open(pdf_path) as doc:
+        total_pages = len(doc)
+        page_texts: dict[int, str] = {}
+        for idx in range(total_pages):
+            page_num = idx + 1
+            text = doc[idx].get_text("text") or ""
+            page_texts[page_num] = text
+            rs, rm = _score_page(
+                text, _DESIGN_GUIDE_PATTERNS, package_hint=package_hint, category="rule",
+            )
+            num_hits = len(_NUMERIC_RULE_VALUE_RE.findall(text))
+            if num_hits > 0:
+                rs += min(8.0, num_hits * 1.5)
+                rm.append(f"rule_nums:{num_hits}")
+            if _CHANGELOG_HEADER_RE.search(text):
+                rs *= 0.15
+                rm.append("changelog_discounted")
+            if _SCHEMATIC_BOM_RE.search(text):
+                rs *= 0.35
+                rm.append("schematic_bom_discounted")
+            rule_scores.append((page_num, round(rs, 3), rm))
+
+        rule_sel = _select_top_k(rule_scores, top_k=max_pages, min_score=min_score)
+        tables_cache: dict[int, list[list[list[str]]]] = {
+            page_num: _extract_tables_safe(doc[page_num - 1])
+            for page_num, _, _ in rule_sel
+        }
+
+    unique_pages: dict[int, LocatedPage] = {
+        page_num: LocatedPage(
+            page_number=page_num,
+            score=score,
+            matched_keywords=list(kws),
+            text=page_texts[page_num],
+            tables=tables_cache[page_num],
+            source_file=pdf_path.name,
+        )
+        for page_num, score, kws in rule_sel
+    }
+    total_chars = _enforce_char_budget(unique_pages, max_total_chars)
+    rule_pages = [unique_pages[p] for p, _, _ in rule_sel]
+    return LocatedDatasheet(
+        pdf_path=pdf_path,
+        total_pages=total_pages,
+        rule_pages=rule_pages,
         total_chars=total_chars,
     )
 

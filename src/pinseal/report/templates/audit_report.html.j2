@@ -476,12 +476,12 @@
               <td><span class="tier-tag tier-1">Tier 1 · 原生DRC</span></td>
               <td class="mono">{{ r.kind }}</td>
               <td class="mono dim">
-                {% if r.kind == "TRACK" %}{{ r.net }}: min={{ r.min_width_mm }}mm / def={{ r.default_width_mm }}mm ({{ r.max_current_a }}A)
+                {% if r.kind == "TRACK" %}{{ r.net }}: min={{ r.min_width_mm }}mm / def={{ r.default_width_mm }}mm ({% if r.max_current_a is none or r.spec_scope == "width_only" %}仅线宽未标电流{% else %}{{ r.max_current_a }}A{% endif %}){% if r.net_match_status == "unmatched" %} [unmatched]{% endif %}
                 {% elif r.kind == "DIFFER_ENTAIL" %}{{ r.pair }} ({{ r.pos_net }}/{{ r.neg_net }}): {{ r.impedance_ohm }}Ω, W={{ r.trace_width_mm }}mm, S={{ r.spacing_mm }}mm, skew≤{{ r.max_skew_mm }}mm
-                {% elif r.kind == "REGION_PROHIBIT" %}{{ r.zone_name }}: clearance={{ r.clearance_mm }}mm, prohibit={{ r.prohibit_types|join(",") }}
+                {% elif r.kind == "REGION_PROHIBIT" %}{{ r.zone_name }}: clearance={{ r.clearance_mm }}mm, prohibit={{ r.prohibit_types|join(",") if r.prohibit_types else "(未指定)" }}
                 {% else %}{{ r }}{% endif %}
               </td>
-              <td class="mono">p.{{ r.evidence_page }}</td>
+              <td class="mono">{% if r.source_file %}<div style="font-size:10.5px;color:var(--txt-2);">{{ r.source_file }}</div>{% endif %}p.{{ r.evidence_page }}{% if r.quote_sha256 %}<div style="font-size:9.5px;color:var(--txt-3);" title="{{ r.quote_sha256 }}">sha:{{ r.quote_sha256[:8] }}</div>{% endif %}</td>
               <td class="dim">{{ r.quote or '—' }}</td>
             </tr>
             {% endfor %}
@@ -494,8 +494,8 @@
                 {% elif r.kind == "THERMAL_VIAS" %}散热过孔 × {{ r.count }} (mode={{ r.mode }}, {{ r.board_layers }}L)
                 {% else %}{{ r }}{% endif %}
               </td>
-              <td class="mono">p.{{ chip.package.evidence_page }}</td>
-              <td class="dim">IPC-7525 &amp; 嘉立创工艺感知</td>
+              <td class="mono">{% if r.source_file %}<div style="font-size:10.5px;color:var(--txt-2);">{{ r.source_file }}</div>{% endif %}p.{{ r.evidence_page or chip.package.evidence_page }}{% if r.quote_sha256 %}<div style="font-size:9.5px;color:var(--txt-3);" title="{{ r.quote_sha256 }}">sha:{{ r.quote_sha256[:8] }}</div>{% endif %}</td>
+              <td class="dim">{{ r.quote or 'IPC-7525 & 嘉立创工艺感知' }}</td>
             </tr>
             {% endfor %}
             {% for r in rules_sections.tier3 %}
@@ -505,10 +505,11 @@
               <td class="mono dim">
                 {% if r.kind == "DECOUPLING" %}pins={{ r.target_pins|join(",") }}: {{ r.cap_value }} ≤ {{ r.max_distance_mm }}mm
                 {% elif r.kind == "STRAPPING" %}{{ r.pin_name }}#{{ r.pin_number }}: {{ r.default_state }} ({{ r.pull_resistor_ohm }}Ω)
+                {% elif r.kind == "LAYOUT_GUIDELINE" %}[{{ r.domain }}] {{ r.topic }}: {{ r.value }} {{ r.unit }}
                 {% else %}{{ r }}{% endif %}
               </td>
-              <td class="mono">p.{{ r.evidence_page }}</td>
-              <td class="dim">写入双端 DEVICE 属性 + 原理图注释</td>
+              <td class="mono">{% if r.source_file %}<div style="font-size:10.5px;color:var(--txt-2);">{{ r.source_file }}</div>{% endif %}p.{{ r.evidence_page }}{% if r.quote_sha256 %}<div style="font-size:9.5px;color:var(--txt-3);" title="{{ r.quote_sha256 }}">sha:{{ r.quote_sha256[:8] }}</div>{% endif %}</td>
+              <td class="dim">{{ r.quote or '写入双端 DEVICE 属性 + 原理图注释（非原生 DRC）' }}</td>
             </tr>
             {% endfor %}
             {% if not rules_sections.tier1 and not rules_sections.tier2 and not rules_sections.tier3 %}

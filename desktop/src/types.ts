@@ -78,6 +78,7 @@ export interface BuildRequest {
   pdf_path?: string | null;
   ir_path?: string | null;
   truth_path?: string | null;
+  design_guide_paths?: string[];
   chip: string;
   package: string;
   layers: number;

@@ -24,6 +24,7 @@ interface Props {
     pdf_path: string | null;
     ir_path: string | null;
     truth_path: string | null;
+    design_guide_paths?: string[];
     chip: string;
     package: string;
     layers: number;
@@ -65,6 +66,7 @@ export function WorkbenchView({
   const [pdfPath, setPdfPath] = useState("");
   const [irPath, setIrPath] = useState("");
   const [truthPath, setTruthPath] = useState("");
+  const [designGuidePaths, setDesignGuidePaths] = useState<string[]>([]);
   const [chip, setChip] = useState("");
   const [pkg, setPkg] = useState("");
   const [layers, setLayers] = useState<number>(4);
@@ -187,6 +189,25 @@ export function WorkbenchView({
     }
   }
 
+  async function pickDesignGuides() {
+    const selected = await openDialog({
+      multiple: true,
+      title: "选择可选配套设计指南 PDF（支持多选）",
+      filters: [{ name: "设计指南 PDF", extensions: ["pdf"] }],
+    });
+    if (!selected) return;
+    const items = (Array.isArray(selected) ? selected : [selected])
+      .map((s) => s.replace(/\\/g, "/"))
+      .filter(Boolean);
+    if (items.length) {
+      setDesignGuidePaths((prev) => Array.from(new Set([...prev, ...items])));
+    }
+  }
+
+  function removeDesignGuide(target: string) {
+    setDesignGuidePaths((prev) => prev.filter((p) => p !== target));
+  }
+
   function handleSubmit() {
     setFormError("");
     if (mode === "pdf") {
@@ -222,6 +243,7 @@ export function WorkbenchView({
       pdf_path: mode === "pdf" ? pdfPath.trim() : null,
       ir_path: mode === "offline_ir" ? irPath.trim() : null,
       truth_path: truthPath.trim() || null,
+      design_guide_paths: mode === "pdf" ? designGuidePaths : [],
       chip: chip.trim() || "offline_chip",
       package: pkg.trim() || "AUTO",
       layers,
@@ -367,6 +389,42 @@ export function WorkbenchView({
                   <button type="button" className="btn" onClick={pickIr} disabled={running}>
                     选择 IR JSON
                   </button>
+                </div>
+              )}
+
+              {mode === "pdf" && (
+                <div className="field">
+                  <label>可选设计指南 PDF（可多选 · <span className="mono">--design-guide</span>）</label>
+                  <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+                    <button type="button" className="btn btn-sm" style={{ height: 30 }} onClick={pickDesignGuides} disabled={running}>
+                      + 添加设计指南
+                    </button>
+                    {designGuidePaths.length === 0 ? (
+                      <span style={{ fontSize: 12, color: "var(--txt-3)" }}>
+                        未挂载（与无指南行为完全一致）；可挂载硬件设计指南 / 应用笔记以提升布局、电源与热设计规则召回
+                      </span>
+                    ) : (
+                      designGuidePaths.map((gp) => (
+                        <span key={gp} className="tag" title={gp} style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                          <span>{gp.split("/").pop()}</span>
+                          <button
+                            type="button"
+                            onClick={() => removeDesignGuide(gp)}
+                            disabled={running}
+                            style={{ border: "none", background: "transparent", cursor: "pointer", padding: 0, color: "var(--txt-2)" }}
+                            aria-label={`移除 ${gp}`}
+                          >
+                            ×
+                          </button>
+                        </span>
+                      ))
+                    )}
+                    {designGuidePaths.length > 0 && (
+                      <button type="button" className="btn btn-sm" style={{ height: 26 }} onClick={() => setDesignGuidePaths([])} disabled={running}>
+                        清空
+                      </button>
+                    )}
+                  </div>
                 </div>
               )}
 

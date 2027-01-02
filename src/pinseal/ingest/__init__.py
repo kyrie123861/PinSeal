@@ -3,10 +3,18 @@
 from __future__ import annotations
 
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from pinseal.ingest.design_guide import (
+    build_design_guide_record,
+    compute_quote_sha256,
+    detect_channel_rule_diffs,
+    detect_rule_conflicts,
+    merge_rules_no_overwrite,
+    tag_rules_provenance,
+)
 from pinseal.ingest.extract_package import extract_package_dims
 from pinseal.ingest.extract_pins import (
     ChannelBMode,
@@ -37,8 +45,10 @@ from pinseal.ingest.ocr_engine import OcrResult, extract_numeric_strings, run_lo
 from pinseal.ingest.pdf_locator import (
     LocatedDatasheet,
     LocatedPage,
+    assert_pdf_magic,
     format_pages_for_prompt,
     locate_datasheet_pages,
+    locate_design_guide_pages,
 )
 from pinseal.ingest.reconcile_vlm_ocr import (
     CANDIDATE_LABEL,
@@ -63,7 +73,13 @@ from pinseal.ingest.vlm_extract import (
     extract_missing_dims_with_vlm,
     load_vlm_only_config,
 )
-from pinseal.models import ChipSpecIR, PackageDimsIR, VlmOcrAudit
+from pinseal.models import (
+    ChipSpecIR,
+    DesignGuideRecord,
+    PackageDimsIR,
+    RuleConflictRecord,
+    VlmOcrAudit,
+)
 from pinseal.models.ir import DensityLevel
 from pinseal.verifier.truth_adapters import TruthTable
 
@@ -158,6 +174,9 @@ class IngestResult:
     channel_b_coverage: float | None = None
     vlm_ocr_audit: VlmOcrAudit | None = None
     rule_checklist: RuleChecklistReport | None = None
+    design_guides: list[DesignGuideRecord] = field(default_factory=list)
+    rule_conflicts: list[RuleConflictRecord] = field(default_factory=list)
+    guide_checklists: list[dict] = field(default_factory=list)
 
     def metrics_summary(self) -> dict:
         from pinseal.models.verification import (
@@ -197,6 +216,12 @@ class IngestResult:
             }
         if self.rule_checklist is not None:
             summary["rule_checklist"] = self.rule_checklist.to_dict()
+        if self.design_guides:
+            summary["design_guides"] = [g.model_dump(mode="json") for g in self.design_guides]
+        if self.rule_conflicts:
+            summary["rule_conflicts"] = [c.model_dump(mode="json") for c in self.rule_conflicts]
+        if self.guide_checklists:
+            summary["guide_checklists"] = list(self.guide_checklists)
         return summary
 
 
@@ -306,6 +331,7 @@ def extract_chip_spec_from_pdf(
     ocr_runner: Callable[[list[RenderedPageImage]], OcrResult] | None = None,
     vector_render_dpi: int = DEFAULT_VECTOR_RENDER_DPI,
     strict_rule_pages: bool = False,
+    design_guide_paths: Sequence[Path] | None = None,
 ) -> IngestResult:
     """Stage 1 + Stage 2 完整串联：PDF 定向定位 → 双通道提取 → 矢量页 VLM+OCR 三方对账 → 规则清单 → ChipSpecIR。"""
     located = locate_datasheet_pages(
@@ -356,6 +382,81 @@ def extract_chip_spec_from_pdf(
     )
 
     all_metrics = [*pin_res.metrics, pkg_metrics, *vlm_metrics, *rules_metrics_list]
+    design_guides: list[DesignGuideRecord] = []
+    rule_conflicts: list[RuleConflictRecord] = []
+    guide_checklists: list[dict] = []
+
+    if design_guide_paths:
+        main_pdf_name = Path(pdf_path).name
+        # 挂载设计指南时，为主手册规则补齐来源文件名与原文哈希
+        rules_ir = tag_rules_provenance(
+            rules_ir,
+            source_file=main_pdf_name,
+            source_kind="datasheet",
+            pages=located.rule_pages,
+        )
+        for gp in design_guide_paths:
+            gp_path = Path(gp)
+            guide_loc = locate_design_guide_pages(
+                gp_path,
+                package_hint=package_name,
+            )
+            guide_rec = build_design_guide_record(gp_path, guide_loc)
+            design_guides.append(guide_rec)
+            g_rules, g_chk, g_metrics = extract_rules_checklist(
+                guide_loc.rule_pages,
+                client,
+                chip_name=chip_name,
+                package_name=package_name,
+                pin_table=pin_res.pin_table,
+                package=package_ir,
+                strict_page_match=True,
+            )
+            all_metrics.extend(g_metrics)
+            g_rules = tag_rules_provenance(
+                g_rules,
+                source_file=gp_path.name,
+                source_kind="design_guide",
+                pages=guide_loc.rule_pages,
+            )
+            # 若配置了通道 B 客户端，设计指南与主手册同走双通道提取并检测通道间冲突
+            if channel_b_client is not None and guide_loc.rule_pages:
+                g_rules_b, _g_chk_b, g_metrics_b = extract_rules_checklist(
+                    guide_loc.rule_pages,
+                    channel_b_client,
+                    chip_name=chip_name,
+                    package_name=package_name,
+                    pin_table=pin_res.pin_table,
+                    package=package_ir,
+                    strict_page_match=True,
+                )
+                all_metrics.extend(g_metrics_b)
+                g_rules_b = tag_rules_provenance(
+                    g_rules_b,
+                    source_file=f"{gp_path.name}:channel_b",
+                    source_kind="design_guide",
+                    pages=guide_loc.rule_pages,
+                )
+                ch_conflicts = detect_channel_rule_diffs(
+                    g_rules,
+                    g_rules_b,
+                    source_file=gp_path.name,
+                )
+                rule_conflicts.extend(ch_conflicts)
+
+            guide_checklists.append({
+                "filename": gp_path.name,
+                "sha256": guide_rec.sha256,
+                "located_pages": guide_rec.located_pages,
+                "checklist": g_chk.to_dict(),
+            })
+            rules_ir, src_conflicts = merge_rules_no_overwrite(
+                rules_ir,
+                g_rules,
+                main_source_file=main_pdf_name,
+                guide_source_file=gp_path.name,
+            )
+            rule_conflicts.extend(src_conflicts)
 
     chip = normalize_rule_pin_refs(normalize_chip_pin_conventions(ChipSpecIR(
         part_number=chip_name,
@@ -375,6 +476,9 @@ def extract_chip_spec_from_pdf(
         channel_b_coverage=pin_res.channel_b_coverage,
         vlm_ocr_audit=rec_res.audit,
         rule_checklist=rule_checklist,
+        design_guides=design_guides,
+        rule_conflicts=rule_conflicts,
+        guide_checklists=guide_checklists,
     )
 
 
@@ -404,7 +508,12 @@ __all__ = [
     "RuleChecklistItem",
     "RuleChecklistReport",
     "VlmCoarsePinCheck",
+    "assert_pdf_magic",
+    "build_design_guide_record",
+    "compute_quote_sha256",
+    "detect_channel_rule_diffs",
     "detect_missing_package_fields",
+    "detect_rule_conflicts",
     "extract_chip_spec_from_pdf",
     "extract_design_rules",
     "extract_missing_dims_with_vlm",
@@ -420,6 +529,8 @@ __all__ = [
     "load_ground_truth",
     "load_vlm_only_config",
     "locate_datasheet_pages",
+    "locate_design_guide_pages",
+    "merge_rules_no_overwrite",
     "normalize_chip_pin_conventions",
     "normalize_rule_pin_refs",
     "ocr_match_tolerance_mm",
@@ -428,4 +539,5 @@ __all__ = [
     "render_vector_pages_bundle",
     "run_local_ocr",
     "run_vector_vlm_ocr_fallback",
+    "tag_rules_provenance",
 ]

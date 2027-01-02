@@ -20,6 +20,7 @@ from pydantic import (
     StrictBool,
     StrictFloat,
     StrictInt,
+    field_validator,
     model_validator,
 )
 
@@ -34,6 +35,19 @@ ElectricalType = Literal[
 PackageFamily = Literal["LQFP", "QFN", "SOIC", "DFN", "HTSSOP", "BGA"]
 DensityLevel = Literal["A", "B", "C"]
 ProhibitType = Literal["COPPER", "TRACK", "VIA", "COMPONENT"]
+RuleSourceKind = Literal["datasheet", "design_guide"]
+ConflictKind = Literal["source_conflict", "channel_diff"]
+GuidelineDomain = Literal[
+    "rf_impedance",
+    "signal_impedance",
+    "length_match",
+    "clearance",
+    "via_spec",
+    "trace_geometry",
+    "stackup",
+]
+GuidelineUnit = Literal["mm", "mil", "ohm", "deg", "count", "pct"]
+_SHA256_HEX_RE_MODEL = __import__("re").compile(r"^[0-9a-f]{64}$")
 
 
 class DimensionRange(BaseModel):
@@ -161,6 +175,9 @@ class DecouplingRule(BaseModel):
     max_distance_mm: float = Field(gt=0, description="电容距引脚最大欧氏距离（mm）")
     evidence_page: int = Field(ge=1)
     quote: str = Field(default="", description="原文片段")
+    source_file: str | None = Field(default=None, description="来源 PDF 文件名")
+    source_kind: RuleSourceKind | None = Field(default=None, description="来源类型：主手册或设计指南")
+    quote_sha256: str | None = Field(default=None, description="规范化原文片段 SHA-256")
 
 
 class DiffPairRule(BaseModel):
@@ -177,6 +194,9 @@ class DiffPairRule(BaseModel):
     max_skew_mm: float = Field(gt=0, description="对内最大长度偏差（mm）")
     evidence_page: int = Field(ge=1)
     quote: str = Field(default="")
+    source_file: str | None = Field(default=None, description="来源 PDF 文件名")
+    source_kind: RuleSourceKind | None = Field(default=None, description="来源类型：主手册或设计指南")
+    quote_sha256: str | None = Field(default=None, description="规范化原文片段 SHA-256")
 
     @model_validator(mode="after")
     def _check_pins_distinct(self) -> DiffPairRule:
@@ -195,9 +215,17 @@ class PowerTrackRule(BaseModel):
     net_pattern: str = Field(description="网络名模式，如 \"PWR\"、\"VBUS*\"、\"+5V\"")
     min_width_mm: float = Field(gt=0, description="最小线宽（mm）")
     default_width_mm: float = Field(gt=0, description="默认线宽（mm）")
-    max_current_a: float = Field(gt=0, description="承载电流上限（A）")
+    max_current_a: float | None = Field(
+        default=None, gt=0, description="承载电流上限（A；未标电流时为 None，spec_scope=width_only）")
+    spec_scope: Literal["width_and_current", "width_only"] | None = Field(
+        default=None, description="规格范围：仅线宽未标电流时标 width_only")
+    net_match_status: Literal["matched", "unmatched"] | None = Field(
+        default=None, description="网络在引脚表中的匹配状态：未命中标 unmatched")
     evidence_page: int = Field(ge=1)
     quote: str = Field(default="")
+    source_file: str | None = Field(default=None, description="来源 PDF 文件名")
+    source_kind: RuleSourceKind | None = Field(default=None, description="来源类型：主手册或设计指南")
+    quote_sha256: str | None = Field(default=None, description="规范化原文片段 SHA-256")
 
     @model_validator(mode="after")
     def _check_widths(self) -> PowerTrackRule:
@@ -205,6 +233,8 @@ class PowerTrackRule(BaseModel):
             raise ValueError(
                 f"default_width_mm({self.default_width_mm}) 必须 >= "
                 f"min_width_mm({self.min_width_mm})")
+        if self.max_current_a is None and self.spec_scope is None:
+            object.__setattr__(self, "spec_scope", "width_only")
         return self
 
 
@@ -228,6 +258,10 @@ class ThermalViaRule(BaseModel):
         default="web_placed_or_tented_2l4l",
         description="盘中孔工艺模式；2/4 层默认筋位+盖孔安全兜底")
     evidence_page: int = Field(ge=1)
+    quote: str = Field(default="", description="原文片段")
+    source_file: str | None = Field(default=None, description="来源 PDF 文件名")
+    source_kind: RuleSourceKind | None = Field(default=None, description="来源类型：主手册或设计指南")
+    quote_sha256: str | None = Field(default=None, description="规范化原文片段 SHA-256")
 
     @model_validator(mode="after")
     def _check_thermal_via_dims(self) -> ThermalViaRule:
@@ -250,6 +284,9 @@ class KeepoutRule(BaseModel):
     anchor_pins: list[str] = Field(default_factory=list, description="锚点引脚编号列表")
     evidence_page: int = Field(ge=1)
     quote: str = Field(default="")
+    source_file: str | None = Field(default=None, description="来源 PDF 文件名")
+    source_kind: RuleSourceKind | None = Field(default=None, description="来源类型：主手册或设计指南")
+    quote_sha256: str | None = Field(default=None, description="规范化原文片段 SHA-256")
 
 
 class StrappingRule(BaseModel):
@@ -263,6 +300,45 @@ class StrappingRule(BaseModel):
     pull_resistor_ohm: float = Field(gt=0, description="上下拉电阻（Ω）")
     evidence_page: int = Field(ge=1)
     quote: str = Field(default="")
+    source_file: str | None = Field(default=None, description="来源 PDF 文件名")
+    source_kind: RuleSourceKind | None = Field(default=None, description="来源类型：主手册或设计指南")
+    quote_sha256: str | None = Field(default=None, description="规范化原文片段 SHA-256")
+
+
+_GUIDELINE_VALUE_RE = __import__("re").compile(
+    r"^(?:(?P<single>\d+(?:\.\d+)?)|±\s*(?P<pm>\d+(?:\.\d+)?)|(?P<lo>\d+(?:\.\d+)?)\s+to\s+(?P<hi>\d+(?:\.\d+)?))$"
+)
+
+
+class LayoutGuidelineRule(BaseModel):
+    """严格 Tier 3 版图指导规则（绝不进入原生 DRC，仅写入报告与元属性审计）。"""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    domain: GuidelineDomain = Field(description="封闭域枚举：阻抗/等长/净空/过孔/走线几何/叠层")
+    topic: str = Field(description="规则主题短标题，如 RF 50 ohm trace / SDIO skew")
+    value: str = Field(description="原文明确数值表达：仅允许正数 / ±正数 / 正数 to 正数（禁字母单位、禁<=0）")
+    unit: GuidelineUnit = Field(description="单位白名单：mm/mil/ohm/deg/count/pct（禁 V/A/F/Hz）")
+    evidence_page: int = Field(ge=1)
+    quote: str = Field(description="原文引文片段（12–280 字符，须为当页子串且含数值）")
+    source_file: str | None = Field(default=None, description="来源 PDF 文件名")
+    source_kind: RuleSourceKind | None = Field(default=None, description="来源类型：主手册或设计指南")
+    quote_sha256: str | None = Field(default=None, description="规范化原文片段 SHA-256")
+
+    @field_validator("value")
+    @classmethod
+    def _validate_guideline_value(cls, val: str) -> str:
+        s = val.strip()
+        m = _GUIDELINE_VALUE_RE.match(s)
+        if not m:
+            raise ValueError(
+                f"LayoutGuidelineRule.value 格式非法（仅允许纯正数 / ±正数 / 正数 to 正数，禁字母单位与负号）：{val!r}"
+            )
+        for group_name in ("single", "pm", "lo", "hi"):
+            num_s = m.group(group_name)
+            if num_s is not None and float(num_s) <= 0.0:
+                raise ValueError(f"LayoutGuidelineRule.value 必须严格 > 0，收到：{val!r}")
+        return s
 
 
 class DesignRulesIR(BaseModel):
@@ -276,6 +352,9 @@ class DesignRulesIR(BaseModel):
     thermal_via_rule: ThermalViaRule | None = None
     keepout_rules: list[KeepoutRule] = Field(default_factory=list)
     strapping_rules: list[StrappingRule] = Field(default_factory=list)
+    layout_guidelines: list[LayoutGuidelineRule] = Field(
+        default_factory=list,
+        description="严格 Tier 3 版图指导规则（绝不进原生 DRC；空列表在哈希规范化中剥键保历史兼容）")
 
 
 # ---------------------------------------------------------------- 聚合
@@ -431,6 +510,53 @@ class VlmOcrAudit(BaseModel):
         default_factory=dict, description="降级黄屏时供 pending 预填的 VLM 候选值")
 
 
+class DesignGuideRecord(BaseModel):
+    """挂载的设计指南 PDF 审计记录（SHA-256 进审计链，篡改/缺失 fail-closed）。"""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    filename: str = Field(description="设计指南 PDF 文件名（不含目录）")
+    path: str = Field(default="", description="挂载时的源路径（规范化斜杠）")
+    sha256: str = Field(description="设计指南 PDF 文件 SHA-256（64 位小写 hex）")
+    size_bytes: StrictInt = Field(ge=0, description="文件字节数")
+    total_pages: StrictInt = Field(ge=1, description="PDF 总页数")
+    located_pages: list[StrictInt] = Field(
+        default_factory=list, description="定位的布局/布线/电源/热设计规则页码")
+
+    @field_validator("sha256")
+    @classmethod
+    def _validate_sha256_hex(cls, val: str) -> str:
+        norm = val.strip().lower()
+        if not _SHA256_HEX_RE_MODEL.match(norm):
+            raise ValueError(f"设计指南 sha256 必须为 64 位小写十六进制串，收到：{val!r}")
+        return norm
+
+
+class RuleConflictRecord(BaseModel):
+    """设计指南与主手册规则冲突记录（触发 L2 黄屏 REVIEW_REQUIRED，严禁静默覆盖）。"""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    category: str = Field(description="规则类别，如 diff_pair_rules / power_track_rules")
+    subject: str = Field(description="冲突对象标识，如 USB_DIFF / VBUS / thermal_via")
+    conflict_kind: ConflictKind = Field(
+        default="source_conflict",
+        description="冲突类型：source_conflict（主手册 vs 指南）或 channel_diff（通道 A vs 通道 B 单边差异）")
+    main_source: str = Field(description="主手册/通道 A 来源标识（文件名 + 页码）")
+    main_value: str = Field(description="主手册/通道 A 规则摘要值")
+    guide_source: str = Field(description="设计指南/通道 B 来源标识（文件名 + 页码）")
+    guide_value: str = Field(description="设计指南/通道 B 规则摘要值")
+    main_quote_sha256: str = Field(default="", description="主手册原文片段 SHA-256")
+    guide_quote_sha256: str = Field(default="", description="设计指南原文片段 SHA-256")
+    evidence_page: StrictInt = Field(default=1, ge=1, description="指南冲突页码")
+    rule_index: StrictInt | None = Field(
+        default=None, ge=0, description="主手册侧对应规则在列表中的索引（供 --resolve 精确回写）")
+    main_rule_payload: dict[str, Any] | None = Field(
+        default=None, description="主手册侧规则完整 JSON 载荷（可选）")
+    guide_rule_payload: dict[str, Any] | None = Field(
+        default=None, description="指南/通道 B 侧规则完整 JSON 载荷（供 --resolve 精确回写替换）")
+
+
 class AuditContextIR(BaseModel):
     """L2 暂停/落盘时嵌入 ChipSpecIR 的审计上下文锚点（三审 P1-3 上下文锚点嵌入 IR + P2-1）。"""
 
@@ -454,6 +580,10 @@ class AuditContextIR(BaseModel):
         default=None, description="前序或本轮人工补填 EPAD 审计留痕")
     vlm_ocr_audit: VlmOcrAudit | None = Field(
         default=None, description="矢量页 VLM+OCR 双路提取与三方对账审计留痕")
+    design_guides: list[DesignGuideRecord] = Field(
+        default_factory=list, description="挂载的设计指南 PDF 审计清单（含 SHA-256）")
+    rule_conflicts: list[RuleConflictRecord] = Field(
+        default_factory=list, description="指南与主手册规则冲突清单（触发 L2 黄屏，严禁静默覆盖）")
 
 
 class ChipSpecIR(BaseModel):

@@ -16,6 +16,7 @@ from pinseal.models import ChipSpecIR, DesignRulesIR
 # Tier 3 元属性键（结构化 JSON 字符串，供 verify 审计与 HTML 报告消费）
 TIER3_DECOUPLING_KEY = "PinSeal.Tier3.Decoupling"
 TIER3_STRAPPING_KEY = "PinSeal.Tier3.Strapping"
+TIER3_LAYOUT_GUIDELINES_KEY = "PinSeal.Tier3.LayoutGuidelines"
 TIER3_NOTE_KEY = "PinSeal.Tier3.Note"
 
 
@@ -62,23 +63,53 @@ def emit_device_doc(
     })
 
 
+def _prov_fields(rule: object) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for k in ("source_file", "source_kind", "quote_sha256"):
+        v = getattr(rule, k, None)
+        if v:
+            out[k] = str(v)
+    return out
+
+
 def tier3_attributes_from(rules: DesignRulesIR) -> dict[str, str]:
-    """从 DesignRulesIR 提取 Tier 3 结构化元属性（去耦 / Strapping，含 PDF 页码溯源）。"""
+    """从 DesignRulesIR 提取 Tier 3 结构化元属性（去耦 / Strapping，含 PDF 页码与来源哈希溯源）。"""
     out: dict[str, str] = {}
     if rules.decoupling_rules:
         out[TIER3_DECOUPLING_KEY] = json.dumps(
             [{"target_pins": r.target_pins, "cap_value": r.cap_value,
-              "max_distance_mm": r.max_distance_mm, "evidence_page": r.evidence_page}
+              "max_distance_mm": r.max_distance_mm, "evidence_page": r.evidence_page,
+              **_prov_fields(r)}
              for r in rules.decoupling_rules],
             ensure_ascii=False, separators=(",", ":"))
     if rules.strapping_rules:
         out[TIER3_STRAPPING_KEY] = json.dumps(
             [{"pin_number": r.pin_number, "pin_name": r.pin_name,
               "default_state": r.default_state, "pull_resistor_ohm": r.pull_resistor_ohm,
-              "evidence_page": r.evidence_page}
+              "evidence_page": r.evidence_page, "quote": r.quote,
+              **_prov_fields(r)}
              for r in rules.strapping_rules],
             ensure_ascii=False, separators=(",", ":"))
+    if rules.layout_guidelines:
+        out[TIER3_LAYOUT_GUIDELINES_KEY] = json.dumps(
+            [{"domain": r.domain, "topic": r.topic, "value": r.value, "unit": r.unit,
+              "evidence_page": r.evidence_page, "quote": r.quote,
+              **_prov_fields(r)}
+             for r in rules.layout_guidelines],
+            ensure_ascii=False, separators=(",", ":"))
     return out
+
+
+def _fmt_source_ref(rule: object) -> str:
+    sf = getattr(rule, "source_file", None)
+    qh = getattr(rule, "quote_sha256", None)
+    page = getattr(rule, "evidence_page", "")
+    parts = [f"p.{page}"]
+    if sf:
+        parts.insert(0, str(sf))
+    if qh:
+        parts.append(f"sha={str(qh)[:8]}")
+    return " ".join(parts)
 
 
 def format_tier3_note(rules: DesignRulesIR) -> str | None:
@@ -87,10 +118,10 @@ def format_tier3_note(rules: DesignRulesIR) -> str | None:
     for r in rules.decoupling_rules:
         pins = ",".join(r.target_pins)
         parts.append(
-            f"Decoupling[{pins}]: {r.cap_value} <= {r.max_distance_mm}mm (p.{r.evidence_page})")
+            f"Decoupling[{pins}]: {r.cap_value} <= {r.max_distance_mm}mm ({_fmt_source_ref(r)})")
     for r in rules.strapping_rules:
         pull = f" {int(r.pull_resistor_ohm)}ohm" if r.pull_resistor_ohm is not None else ""
         parts.append(
             f"Strapping[{r.pin_name}#{r.pin_number}]: {r.default_state}{pull} "
-            f"(p.{r.evidence_page})")
+            f"({_fmt_source_ref(r)})")
     return " | ".join(parts) if parts else None

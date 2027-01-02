@@ -169,21 +169,33 @@ def _rules_sections(chip: ChipSpecIR, manifest: dict | None, footprint: Footprin
             "tier3": manifest.get("tier3_metadata_audit", []),
             "notes": manifest.get("notes", []),
         }
+    def _r_prov(r: object) -> dict[str, Any]:
+        out: dict[str, Any] = {}
+        for k in ("source_file", "source_kind", "quote_sha256"):
+            v = getattr(r, k, None)
+            if v:
+                out[k] = v
+        return out
+
     rules = chip.rules
     tier1 = [
         *[{"kind": "TRACK", "name": f"{r.net_pattern}_TRACK", "net": r.net_pattern,
            "min_width_mm": r.min_width_mm, "default_width_mm": r.default_width_mm,
-           "max_current_a": r.max_current_a, "evidence_page": r.evidence_page, "quote": r.quote}
+           "max_current_a": r.max_current_a,
+           "spec_scope": r.spec_scope or ("width_only" if r.max_current_a is None else "width_and_current"),
+           "net_match_status": r.net_match_status or "matched",
+           "evidence_page": r.evidence_page, "quote": r.quote,
+           **_r_prov(r)}
           for r in rules.power_track_rules],
         *[{"kind": "DIFFER_ENTAIL", "name": r.pair_name, "pair": r.pair_name,
            "impedance_ohm": r.impedance_ohm, "trace_width_mm": r.trace_width_mm,
            "spacing_mm": r.spacing_mm, "max_skew_mm": r.max_skew_mm,
            "pos_net": r.pos_pin, "neg_net": r.neg_pin,
-           "evidence_page": r.evidence_page, "quote": r.quote}
+           "evidence_page": r.evidence_page, "quote": r.quote, **_r_prov(r)}
           for r in rules.diff_pair_rules],
         *[{"kind": "REGION_PROHIBIT", "zone_name": r.zone_name, "clearance_mm": r.clearance_mm,
            "prohibit_types": r.prohibit_types, "anchor_pins": r.anchor_pins,
-           "evidence_page": r.evidence_page, "quote": r.quote}
+           "evidence_page": r.evidence_page, "quote": r.quote, **_r_prov(r)}
           for r in rules.keepout_rules],
     ]
     tier2 = (
@@ -191,19 +203,31 @@ def _rules_sections(chip: ChipSpecIR, manifest: dict | None, footprint: Footprin
             {"kind": "STENCIL_APERTURES", "count": len(footprint.stencil_apertures),
              "summary": dict(footprint.stencil_summary)},
             {"kind": "THERMAL_VIAS", "count": len(footprint.thermal_vias),
-             "mode": footprint.via_in_pad_mode, "board_layers": footprint.board_layers},
+             "mode": footprint.via_in_pad_mode, "board_layers": footprint.board_layers,
+             **(
+                 {"evidence_page": rules.thermal_via_rule.evidence_page,
+                  "quote": rules.thermal_via_rule.quote,
+                  **_r_prov(rules.thermal_via_rule)}
+                 if rules.thermal_via_rule is not None
+                 else {}
+             )},
         ]
         if footprint is not None
         else []
     )
     tier3 = [
         *[{"kind": "DECOUPLING", "target_pins": r.target_pins, "cap_value": r.cap_value,
-           "max_distance_mm": r.max_distance_mm, "evidence_page": r.evidence_page}
+           "max_distance_mm": r.max_distance_mm, "evidence_page": r.evidence_page,
+           "quote": r.quote, **_r_prov(r)}
           for r in rules.decoupling_rules],
         *[{"kind": "STRAPPING", "pin_number": r.pin_number, "pin_name": r.pin_name,
            "default_state": r.default_state, "pull_resistor_ohm": r.pull_resistor_ohm,
-           "evidence_page": r.evidence_page}
+           "evidence_page": r.evidence_page, "quote": r.quote, **_r_prov(r)}
           for r in rules.strapping_rules],
+        *[{"kind": "LAYOUT_GUIDELINE", "domain": r.domain, "topic": r.topic,
+           "value": r.value, "unit": r.unit,
+           "evidence_page": r.evidence_page, "quote": r.quote, **_r_prov(r)}
+          for r in rules.layout_guidelines],
     ]
     return {
         "tier1": tier1,

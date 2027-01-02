@@ -154,11 +154,22 @@ def inject_pcb_rules(
             ]}},
         }, row_id=["RULE", "TRACK", name])
         _register_selector("NET", rule.net_pattern, "TRACK", name)
+        target_net = rule.net_pattern.strip().upper()
+        net_matched = bool(target_net) and any(
+            p.name.strip().upper() == target_net for p in chip.pin_table.pins
+        )
+        scope = rule.spec_scope or ("width_only" if rule.max_current_a is None else "width_and_current")
+        match_status = rule.net_match_status or ("matched" if net_matched else "unmatched")
         result.track_rules.append({
             "name": name, "net": rule.net_pattern, "min_mil": min_mil,
             "def_mil": def_mil, "max_mil": def_mil,
             "max_current_a": rule.max_current_a,
-            "evidence_page": rule.evidence_page, "quote": rule.quote})
+            "spec_scope": scope,
+            "net_match_status": match_status,
+            "evidence_page": rule.evidence_page, "quote": rule.quote,
+            **({"source_file": rule.source_file} if rule.source_file else {}),
+            **({"source_kind": rule.source_kind} if rule.source_kind else {}),
+            **({"quote_sha256": rule.quote_sha256} if rule.quote_sha256 else {})})
 
     # --- Tier 1: 差分对 DIFFER_ENTAIL（拼写必须准确）---
     for rule in rules.diff_pair_rules:
@@ -188,7 +199,10 @@ def inject_pcb_rules(
             "impedance_ohm": rule.impedance_ohm,
             "pos_net": pos_net, "neg_net": neg_net,
             "pos_pin": rule.pos_pin, "neg_pin": rule.neg_pin,
-            "evidence_page": rule.evidence_page, "quote": rule.quote})
+            "evidence_page": rule.evidence_page, "quote": rule.quote,
+            **({"source_file": rule.source_file} if rule.source_file else {}),
+            **({"source_kind": rule.source_kind} if rule.source_kind else {}),
+            **({"quote_sha256": rule.quote_sha256} if rule.quote_sha256 else {})})
 
     # --- RULE_SELECTOR（按 selector 键去重并合并 ruleKeyValue，防止 DUPLICATE_ID）---
     # JLCEDA Pro 4.1.148+ 严格 SCHEMA_TYPE：TRuleSelectorWire.parent 声明为非必需数组，
@@ -244,7 +258,7 @@ def inject_pcb_rules(
             "groupId": 0, "locked": False, "layerId": 1,
             "width": REGION_LINE_WIDTH_MIL,
             "regionType": "PROHIBIT",
-            "prohibitType": list(keepout.prohibit_types) or ["TRACK", "VIA"],
+            "prohibitType": list(keepout.prohibit_types),
             "path": path, "name": "PROHIBIT",
         }, row_id=new_hex16())
         result.regions.append({
@@ -252,7 +266,10 @@ def inject_pcb_rules(
             "prohibit_types": list(keepout.prohibit_types),
             "anchor_pins": list(keepout.anchor_pins),
             "center_mil": [round_mil(cx), round_mil(cy)],
-            "evidence_page": keepout.evidence_page, "quote": keepout.quote})
+            "evidence_page": keepout.evidence_page, "quote": keepout.quote,
+            **({"source_file": keepout.source_file} if keepout.source_file else {}),
+            **({"source_kind": keepout.source_kind} if keepout.source_kind else {}),
+            **({"quote_sha256": keepout.quote_sha256} if keepout.quote_sha256 else {})})
 
     return result
 

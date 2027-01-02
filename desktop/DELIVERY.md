@@ -1,7 +1,7 @@
 # PinSeal 桌面工作台（exe 壳）交付与强审整改记录
 
 > **状态**：`WAITING_STRONG_REVIEW`（未提交、未推送）
-> **基线内核**：`e3ad7d8`（`src/pinseal/`、`benchmarks/results/`、`tests/conftest.py`、`skill/` 零改动）
+> **基线内核**：基于 `e3ad7d8` 叠加设计指南挂载与复审整改改动（`benchmarks/results/`、`tests/conftest.py`、`skill/` 零改动）
 
 ---
 
@@ -11,11 +11,11 @@
 |---|---|
 | **便携交付目录** | `D:\Projects\HardwareAgent\desktop\release\PinSeal\` |
 | **主程序路径** | `D:\Projects\HardwareAgent\desktop\release\PinSeal\pinseal-workbench.exe` |
-| **主程序大小** | `4,707,840` bytes（4.49 MB） |
-| **主程序修改时间** | `2027-01-02 14:30:34` |
-| **主程序 SHA-256** | `EF59E56F0502C7C9FE197B91F0A868E3E68AD9EE0A952D3AFA969891EA570FD8` |
-| **内置 Sidecar** | `D:\Projects\HardwareAgent\desktop\release\PinSeal\resources\sidecar\pinseal-sidecar\pinseal-sidecar.exe`（`16,216,534` bytes，修改时间 `2027-01-02 14:28:05`） |
-| **便携包总大小** | `286,149,569` bytes（`272.89 MB`，较首轮 `312.22 MB` 减重 **`39.33 MB`**） |
+| **主程序大小** | `4,625,408` bytes（4.41 MB） |
+| **主程序修改时间** | `2027-01-02 16:11:13` |
+| **主程序 SHA-256** | `86F102A364D901D343AFE431608056ED86730FECDEF9ED13BC83F9523E5378B1` |
+| **内置 Sidecar** | `D:\Projects\HardwareAgent\desktop\release\PinSeal\resources\sidecar\pinseal-sidecar\pinseal-sidecar.exe`（`16,255,268` bytes，修改时间 `2027-01-02 18:53:59`，SHA-256 `C4AC31A75E780BAD2B90CE106D669F498304FF935DE00171FAABF1D31910E0D1`） |
+| **便携包总大小** | `286,107,029` bytes（`272.85 MB`，含 `--design-guide` 终审尾项修复 sidecar 同步） |
 | **运行依赖** | 无需安装 Python（依赖系统 WebView2 Runtime）；真机校验自动探测本机 `lceda-pro.exe`（实测 `JLCEDA 4.1.148.7025a4ca`） |
 
 ---
@@ -75,6 +75,7 @@
 
 ## 四、内核回归门禁
 
-- `python -m ruff check src tests scripts` → **`All checks passed!`**
-- `cases/case04_fault_injection/run.ps1` → **`All Case 04 assertions PASSED!`**
-- `git diff --name-only -- src/ benchmarks/results/ tests/conftest.py skill/` → **空**（内核与基线测试零改动；本轮未修改 `src/`，上轮已验证 `416` 离线 + `9` 真机 `JLCEDA 4.1.148.7025a4ca` 全量 `425 passed`）
+- `python -m pytest`（宿主机全量，含真实 `JLCEDA 4.1.148.7025a4ca` 与新增 19 项设计指南/终审回归测试）→ **`444 passed, 0 failed`**
+- `python -m ruff check src tests` → **`All checks passed!`**
+- `pnpm --dir desktop exec tsc --noEmit` → **`0 errors`**
+- `git diff --name-only -- benchmarks/results/ tests/conftest.py skill/` → **空**（基线红线文件零改动；`src/` 含本轮设计指南挂载与复审整改改动）

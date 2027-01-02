@@ -229,7 +229,12 @@ def build_rules_manifest(
                "min_width_mm": round(t["min_mil"] / MM_TO_MIL, 4),
                "default_width_mm": round(t["def_mil"] / MM_TO_MIL, 4),
                "max_current_a": t["max_current_a"],
-               "evidence_page": t["evidence_page"], "quote": t["quote"]}
+               "spec_scope": t.get("spec_scope", "width_only" if t["max_current_a"] is None else "width_and_current"),
+               "net_match_status": t.get("net_match_status", "matched"),
+               "evidence_page": t["evidence_page"], "quote": t["quote"],
+               **({"source_file": t["source_file"]} if t.get("source_file") else {}),
+               **({"source_kind": t["source_kind"]} if t.get("source_kind") else {}),
+               **({"quote_sha256": t["quote_sha256"]} if t.get("quote_sha256") else {})}
               for t in rules.track_rules],
             *[{"kind": "DIFFER_ENTAIL", "name": d["name"], "pair": d["pair"],
                "impedance_ohm": d["impedance_ohm"],
@@ -237,31 +242,67 @@ def build_rules_manifest(
                "spacing_mm": round(d["spacing_mil"] / MM_TO_MIL, 4),
                "max_skew_mm": round(d["tolerance_mil"] / MM_TO_MIL, 4),
                "pos_net": d["pos_net"], "neg_net": d["neg_net"],
-               "evidence_page": d["evidence_page"], "quote": d["quote"]}
+               "evidence_page": d["evidence_page"], "quote": d["quote"],
+               **({"source_file": d["source_file"]} if d.get("source_file") else {}),
+               **({"source_kind": d["source_kind"]} if d.get("source_kind") else {}),
+               **({"quote_sha256": d["quote_sha256"]} if d.get("quote_sha256") else {})}
               for d in rules.diff_rules],
             *[{"kind": "REGION_PROHIBIT", "zone_name": r["zone_name"],
                "clearance_mm": r["clearance_mm"],
                "prohibit_types": r["prohibit_types"], "anchor_pins": r["anchor_pins"],
                "center_mil": r["center_mil"],
-               "evidence_page": r["evidence_page"], "quote": r["quote"]}
+               "evidence_page": r["evidence_page"], "quote": r["quote"],
+               **({"source_file": r["source_file"]} if r.get("source_file") else {}),
+               **({"source_kind": r["source_kind"]} if r.get("source_kind") else {}),
+               **({"quote_sha256": r["quote_sha256"]} if r.get("quote_sha256") else {})}
               for r in rules.regions],
         ],
         "tier2_geometry": [
             {"kind": "STENCIL_APERTURES", "count": len(footprint.stencil_apertures),
              "summary": dict(footprint.stencil_summary)},
             {"kind": "THERMAL_VIAS", "count": len(footprint.thermal_vias),
-             "mode": footprint.via_in_pad_mode, "board_layers": effective_layers},
+             "mode": footprint.via_in_pad_mode, "board_layers": effective_layers,
+             **(
+                 {
+                     "evidence_page": chip.rules.thermal_via_rule.evidence_page,
+                     **({"quote": chip.rules.thermal_via_rule.quote}
+                        if chip.rules.thermal_via_rule.quote else {}),
+                     **({"source_file": chip.rules.thermal_via_rule.source_file}
+                        if chip.rules.thermal_via_rule.source_file else {}),
+                     **({"source_kind": chip.rules.thermal_via_rule.source_kind}
+                        if chip.rules.thermal_via_rule.source_kind else {}),
+                     **({"quote_sha256": chip.rules.thermal_via_rule.quote_sha256}
+                        if chip.rules.thermal_via_rule.quote_sha256 else {}),
+                 }
+                 if chip.rules.thermal_via_rule is not None
+                 else {}
+             )},
         ],
         "tier3_metadata_audit": [
             *[{"kind": "DECOUPLING", "target_pins": r.target_pins,
                "cap_value": r.cap_value,
-               "max_distance_mm": r.max_distance_mm, "evidence_page": r.evidence_page}
+               "max_distance_mm": r.max_distance_mm, "evidence_page": r.evidence_page,
+               **({"quote": r.quote} if r.quote else {}),
+               **({"source_file": r.source_file} if r.source_file else {}),
+               **({"source_kind": r.source_kind} if r.source_kind else {}),
+               **({"quote_sha256": r.quote_sha256} if r.quote_sha256 else {})}
               for r in chip.rules.decoupling_rules],
             *[{"kind": "STRAPPING", "pin_number": r.pin_number, "pin_name": r.pin_name,
                "default_state": r.default_state,
                "pull_resistor_ohm": r.pull_resistor_ohm,
-               "evidence_page": r.evidence_page}
+               "evidence_page": r.evidence_page,
+               **({"quote": r.quote} if r.quote else {}),
+               **({"source_file": r.source_file} if r.source_file else {}),
+               **({"source_kind": r.source_kind} if r.source_kind else {}),
+               **({"quote_sha256": r.quote_sha256} if r.quote_sha256 else {})}
               for r in chip.rules.strapping_rules],
+            *[{"kind": "LAYOUT_GUIDELINE", "domain": r.domain, "topic": r.topic,
+               "value": r.value, "unit": r.unit,
+               "evidence_page": r.evidence_page, "quote": r.quote,
+               **({"source_file": r.source_file} if r.source_file else {}),
+               **({"source_kind": r.source_kind} if r.source_kind else {}),
+               **({"quote_sha256": r.quote_sha256} if r.quote_sha256 else {})}
+              for r in chip.rules.layout_guidelines],
         ],
         "notes": [
             ("Tier 3（去耦距离/Strapping）非嘉立创原生 DRC：已写入双端 DEVICE 扩展属性"

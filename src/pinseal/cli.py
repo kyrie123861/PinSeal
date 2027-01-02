@@ -61,9 +61,17 @@ from pinseal.models import (
     AuditContextIR,
     CheckIssue,
     ChipSpecIR,
+    DecouplingRule,
+    DesignGuideRecord,
+    DiffPairRule,
     FootprintGeom,
     IngestMetricsAudit,
+    KeepoutRule,
     ManualEpadFillAudit,
+    PowerTrackRule,
+    RuleConflictRecord,
+    StrappingRule,
+    ThermalViaRule,
     VerificationReport,
     VlmOcrAudit,
     is_dim_missing_or_nonpositive,
@@ -129,10 +137,43 @@ def _parse_density(density: str) -> DensityLevel:
 _SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
+def _strip_empty_rule_provenance(rules_dict: dict) -> None:
+    """剔除值为 None/空串的可选设计指南溯源键与空 layout_guidelines，确保无指南 IR 的哈希与历史 100% 一致。"""
+    opt_keys = ("source_file", "source_kind", "quote_sha256")
+    for list_key in (
+        "decoupling_rules",
+        "diff_pair_rules",
+        "power_track_rules",
+        "keepout_rules",
+        "strapping_rules",
+        "layout_guidelines",
+    ):
+        entries = rules_dict.get(list_key)
+        if isinstance(entries, list):
+            for entry in entries:
+                if isinstance(entry, dict):
+                    for k in opt_keys:
+                        if entry.get(k) in (None, ""):
+                            entry.pop(k, None)
+                    if list_key == "power_track_rules":
+                        for k in ("spec_scope", "net_match_status"):
+                            if entry.get(k) in (None, ""):
+                                entry.pop(k, None)
+    if rules_dict.get("layout_guidelines") in (None, []):
+        rules_dict.pop("layout_guidelines", None)
+    tv = rules_dict.get("thermal_via_rule")
+    if isinstance(tv, dict):
+        for k in (*opt_keys, "quote"):
+            if tv.get(k) in (None, ""):
+                tv.pop(k, None)
+
+
 def compute_chip_ir_sha256(chip: ChipSpecIR) -> str:
     """计算规范化工程核心 ChipSpecIR（不含 audit_context 审计锚点）JSON 字节的 SHA-256。"""
     dump = chip.model_dump(mode="json")
     dump.pop("audit_context", None)
+    if isinstance(dump.get("rules"), dict):
+        _strip_empty_rule_provenance(dump["rules"])
     canonical = json.dumps(
         dump,
         sort_keys=True,
@@ -240,6 +281,212 @@ def compute_vlm_ocr_audit_sha256(vlm_audit: VlmOcrAudit | None) -> str | None:
         separators=(",", ":"),
     ).encode("utf-8")
     return hashlib.sha256(canonical).hexdigest()
+
+
+def extract_design_guides(raw: object) -> list[DesignGuideRecord]:
+    if not raw:
+        return []
+    if not isinstance(raw, list):
+        raise TypeError("design_guides 必须为数组")
+    return [
+        r if isinstance(r, DesignGuideRecord) else DesignGuideRecord.model_validate(r)
+        for r in raw
+    ]
+
+
+def compute_design_guides_sha256(guides: list[DesignGuideRecord] | None) -> str | None:
+    """计算挂载的设计指南清单 SHA-256（无指南时返回 None，保持历史哈希兼容）。"""
+    if not guides:
+        return None
+    normalized = sorted(
+        (
+            {
+                "filename": g.filename,
+                "sha256": g.sha256.strip().lower(),
+                "size_bytes": int(g.size_bytes),
+                "total_pages": int(g.total_pages),
+                "located_pages": sorted(int(p) for p in g.located_pages),
+            }
+            for g in guides
+        ),
+        key=lambda item: (item["filename"], item["sha256"]),
+    )
+    canonical = json.dumps(
+        normalized,
+        sort_keys=True,
+        ensure_ascii=False,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return hashlib.sha256(canonical).hexdigest()
+
+
+def extract_rule_conflicts(raw: object) -> list[RuleConflictRecord]:
+    if not raw:
+        return []
+    if not isinstance(raw, list):
+        raise TypeError("rule_conflicts 必须为数组")
+    return [
+        r if isinstance(r, RuleConflictRecord) else RuleConflictRecord.model_validate(r)
+        for r in raw
+    ]
+
+
+def compute_rule_conflicts_sha256(conflicts: list[RuleConflictRecord] | None) -> str | None:
+    """计算规范化规则冲突清单 SHA-256（空列表返回 None，保历史哈希兼容）。"""
+    if not conflicts:
+        return None
+    normalized = sorted(
+        (c.model_dump(mode="json") for c in conflicts),
+        key=lambda item: (item["category"], item["subject"], item["guide_source"], item["main_source"]),
+    )
+    canonical = json.dumps(
+        normalized,
+        sort_keys=True,
+        ensure_ascii=False,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return hashlib.sha256(canonical).hexdigest()
+
+
+_RULE_MODEL_BY_CATEGORY = {
+    "decoupling_rules": DecouplingRule,
+    "diff_pair_rules": DiffPairRule,
+    "power_track_rules": PowerTrackRule,
+    "thermal_via_rule": ThermalViaRule,
+    "keepout_rules": KeepoutRule,
+    "strapping_rules": StrappingRule,
+}
+
+
+def _apply_resolved_rule_conflicts(
+    chip: ChipSpecIR,
+    conflicts: list[RuleConflictRecord],
+    adjudications: list[AdjudicationItem],
+) -> tuple[ChipSpecIR, list[RuleConflictRecord], list[CheckIssue]]:
+    """P0②：--resolve 对 V3_RULE_SOURCE_CONFLICT/CHANNEL_DIFF 真回写替换规则并清已裁决项留痕。"""
+    if not conflicts or not adjudications:
+        return chip, list(conflicts), []
+    adj_by_subj = {
+        a.pin_or_field.strip(): a
+        for a in adjudications
+        if not is_epad_adjudication_item(a) and a.pin_or_field.strip()
+    }
+    remaining: list[RuleConflictRecord] = []
+    trace_issues: list[CheckIssue] = []
+    rules = chip.rules
+    pending_deletes: dict[str, set[int]] = {}
+    delete_thermal = False
+
+    for c in conflicts:
+        adj = adj_by_subj.get(c.subject)
+        if adj is None:
+            remaining.append(c)
+            continue
+        chosen = adj.chosen_value.strip()
+        picked_guide = chosen == c.guide_value.strip()
+        picked_main = chosen == c.main_value.strip()
+        if not picked_guide and not picked_main:
+            remaining.append(c)
+            continue
+
+        replaced = False
+        deleted = False
+        if chosen == "<absent>" and c.conflict_kind == "channel_diff":
+            if c.category == "thermal_via_rule":
+                if rules.thermal_via_rule is not None:
+                    delete_thermal = True
+                    deleted = True
+            else:
+                lst = list(getattr(rules, c.category))
+                idx = c.rule_index
+                if idx is not None and 0 <= idx < len(lst):
+                    pending_deletes.setdefault(c.category, set()).add(idx)
+                    deleted = True
+        elif picked_guide and c.guide_rule_payload is not None:
+            model_cls = _RULE_MODEL_BY_CATEGORY.get(c.category)
+            if model_cls is not None:
+                new_rule = model_cls.model_validate(c.guide_rule_payload)
+                if c.category == "thermal_via_rule":
+                    rules = rules.model_copy(update={"thermal_via_rule": new_rule})
+                    replaced = True
+                else:
+                    lst = list(getattr(rules, c.category))
+                    idx = c.rule_index
+                    if idx is not None and 0 <= idx < len(lst):
+                        lst[idx] = new_rule
+                        rules = rules.model_copy(update={c.category: lst})
+                        replaced = True
+                    else:
+                        lst.append(new_rule)
+                        rules = rules.model_copy(update={c.category: lst})
+                        replaced = True
+        side_label = "设计指南/通道B" if picked_guide else "主手册/通道A"
+        src_label = c.guide_source if picked_guide else c.main_source
+        code = (
+            "V3_RULE_CHANNEL_DIFF_RESOLVED"
+            if c.conflict_kind == "channel_diff"
+            else "V3_RULE_SOURCE_CONFLICT_RESOLVED"
+        )
+        action_note = (
+            "（已真删单边幻觉规则）" if deleted
+            else ("（已回写替换 IR 规则）" if replaced else "（保留原规则）")
+        )
+        trace_issues.append(CheckIssue(
+            severity="INFO",
+            code=code,
+            category="rules",
+            subject=c.subject,
+            evidence_page=c.evidence_page,
+            message=(
+                f"规则冲突已人工裁决放行（{c.subject}）：采纳{side_label} {src_label}=「{chosen}」"
+                f"{action_note}"
+            ),
+            detail=(
+                f"reviewer_note={adj.reviewer_note.strip() or '—'}; "
+                f"replaced={replaced}; deleted={deleted}; guide_quote_sha256={c.guide_quote_sha256[:12]}"
+            ),
+        ))
+
+    # 统一按原下标集合过滤删除，杜绝同类别多条 <absent> 删除时下标左移误删
+    if delete_thermal:
+        rules = rules.model_copy(update={"thermal_via_rule": None})
+    if pending_deletes:
+        updates = {
+            cat: [item for i, item in enumerate(getattr(rules, cat)) if i not in idxs]
+            for cat, idxs in pending_deletes.items()
+        }
+        rules = rules.model_copy(update=updates)
+
+    return chip.model_copy(update={"rules": rules}), remaining, trace_issues
+
+
+def _verify_design_guide_files(
+    guides: list[DesignGuideRecord] | None,
+    ir_path: Path | None,
+) -> str | None:
+    """核验盘上设计指南 PDF 与审计链记录的 SHA-256 是否一致（篡改/缺失 fail-closed）。"""
+    if not guides:
+        return None
+    for g in guides:
+        candidates: list[Path] = []
+        if g.path:
+            candidates.append(Path(g.path))
+        if ir_path is not None:
+            candidates.append(Path(ir_path).parent / "design_guides" / g.filename)
+        found = next((p for p in candidates if p.is_file()), None)
+        if found is None:
+            tried = ", ".join(str(p).replace("\\", "/") for p in candidates) or g.filename
+            return (
+                f"设计指南 PDF 缺失：{g.filename}（期望 SHA-256={g.sha256[:12]}…；"
+                f"已查找：{tried}），审计链破坏已 fail-closed 拦截"
+            )
+        actual = compute_file_sha256(found)
+        if actual != g.sha256.strip().lower():
+            return (
+                f"设计指南 PDF 哈希不匹配：{g.filename}"
+                f"（盘上 {actual[:12]}… vs 审计链 {g.sha256[:12]}…），疑似被篡改已拦截"
+            )
+    return None
 
 
 # 渲染存档文件名后缀与 RenderedImageRecord.kind 的映射（与 vector_render 命名约定一致）
@@ -388,6 +635,8 @@ class ResolveContext:
     ingest_metrics_sha256: str | None = None
     manual_epad_fill_sha256: str | None = None
     vlm_ocr_sha256: str | None = None
+    design_guides_sha256: str | None = None
+    rule_conflicts_sha256: str | None = None
 
     def to_dict(self) -> dict:
         data = {
@@ -406,9 +655,13 @@ class ResolveContext:
             "ingest_metrics_sha256": self.ingest_metrics_sha256,
             "manual_epad_fill_sha256": self.manual_epad_fill_sha256,
         }
-        # 仅在存在 VLM+OCR 审计记录时写入哈希键，保持既有 case04 l2_adjudications.json 哈希完全兼容
+        # 仅在存在 VLM+OCR / 设计指南 / 规则冲突审计记录时写入哈希键，保持既有 case04 l2_adjudications.json 哈希完全兼容
         if self.vlm_ocr_sha256 is not None:
             data["vlm_ocr_sha256"] = self.vlm_ocr_sha256
+        if self.design_guides_sha256 is not None:
+            data["design_guides_sha256"] = self.design_guides_sha256
+        if self.rule_conflicts_sha256 is not None:
+            data["rule_conflicts_sha256"] = self.rule_conflicts_sha256
         return data
 
 
@@ -430,12 +683,16 @@ def _should_write_sidecar(
     ingest_metrics: dict | None,
     manual_epad_info: dict | None,
     vlm_ocr_audit: VlmOcrAudit | None = None,
+    design_guides: list[DesignGuideRecord] | None = None,
+    rule_conflicts: list[RuleConflictRecord] | None = None,
 ) -> bool:
     return (
         channel_b_mode not in ("offline_ir", "none", "")
         or ingest_metrics is not None
         or manual_epad_info is not None
         or (vlm_ocr_audit is not None and vlm_ocr_audit.triggered)
+        or bool(design_guides)
+        or bool(rule_conflicts)
     )
 
 
@@ -480,6 +737,8 @@ def _write_ir_sidecar(
     ingest_metrics: dict | None,
     manual_epad_info: dict | None,
     vlm_ocr_audit: VlmOcrAudit | None = None,
+    design_guides: list[DesignGuideRecord] | None = None,
+    rule_conflicts: list[RuleConflictRecord] | None = None,
 ) -> Path | None:
     """随 chip_spec_ir.json 持久化完整旁车审计元数据与只读 truth_table 快照（复审 P1 + P2#6 + P3#8）。"""
     meta_path = _sidecar_meta_path(ir_path)
@@ -518,6 +777,10 @@ def _write_ir_sidecar(
         payload["manual_epad_fill"] = manual_epad_info
     if vlm_ocr_audit is not None:
         payload["vlm_ocr_audit"] = vlm_ocr_audit.model_dump(mode="json")
+    if design_guides:
+        payload["design_guides"] = [g.model_dump(mode="json") for g in design_guides]
+    if rule_conflicts:
+        payload["rule_conflicts"] = [c.model_dump(mode="json") for c in rule_conflicts]
     meta_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8", newline="\n")
     return meta_path
 
@@ -602,6 +865,20 @@ def _parse_resolve_context(raw_ctx: object) -> tuple[ResolveContext | None, str 
         )
         if vlm_err is not None:
             return None, vlm_err
+    dg_hash: str | None = None
+    if "design_guides_sha256" in raw_ctx:
+        dg_hash, dg_err = _parse_optional_sha256(
+            raw_ctx.get("design_guides_sha256"), "context.design_guides_sha256",
+        )
+        if dg_err is not None:
+            return None, dg_err
+    rc_hash: str | None = None
+    if "rule_conflicts_sha256" in raw_ctx:
+        rc_hash, rc_err = _parse_optional_sha256(
+            raw_ctx.get("rule_conflicts_sha256"), "context.rule_conflicts_sha256",
+        )
+        if rc_err is not None:
+            return None, rc_err
     return (
         ResolveContext(
             board_layers=bl,  # type: ignore[arg-type]
@@ -615,6 +892,8 @@ def _parse_resolve_context(raw_ctx: object) -> tuple[ResolveContext | None, str 
             ingest_metrics_sha256=ing_hash,
             manual_epad_fill_sha256=man_hash,
             vlm_ocr_sha256=vlm_hash,
+            design_guides_sha256=dg_hash,
+            rule_conflicts_sha256=rc_hash,
         ),
         None,
     )
@@ -634,6 +913,8 @@ def _audit_context_requires_sidecar(audit_ctx: AuditContextIR) -> bool:
         or audit_ctx.ingest_summary is not None
         or audit_ctx.manual_epad_fill is not None
         or (audit_ctx.vlm_ocr_audit is not None and audit_ctx.vlm_ocr_audit.triggered)
+        or bool(audit_ctx.design_guides)
+        or bool(audit_ctx.rule_conflicts)
     )
 
 
@@ -696,6 +977,18 @@ def _verify_embedded_audit_against_context(
         return (
             f"IR 内嵌 audit_context.vlm_ocr_audit 哈希({emb_vlm_hash!r}) "
             f"与{label} vlm_ocr_sha256({expected_ctx.vlm_ocr_sha256!r})不一致"
+        )
+    emb_dg_hash = compute_design_guides_sha256(embedded.design_guides)
+    if emb_dg_hash != expected_ctx.design_guides_sha256:
+        return (
+            f"IR 内嵌 audit_context.design_guides 哈希({emb_dg_hash!r}) "
+            f"与{label} design_guides_sha256({expected_ctx.design_guides_sha256!r})不一致"
+        )
+    emb_rc_hash = compute_rule_conflicts_sha256(embedded.rule_conflicts)
+    if emb_rc_hash != expected_ctx.rule_conflicts_sha256:
+        return (
+            f"IR 内嵌 audit_context.rule_conflicts 哈希({emb_rc_hash!r}) "
+            f"与{label} rule_conflicts_sha256({expected_ctx.rule_conflicts_sha256!r})不一致"
         )
     return None
 
@@ -769,6 +1062,28 @@ def _verify_sidecar_self_and_context(
             "（VLM 读数/OCR 原文/渲染图哈希可能被篡改）"
         )
 
+    try:
+        sc_guides = extract_design_guides(sidecar.get("design_guides"))
+    except (ValidationError, TypeError, ValueError) as exc:
+        return None, f"旁车元数据 design_guides 格式非法：{exc}"
+    actual_dg_hash = compute_design_guides_sha256(sc_guides)
+    if actual_dg_hash != sc_ctx.design_guides_sha256:
+        return None, (
+            "旁车元数据 design_guides 与 design_guides_sha256 不匹配"
+            "（设计指南文件哈希可能被篡改）"
+        )
+
+    try:
+        sc_conflicts = extract_rule_conflicts(sidecar.get("rule_conflicts"))
+    except (ValidationError, TypeError, ValueError) as exc:
+        return None, f"旁车元数据 rule_conflicts 格式非法：{exc}"
+    actual_rc_hash = compute_rule_conflicts_sha256(sc_conflicts)
+    if actual_rc_hash != sc_ctx.rule_conflicts_sha256:
+        return None, (
+            "旁车元数据 rule_conflicts 与 rule_conflicts_sha256 不匹配"
+            "（规则冲突清单可能被篡改）"
+        )
+
     # 四审拦截伪造旁车：只要 .meta.json 存在，必须同时满足 sidecar_required is True、
     # 与 _should_write_sidecar(...) 一致、且 IR 存在内嵌 audit_context 并与旁车逐项匹配
     if not sc_ctx.sidecar_required:
@@ -778,6 +1093,8 @@ def _verify_sidecar_self_and_context(
         ingest_metrics=raw_ingest if isinstance(raw_ingest, dict) else None,
         manual_epad_info=raw_manual if isinstance(raw_manual, dict) else None,
         vlm_ocr_audit=sc_vlm_audit,
+        design_guides=sc_guides,
+        rule_conflicts=sc_conflicts,
     )
     if not expected_sidecar_req or sc_ctx.sidecar_required is not expected_sidecar_req:
         return None, (
@@ -1176,6 +1493,8 @@ def _run_verified_build(
     ingest_metrics: dict | None = None,
     vlm_coarse: VlmCoarsePinCheck | None = None,
     vlm_ocr_audit: VlmOcrAudit | None = None,
+    design_guides: list[DesignGuideRecord] | None = None,
+    rule_conflicts: list[RuleConflictRecord] | None = None,
     ir_source_path: Path | None = None,
     from_live_ingest: bool = False,
 ) -> None:
@@ -1253,6 +1572,16 @@ def _run_verified_build(
     carried_manual_epad_info: dict | None = None
     carried_vlm_ocr_audit: VlmOcrAudit | None = vlm_ocr_audit
     embedded_audit = chip.audit_context
+    carried_design_guides: list[DesignGuideRecord] = (
+        list(design_guides)
+        if design_guides
+        else (list(embedded_audit.design_guides) if embedded_audit is not None else [])
+    )
+    carried_rule_conflicts: list[RuleConflictRecord] = (
+        list(rule_conflicts)
+        if rule_conflicts
+        else (list(embedded_audit.rule_conflicts) if embedded_audit is not None else [])
+    )
 
     if adjudication_bundle is not None:
         if adjudication_bundle.missing_hash_reason is not None:
@@ -1423,9 +1752,7 @@ def _run_verified_build(
                         ),
                         subject="SIDECAR_CONTEXT",
                     ))
-                # P2：在线 --resolve 补 vlm_ocr_sha256 校验——上下文绑定了 VLM+OCR 审计哈希时，
-                # 本次实时提取的三方对账审计（VLM 读数/OCR 原文/渲染图哈希）必须逐字节复现，
-                # 否则视为提取漂移硬熔断拦截。
+                # P2：在线 --resolve 补 vlm_ocr_sha256 / design_guides_sha256 / rule_conflicts_sha256 校验
                 if bound_ctx.vlm_ocr_sha256 is not None:
                     live_vlm_hash = compute_vlm_ocr_audit_sha256(carried_vlm_ocr_audit)
                     if live_vlm_hash != bound_ctx.vlm_ocr_sha256:
@@ -1443,6 +1770,39 @@ def _run_verified_build(
                                 f"live={live_vlm_hash}"
                             ),
                         ))
+                # P0②：在线 --resolve 无条件比对 design_guides_sha256 与 rule_conflicts_sha256（None 也比，防反向注入）
+                live_dg_hash = compute_design_guides_sha256(carried_design_guides)
+                if live_dg_hash != bound_ctx.design_guides_sha256:
+                    integrity_issues.append(CheckIssue(
+                        severity="ERROR",
+                        code="IR_INTEGRITY_MISMATCH",
+                        category="integrity",
+                        message=(
+                            "实时设计指南清单哈希与裁决上下文绑定的 design_guides_sha256 不匹配"
+                            "（设计指南 PDF 可能已替换、篡改或反向注入），已硬熔断拦截"
+                        ),
+                        subject="DESIGN_GUIDE_SHA256",
+                        detail=(
+                            f"bound.design_guides_sha256={bound_ctx.design_guides_sha256} vs "
+                            f"live={live_dg_hash}"
+                        ),
+                    ))
+                live_rc_hash = compute_rule_conflicts_sha256(carried_rule_conflicts)
+                if live_rc_hash != bound_ctx.rule_conflicts_sha256:
+                    integrity_issues.append(CheckIssue(
+                        severity="ERROR",
+                        code="IR_INTEGRITY_MISMATCH",
+                        category="integrity",
+                        message=(
+                            "实时规则冲突清单哈希与裁决上下文绑定的 rule_conflicts_sha256 不匹配"
+                            "（冲突清单可能已漂移、篡改或反向注入），已硬熔断拦截"
+                        ),
+                        subject="RULE_CONFLICTS_SHA256",
+                        detail=(
+                            f"bound.rule_conflicts_sha256={bound_ctx.rule_conflicts_sha256} vs "
+                            f"live={live_rc_hash}"
+                        ),
+                    ))
 
             # truth_table 快照校验与无损恢复（deterministic_table / cross_model / ground_truth 无 --truth 续跑）
             if not integrity_issues:
@@ -1598,6 +1958,16 @@ def _run_verified_build(
                 message=f"vlm_evidence 渲染图复核失败，已硬熔断拦截：{png_err}",
                 subject="VLM_EVIDENCE_PNG",
             ))
+        # 设计指南 PDF 文件 SHA-256 复核（篡改/缺失 fail-closed）
+        dg_err = _verify_design_guide_files(carried_design_guides, ir_source_path)
+        if dg_err is not None:
+            integrity_issues.append(CheckIssue(
+                severity="ERROR",
+                code="IR_INTEGRITY_MISMATCH",
+                category="integrity",
+                message=f"设计指南审计链复核失败，已硬熔断拦截：{dg_err}",
+                subject="DESIGN_GUIDE_SHA256",
+            ))
 
     # 仅在未触发参数冲突或完整性错误时应用 CLI 覆写
     if not from_live_ingest and not param_mismatch_issues and not integrity_issues:
@@ -1611,8 +1981,13 @@ def _run_verified_build(
     # 四审 #8：先产出原始问题清单（V3_IO_NAME_DIFF 携带双通道候选值 candidates），
     # 再前置所有 L1 错误（solver_issues / vlm_coarse / 参数冲突 / P1 完整性校验），
     # 最后执行原子批裁决 apply_adjudications。
-    report = cross_check(chip, footprint=footprint, truth=truth,
-                         channel_b_mode=channel_b_mode)
+    report = cross_check(
+        chip,
+        footprint=footprint,
+        truth=truth,
+        channel_b_mode=channel_b_mode,
+        rule_conflicts=carried_rule_conflicts,
+    )
     for issue in solver_issues:
         report.add_issue(issue)
 
@@ -1792,9 +2167,17 @@ def _run_verified_build(
     # 四审 #8 + 阶段二：签字改名或人工补填 EPAD 尺寸后，必须全量重跑几何求解与交叉校验复验——
     # 绝不因人工签字跳过任何 V1–V5 校验（如补填 6.0×6.0 仍会撞 V4 EPAD 间隙 < 0.20mm / 钢网违规 → L1 Exit 2）。
     resolved_chip = chip
+    remaining_rule_conflicts: list[RuleConflictRecord] = list(carried_rule_conflicts)
     manual_epad_info: dict | None = carried_manual_epad_info
     if accepted_adjudications:
         resolved_chip = _apply_resolved_pin_names(resolved_chip, accepted_adjudications)
+        resolved_chip, remaining_rule_conflicts, conflict_trace_issues = (
+            _apply_resolved_rule_conflicts(
+                resolved_chip, remaining_rule_conflicts, accepted_adjudications,
+            )
+        )
+        for trace_issue in conflict_trace_issues:
+            report.add_issue(trace_issue)
         resolved_chip, new_epad_info = _apply_resolved_epad_dims(
             resolved_chip, accepted_adjudications,
         )
@@ -1813,6 +2196,7 @@ def _run_verified_build(
             resolved_chip, footprint=footprint, truth=truth,
             adjudications=non_epad_adjudications,
             channel_b_mode=channel_b_mode,
+            rule_conflicts=remaining_rule_conflicts,
         )
         existing_sigs = {(i.severity, i.code, i.subject, i.message) for i in report.issues}
         for i in recheck.issues:
@@ -1886,6 +2270,8 @@ def _run_verified_build(
     out_manual_audit = extract_manual_epad_audit(manual_epad_info)
     out_vlm_ocr_audit = carried_vlm_ocr_audit
     out_truth_sha256 = compute_truth_table_sha256(truth)
+    out_design_guides_sha256 = compute_design_guides_sha256(carried_design_guides)
+    out_rule_conflicts_sha256 = compute_rule_conflicts_sha256(remaining_rule_conflicts)
     out_ctx = ResolveContext(
         board_layers=effective_layers,
         channel_b_mode=channel_b_mode,
@@ -1899,10 +2285,14 @@ def _run_verified_build(
             ingest_metrics=ingest_metrics,
             manual_epad_info=manual_epad_info,
             vlm_ocr_audit=out_vlm_ocr_audit,
+            design_guides=carried_design_guides,
+            rule_conflicts=remaining_rule_conflicts,
         ),
         ingest_metrics_sha256=compute_ingest_audit_sha256(out_ingest_audit),
         manual_epad_fill_sha256=compute_manual_epad_sha256(out_manual_audit),
         vlm_ocr_sha256=compute_vlm_ocr_audit_sha256(out_vlm_ocr_audit),
+        design_guides_sha256=out_design_guides_sha256,
+        rule_conflicts_sha256=out_rule_conflicts_sha256,
     )
     out_audit_anchor = AuditContextIR(
         board_layers=effective_layers,
@@ -1915,6 +2305,8 @@ def _run_verified_build(
         ingest_summary=out_ingest_audit,
         manual_epad_fill=out_manual_audit,
         vlm_ocr_audit=out_vlm_ocr_audit,
+        design_guides=carried_design_guides,
+        rule_conflicts=remaining_rule_conflicts,
     )
 
     # ★ L2 软熔断：Exit Code 3，导出带内嵌审计锚点的 chip_spec_ir.json、pending_review.json、旁车审计与黄牌报告
@@ -1935,6 +2327,8 @@ def _run_verified_build(
             ingest_metrics=ingest_metrics,
             manual_epad_info=manual_epad_info,
             vlm_ocr_audit=out_vlm_ocr_audit,
+            design_guides=carried_design_guides,
+            rule_conflicts=remaining_rule_conflicts,
         )
         pending_path = _write_pending_review(
             out_dir / "pending_review.json",
@@ -2001,6 +2395,8 @@ def _run_verified_build(
         ingest_metrics=ingest_metrics,
         manual_epad_info=manual_epad_info,
         vlm_ocr_audit=out_vlm_ocr_audit,
+        design_guides=carried_design_guides,
+        rule_conflicts=remaining_rule_conflicts,
     )
     symbol = build_symbol_layout(final_chip.pin_table, final_chip.part_number)
 
@@ -2510,6 +2906,10 @@ def build(
     chip: Annotated[str, typer.Option("--chip", help="目标芯片型号，如 STM32G431CBT6")],
     package: Annotated[str, typer.Option("--package", help="封装代号提示，如 LQFP-48 / QFN-56")],
     out: Annotated[Path, typer.Option("--out", help="输出工程目录")],
+    design_guide: Annotated[
+        list[Path] | None,
+        typer.Option("--design-guide", help="可选配套设计指南 PDF（可多次传入，如布局/硬件设计指南/应用笔记）"),
+    ] = None,
     truth: Annotated[Path | None, typer.Option("--truth", help="可选原厂真值 JSON / CubeMX XML")] = None,
     resolve: Annotated[Path | None, typer.Option("--resolve", help="L2 人工签字裁决文件 adjudications.json")] = None,
     layers: Annotated[int, typer.Option("--layers", help="目标板层数（2 / 4 / 6）")] = 4,
@@ -2562,6 +2962,7 @@ def build(
                     vector_vlm_client=client_vec_vlm,
                     image_dir=Path(tmp_img_dir),
                     vlm_evidence_dir=vlm_evidence_dir,
+                    design_guide_paths=design_guide,
                 )
         else:
             ingest_res = extract_chip_spec_from_pdf(
@@ -2576,6 +2977,7 @@ def build(
                 vector_vlm_client=client_vec_vlm,
                 image_dir=None,
                 vlm_evidence_dir=vlm_evidence_dir,
+                design_guide_paths=design_guide,
             )
     except (ValidationError, ValueError, RuntimeError) as exc:
         _emit_validation_halt(
@@ -2598,6 +3000,8 @@ def build(
         ingest_metrics=ingest_res.metrics_summary(),
         vlm_coarse=ingest_res.vlm_coarse,
         vlm_ocr_audit=ingest_res.vlm_ocr_audit,
+        design_guides=ingest_res.design_guides,
+        rule_conflicts=ingest_res.rule_conflicts,
         from_live_ingest=True,
     )
 

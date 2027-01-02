@@ -76,6 +76,8 @@ pub struct BuildRequest {
     pub pdf_path: Option<String>,
     pub ir_path: Option<String>,
     pub truth_path: Option<String>,
+    #[serde(default)]
+    pub design_guide_paths: Option<Vec<String>>,
     pub chip: String,
     pub package: String,
     pub layers: i32,
@@ -910,6 +912,15 @@ pub fn run_build(app: &AppHandle, req: BuildRequest) -> Result<BuildOutcome, Str
             if !truth.trim().is_empty() {
                 args.push("--truth".into());
                 args.push(truth.trim().replace('\\', "/"));
+            }
+        }
+        if let Some(ref guides) = req.design_guide_paths {
+            for guide in guides {
+                let trimmed = guide.trim();
+                if !trimmed.is_empty() {
+                    args.push("--design-guide".into());
+                    args.push(trimmed.replace('\\', "/"));
+                }
             }
         }
         args.push("--layers".into());
