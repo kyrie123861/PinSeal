@@ -349,18 +349,9 @@
     </div>
   </section>
 
-  <!-- ============ 右栏：封装参数 / 冲突明细 + 运行日志 ============ -->
+  <!-- ============ 右栏：冲突明细（熔断态）/ 封装参数 + 运行日志 ============ -->
   <aside class="side-right">
-    {% if gate_state == "PASSED" %}
-    <div class="side-group">
-      <div class="side-title">封装参数</div>
-      <table class="kv">
-        {% for p in params %}
-        <tr><td class="k">{{ p.label }}</td><td class="v">{{ p.value }}</td></tr>
-        {% endfor %}
-      </table>
-    </div>
-    {% else %}
+    {% if gate_state != "PASSED" %}
     <div class="side-group"{% if gate_state == "HARD_HALTED" %} id="halt-alert"{% elif gate_state == "REVIEW_REQUIRED" %} id="review-alert"{% endif %}>
       <div class="side-title">冲突明细</div>
       <table class="conflicts">
@@ -383,6 +374,14 @@
       {% endif %}
     </div>
     {% endif %}
+    <div class="side-group">
+      <div class="side-title">封装参数</div>
+      <table class="kv">
+        {% for p in params %}
+        <tr><td class="k">{{ p.label }}</td><td class="v">{{ p.value }}</td></tr>
+        {% endfor %}
+      </table>
+    </div>
     <div class="side-group">
       <div class="side-title">运行日志</div>
       <div class="runlog">

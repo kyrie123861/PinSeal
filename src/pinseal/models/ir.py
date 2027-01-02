@@ -11,7 +11,7 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import (
     BaseModel,
@@ -60,6 +60,22 @@ class DimensionRange(BaseModel):
         return float(self.max_mm - self.min_mm)
 
 
+def is_dim_missing_or_nonpositive(dim: DimensionRange | None) -> bool:
+    """P1-1 统一判定：尺寸缺失（``None``）或 ``min/nom/max`` 任一 ``<= 0`` 视为无效。
+
+    零值/半零（如 ``0/7/7.05``）与全零（``0/0/0``）一律按缺失处理：
+    EPAD 类字段路由 VLM 矢量页补齐或 L2 人工补填；非 EPAD 类字段（本体/跨距/引脚）
+    无人工裁决通道，一律 L1 Exit 2，绝不放行 0 尺寸算出幽灵焊盘。
+    """
+    if dim is None:
+        return True
+    return (
+        float(dim.min_mm) <= 0.0
+        or float(dim.nom_mm) <= 0.0
+        or float(dim.max_mm) <= 0.0
+    )
+
+
 class PinSpec(BaseModel):
     """单引脚规格（含溯源证据）。"""
 
@@ -92,7 +108,8 @@ class PackageDimsIR(BaseModel):
     has_exposed_pad: bool = Field(default=False, description="是否有散热焊盘（EPAD）")
     epad_pin_number: str | None = Field(
         default=None, description="EPAD 引脚号；has_exposed_pad=True 时缺省自动取 str(pin_count+1)")
-    pitch_mm: float = Field(gt=0, description="引脚中心距 e（mm）")
+    pitch_mm: StrictNumber = Field(
+        gt=0, description="引脚中心距 e（mm；Strict 类型拒绝 bool/字符串数字，如 true/\"0.4\"）")
     body_x: DimensionRange = Field(description="本体宽 D1/D（mm）")
     body_y: DimensionRange = Field(description="本体长 E1/E（mm）")
     span_x: DimensionRange = Field(description="引脚外端距 D（mm；QFN 等无引脚封装等于 body_x）")
@@ -319,6 +336,101 @@ class IngestMetricsAudit(BaseModel):
     total_tokens: StrictInt | None = Field(default=None, ge=0, description="总 Token 数")
 
 
+class RenderedImageRecord(BaseModel):
+    """矢量机械图渲染图存档记录（含 SHA-256 哈希，零像素内嵌）。"""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    page_number: StrictInt = Field(ge=1, description="源 PDF 页码（1-indexed）")
+    kind: Literal["full_page", "mech_crop"] = Field(description="整页图或机械图区域裁切放大图")
+    dpi: StrictInt = Field(ge=72, description="渲染 DPI（矢量页标准 300~400 DPI）")
+    width_px: StrictInt = Field(ge=1, description="渲染图像宽度（px）")
+    height_px: StrictInt = Field(ge=1, description="渲染图像高度（px）")
+    crop_bbox_norm: tuple[float, float, float, float] | None = Field(
+        default=None, description="归一化裁切框 (x0, y0, x1, y1)，整页图为 None")
+    sha256: str = Field(description="渲染 PNG 文件 SHA-256（64 位小写 hex）")
+
+
+class OcrTokenRecord(BaseModel):
+    """本地 OCR 路提取的单条数字/文本令牌及其像素位置。"""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    page_number: StrictInt = Field(ge=1)
+    image_kind: Literal["full_page", "mech_crop"]
+    text: str = Field(description="OCR 原始文本")
+    numeric_value: float | None = Field(default=None, description="解析出的浮点数值（无则 None）")
+    bbox_px: tuple[float, float, float, float] | None = Field(
+        default=None, description="像素边界框 (x0, y0, x1, y1)")
+    confidence: float | None = Field(default=None, ge=0.0, le=1.0)
+
+
+class VlmExtractedDims(BaseModel):
+    """VLM 路针对缺失字段的严格 JSON 提取结果（读不到填 null，严禁猜测）。"""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    epad_x_mm: DimensionRange | None = Field(default=None, description="EPAD 宽 D2（mm）")
+    epad_y_mm: DimensionRange | None = Field(default=None, description="EPAD 长 E2（mm）")
+    lead_width_mm: DimensionRange | None = Field(default=None, description="引脚宽 b（mm）")
+    lead_length_mm: DimensionRange | None = Field(default=None, description="引脚长 L（mm）")
+    pitch_mm: StrictNumber | None = Field(default=None, gt=0, description="引脚中心距 e（mm）")
+    evidence_page: StrictInt = Field(ge=1, description="证据页码（>=1）")
+    notes: str = Field(default="", description="VLM 说明备注")
+
+
+class VlmOcrCheckItem(BaseModel):
+    """三方对账逐字段核对记录。"""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    field: str = Field(description="核对字段名，如 epad_x / epad_y / lead_width / lead_length")
+    vlm_nom_mm: float | None = Field(default=None, description="VLM 读数标称值（mm）")
+    ocr_matched: StrictBool = Field(description="本地 OCR 数字是否印证该读数")
+    ocr_matched_tokens: list[str] = Field(default_factory=list, description="命中的 OCR 原始数字串")
+    geometry_ok: StrictBool = Field(description="是否通过几何约束（本体/QFN 限位/脚距/间隙）")
+    reason: str = Field(default="", description="核对说明")
+
+
+class VlmOcrAudit(BaseModel):
+    """矢量页 VLM+OCR 双路提取与三方对账审计留痕（嵌入 audit_context 并绑定哈希）。"""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    triggered: StrictBool = Field(description="本轮是否触发 VLM+OCR 矢量页提取通道")
+    trigger_reason: str = Field(default="", description="触发或跳过原因")
+    vector_pages: list[StrictInt] = Field(default_factory=list, description="参与渲染的矢量页码")
+    missing_fields: list[str] = Field(default_factory=list, description="触发时缺失的关键字段")
+    rendered_images: list[RenderedImageRecord] = Field(
+        default_factory=list, description="渲染图元信息与 SHA-256 哈希清单")
+    vlm_model: str = Field(default="", description="VLM 模型名（仅读自 PINSEAL_VLM_MODEL）")
+    vlm_available: StrictBool = Field(default=False, description="VLM 独立凭据是否就绪且调用成功")
+    vlm_readings: VlmExtractedDims | None = Field(default=None, description="VLM 原始读数")
+    ocr_engine: str = Field(default="unavailable", description="本地 OCR 引擎标识")
+    ocr_available: StrictBool = Field(default=False, description="本地 OCR 引擎是否可用")
+    ocr_raw_tokens: list[OcrTokenRecord] = Field(
+        default_factory=list, description="本地 OCR 识别的数字令牌与位置")
+    ocr_raw_text: str = Field(default="", description="本地 OCR 原始文本摘要（截断存档）")
+    reconcile_status: Literal[
+        "agreed",
+        "disagreed",
+        "vlm_unavailable",
+        "ocr_unavailable",
+        "geometry_conflict",
+        "not_triggered",
+        "unresolvable_l1",
+    ] = Field(
+        default="not_triggered",
+        description="三方对账结论（unresolvable_l1 = 非 EPAD 零值尺寸 VLM 补不齐，无人工裁决通道，一律 L1 Exit 2）")
+    source: Literal["vlm+ocr", "vlm_candidate", "none"] = Field(
+        default="none", description="提取来源标识（vlm+ocr 自动填入 / vlm_candidate 视觉候选待确认）")
+    checks: list[VlmOcrCheckItem] = Field(default_factory=list, description="逐字段对账结果")
+    summary_reason: str = Field(default="", description="对账结果摘要")
+    auto_applied: StrictBool = Field(default=False, description="是否因三方一致自动填入 IR")
+    visual_candidate_prefill: dict[str, Any] = Field(
+        default_factory=dict, description="降级黄屏时供 pending 预填的 VLM 候选值")
+
+
 class AuditContextIR(BaseModel):
     """L2 暂停/落盘时嵌入 ChipSpecIR 的审计上下文锚点（三审 P1-3 上下文锚点嵌入 IR + P2-1）。"""
 
@@ -340,6 +452,8 @@ class AuditContextIR(BaseModel):
         default=None, description="在线提取审计摘要（离线模式为 None）")
     manual_epad_fill: ManualEpadFillAudit | None = Field(
         default=None, description="前序或本轮人工补填 EPAD 审计留痕")
+    vlm_ocr_audit: VlmOcrAudit | None = Field(
+        default=None, description="矢量页 VLM+OCR 双路提取与三方对账审计留痕")
 
 
 class ChipSpecIR(BaseModel):

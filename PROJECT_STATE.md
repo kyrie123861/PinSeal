@@ -10,9 +10,9 @@
 | 字段 | 当前值 | 说明 |
 |---|---|---|
 | **current_phase** | `Phase 6` | 当前唯一允许执行的阶段（严禁跨阶段执行） |
-| **status** | `90 秒分享版演示视频已发布抖音并回填 README，主赛完整版制作中` | 取值：`READY_FOR_WEAK_MODEL` / `WAITING_STRONG_REVIEW` / `FIX_REQUIRED` / `ALL_DONE`（待主赛完整版视频收口后再标 `ALL_DONE`） |
+| **status** | `VLM+OCR 轮终检 APPROVED 已推送，主赛完整版视频制作中` | 取值：`READY_FOR_WEAK_MODEL` / `WAITING_STRONG_REVIEW` / `FIX_REQUIRED` / `ALL_DONE`（待主赛完整版视频收口后再标 `ALL_DONE`） |
 | **last_updated_by** | `StrongModel` | 最后更新角色（`StrongModel` / `WeakModel`） |
-| **last_updated_at** | `2027-01-01 22:22` | 最后更新时间（90 秒分享版演示视频已发布抖音 `https://v.douyin.com/5RbnYfRMEVw/` 并回填 README） |
+| **last_updated_at** | `2027-01-02 12:55` | 最后更新时间（VLM+OCR 轮独立终检 `APPROVED`：3 项剩余整改 + 门禁全过，离线 `415 passed, 10 skipped`，提交推送 `origin/main`） |
 | **workspace_root** | `D:\Projects\HardwareAgent` | 唯一合法工作区（严禁在外部新建项目目录） |
 
 ---
@@ -28,7 +28,7 @@
 | **Phase 3** | 嘉立创 EDA 4.1.140 原生格式发射器、规则注入与真机 CLI 校验 | `APPROVED` | `48a98c1` | 2026-12-29 10:00 |
 | **Phase 4** | PDF 定向定位 + 双通道 LLM 提取引擎 + 完整端到端 CLI | `APPROVED` | `1a5b61d` | 2026-12-29 12:25 |
 | **Phase 5** | 单文件交互式 SVG/HTML 审查看板 + 4 大公开测试案例 + `SKILL.md` | `APPROVED` | `c28d2ea` | 2026-12-29 16:08 |
-| **Phase 6** | 多厂商大模型横向实测矩阵、文档终稿与赛事打包交付 | EPAD L2 闭环已通过独立审查（`377` 测试全绿）；**90 秒分享版演示视频已发布抖音**（`https://v.douyin.com/5RbnYfRMEVw/`）并回填 README，主赛完整版制作中 | `7ce1bd5` + EPAD 闭环 + 演示视频回填 | 2027-01-01 22:22（90 秒分享版视频发布并回填） |
+| **Phase 6** | 多厂商大模型横向实测矩阵、文档终稿与赛事打包交付 | EPAD L2 闭环 + VLM+OCR 三方对账轮均已通过独立终检（`425` 测试全绿 / 离线 `415 passed, 10 skipped`）；**90 秒分享版演示视频已发布抖音**（`https://v.douyin.com/5RbnYfRMEVw/`）并回填 README，主赛完整版制作中 | `7ce1bd5` + `8bbaf75` + `70fe2fc` + VLM+OCR 轮 | 2027-01-02 12:55（VLM+OCR 轮独立终检放行） |
 
 ---
 
@@ -1135,3 +1135,88 @@
 - **90 秒分享版演示视频发布与 README 回填（2027-01-01 22:22）**：
   - **发布链接（抖音）**：`https://v.douyin.com/5RbnYfRMEVw/`（90 秒分享版，主赛完整版制作中；话题 `#嘉立创EDA AI生态热身赛`）。
   - **仓库更新**：新增红屏拦截封面图 `docs/assets/demo_video_cover_red_halt.png`，回填 `README.md` §九.1 封面跳转链接与说明，更新 `PROJECT_STATE.md`；零修改源码、`benchmarks/results/` 与 `tests/`。
+- **功能打磨第一项：VLM 视觉提取通道 + OCR 三方对账 + 规则召回提升施工回报（2027-01-01 23:05，停 `WAITING_STRONG_REVIEW`，未提交/未推送）**：
+  1. **新增模块（4 源码 + 1 测试）**：`src/pinseal/ingest/vector_render.py`（300~400 DPI 整页 + 机械图区域裁切放大图 + SHA-256 存档）、`src/pinseal/ingest/ocr_engine.py`（PaddleOCR / Tesseract / RapidOCR 自动探测，兼容小数点与欧洲逗号小数 `2,70±0,10`，未安装时 fail-closed 返回 `unavailable`）、`src/pinseal/ingest/vlm_extract.py`（严格仅读 `PINSEAL_VLM_*`，零回退至文本凭据，仅问缺失字段、读不到填 `null`）、`src/pinseal/ingest/reconcile_vlm_ocr.py`（VLM + OCR + 几何约束三方对账，全一致自动填 `vlm+ocr`，任一失败降级 L2 黄屏预填「视觉候选·待确认」）、`tests/test_vlm_ocr_reconcile.py`（16 项单测与故障注入）。
+  2. **集成修改**：`src/pinseal/models/{ir,__init__}.py`（新增 `VlmOcrAudit` / `RenderedImageRecord` / `OcrTokenRecord` / `VlmExtractedDims` / `VlmOcrCheckItem` 并嵌入 `AuditContextIR`）、`src/pinseal/ingest/extract_rules.py`（升级 6 类清单式规则提取 + 三级落地校验 `extract_rules_checklist`）、`src/pinseal/ingest/pdf_locator.py`（优化布局/电源/差分规则页定位并扩配额至 8 页，三份真实 PDF 估算 Token 为 `9911 / 13060 / 11016`）、`src/pinseal/ingest/__init__.py`、`src/pinseal/cli.py`（`vlm_ocr_sha256` 纳入旁车/锚点三方绑定且兼容既有 `case04` 哈希；`pending_review.json` 预填候选并保持 `reviewer=""`）、`src/pinseal/report/{html_builder,svg_render}.py`（诚实标注 `vlm+ocr` / `视觉候选·待确认` / `文本提取` 来源）。
+  3. **门禁与真实手册自测**：
+     - `ruff check src tests scripts benchmarks` → **`All checks passed!`**；`.\cases\case04_fault_injection\run.ps1` → **`All Case 04 assertions PASSED!`**（`context_sha256` 零破坏）；`git diff -- benchmarks/results/ tests/conftest.py` → **为空**；
+     - 离线仿真 `pytest` → **`383 passed, 10 skipped, 0 failed`**；本机完整 `pytest`（含全部 10 项真机 JLCEDA CLI/DRC）→ **`393 passed, 0 failed, 0 skipped`（`105.10s`）**；
+     - **STM32 在线**：`PASSED` Exit `0`、`channel_b_coverage=1.0`、`format_validate` 3/3 `0 ERR`、`VLM_NOT_TRIGGERED`、`vlm_evidence/` 不存在；
+     - **ESP32-S3 在线**：触发矢量渲染 `[77, 78]`（4 PNG + SHA-256）；因本机未配 `PINSEAL_VLM_*` 且未装本地 OCR 引擎，不复用文本 Key，诚实 fail-closed 停 L2 黄屏（`REVIEW_REQUIRED`, `exit_code=3`, `vlm_unavailable`, 0 脏 `.eprj3`）；
+     - **BQ25895 在线**：触发矢量渲染 `[61, 62, 63, 64]`（p.61–63 共 6 PNG + SHA-256），同样诚实停 L2 黄屏（`exit_code=3`, 0 脏 `.eprj3`）；另实测 TI p.63 原图 `2,70±0,10` 在 IPC-7351B 默认 B 档下 EPAD 间隙 `0.070mm < 0.20mm`，三方对账确定性拦截为 `geometry_conflict` 降级黄屏；
+     - **规则召回实测（冻结 `_compute_rule_recall()` 口径未改）**：3 份真实原厂手册 `0.0% / 0.0% / 0.0%`（`BQ25895` 实提 1 条 p.5 原文规则 `DSEL` 10 kΩ 上拉，未编造手册中不存在的数值）；含显式数值规则的 120 页合成对照 PDF 召回 **`75.0%`**（4/4 条规则与数值全中，仅差分名 `"USB_DP/USB_DM"` vs `"USB_DIFF"` 字符串差异）。
+  4. **待补环境项（阻塞真机在线 `vlm+ocr` 自动合入验证）**：本机尚未配置 `PINSEAL_VLM_API_KEY` / `PINSEAL_VLM_BASE_URL` / `PINSEAL_VLM_MODEL`（按红线严禁复用 `PINSEAL_API_KEY`），且未安装本地 OCR 引擎（`paddleocr` / `tesseract` / `rapidocr_onnxruntime`）。
+  5. **续轮实测更新（2027-01-01 23:11）**：
+     - **RapidOCR 安装与实图验证通过**：`python -m pip install rapidocr_onnxruntime` 已装入 Python `3.14.3`（`rapidocr_onnxruntime-1.2.3`, `onnxruntime-1.32.0`, `opencv-python-5.1.0.95`），`ocr_engine.py` 自动探测顺序已调为 `["rapidocr", "paddleocr", "tesseract"]`（轻量优先）。实测 `run_local_ocr` 扫 350 DPI 渲染图：
+       - `ESP32-S3` p.77：`engine="rapidocr", available=True, total_tokens=92`，精准命中 `3.950 / 4.000 / 4.050`（EPAD）、`6.950 / 7.000 / 7.050`（本体）、`0.150 / 0.200 / 0.250`（引脚宽）、`0.350 / 0.400 / 0.450`（引脚长/脚距）；
+       - `BQ25895` p.63：`engine="rapidocr", available=True, total_tokens=24`，精准命中欧洲逗号小数 `2,70 -> 2.7`、`0,10 -> 0.1`（整页与裁切图均命中）。
+     - **Windows `$LASTEXITCODE` 实测确认**：直接运行 `python -m pinseal build-from-ir ...` 触发 ESP32-S3 L2 黄屏时，PowerShell 实测 **`$LASTEXITCODE = 3`**（与 JSON `"exit_code": 3` 一致）。
+     - **`PINSEAL_VLM_*` 核查结果（阻塞真机在线 VLM 双路）**：在沙箱外分别枚举 `Process` / `User` / `Machine` 三作用域环境变量名（仅查键名不打值），目前均仅见 `PINSEAL_API_KEY` / `PINSEAL_BASE_URL` / `PINSEAL_MODEL`，**未见** `PINSEAL_VLM_API_KEY` / `PINSEAL_VLM_BASE_URL` / `PINSEAL_VLM_MODEL`；按红线绝不复用 `PINSEAL_API_KEY`，待环境变量写入可见后立即补跑 ESP32-S3 与 BQ25895 在线全流程。
+  6. **真机在线 VLM+OCR 双路全流程实测（2027-01-02 10:48，未改阈值/未改 prompt/原始证据全保留，停 `WAITING_STRONG_REVIEW`）**：
+     - **凭据确认**：沙箱外核实 `User` 作用域存在 `PINSEAL_VLM_API_KEY`、`PINSEAL_VLM_BASE_URL`、`PINSEAL_VLM_MODEL=gpt-6.3-astra`（仅从 `User` 注入子进程，零打印、零落盘、零复用 `PINSEAL_API_KEY`）。
+     - **最小视觉探针（`tmp/vlm_round1_eval/vlm_probe_result.json`）**：发 `ESP32-S3` p.77 `mech_crop` 单图，`requested_model=gpt-6.3-astra` → `response_model=gpt-6.3-astra`，`19.07s` / `7919` tokens，正确读出 `d2=[3.95, 4.0, 4.05]`、`e2=[3.95, 4.0, 4.05]`、`d=[6.95, 7.0, 7.05]`、`package_marking_text="C050"`。
+     - **ESP32-S3 在线全流程（`tmp/vlm_round1_eval/esp32s3_vlm_live/`）**：
+       - VLM（`gpt-6.3-astra`）读 p.77（主动排除 p.78 `ESP32-S3FH4R2`）：`epad_x=epad_y=3.95/4.0/4.05`、`lead_width=0.15/0.2/0.25`、`lead_length=0.35/0.4/0.45`、`pitch=null`；
+       - RapidOCR（`rapidocr`, `185` tokens）：命中 `"3.950", "4.000", "4.050", "4"`（三值全中）；
+       - 三方对账：`reconcile_status="agreed"`, `source="vlm+ocr"`, `auto_applied=True`, `geometry_ok=True`；
+       - 最终结果：**`PASSED`**, **`ESP32_LASTEXITCODE=0`**, `channel_b_coverage=1.0`, `format_validate` 3/3 容器 `0 ERROR / 0 WARNING`，看板含 `vlm+ocr` / `gpt-6.3-astra` / `rapidocr`；`total_tokens=74382`（4 次 LLM 调用，`126.36s`）。
+     - **BQ25895 在线全流程（`tmp/vlm_round1_eval/bq25895_vlm_live/`，保留原始假绿证据供强审！）**：
+       - VLM（`gpt-6.3-astra`）读 p.63：`epad_x=epad_y=2.6/2.7/2.8`（`2.70 ± 0.10`），并诚实将 `lead_width/lead_length` 留 `null`（p.62 仅标限值未标标称）；
+       - RapidOCR（`rapidocr`, `83` tokens）：命中 `"2,70", "0,10"`（另因 `±0.05` 公差匹配偏宽，同时附带 `"0,08", "0,05", "0.1", "0.05"`）；
+       - 三方对账表观结论：`agreed` / `vlm+ocr` / **`BQ25895_LASTEXITCODE=0`** / `format_validate` 3/3 `0 ERROR / 0 WARNING`；
+       - **实证揭露的 3 处待强审修复项（未擅自修改/未重跑掩盖）**：① **P1 假绿漏洞**：文本通道（`deepseek-v4.1-flash-1214-cheap`）在 0 文字矢量页填了 `lead_width=0/0/0`、`lead_length=0/0/0`、`body=4/4/4`（满足 `ge=0`），`detect_missing_package_fields()` 仅查 `epad is None` 漏检零值引脚，导致几何检查按 `lead_length=0` 放行 `2.70×2.70`（真实 `lead_length=0.40` 下间隙应为 `0.070mm < 0.20mm` 须拦为 `geometry_conflict`）；② **P2 公差匹配过宽**：`OCR_MATCH_TOL_MM=0.05` 用于小公差值（如 `0.10`）时误吸附 `0.05`/`0.08`；③ **P3 Schema 小瑕疵**：`VlmExtractedDims` 将 `raw_json` 暴露在发送给 VLM 的 Schema 中，导致模型自嵌套回显 `raw_json`。
+- **VLM+OCR 轮强审 FIX_REQUIRED 三项整改回报（2027-01-02，规格锁定逐条落实，停 `WAITING_STRONG_REVIEW`，待独立终端复核）**：
+  1. **P1-1 零值/半零/部分缺失全拦截**：
+     - `src/pinseal/models/ir.py` 新增统一判定 `is_dim_missing_or_nonpositive()`（`None` 或 `min/nom/max` 任一 `<=0` 即缺失），经 `models/__init__` 全仓导出，四处统一消费：`detect_missing_package_fields`、`reconcile_vlm_ocr`（几何门禁 + `_match_*`）、`cross_check._check_v4`、`solve_footprint` 入口兜底；
+     - `detect_missing_package_fields` 扩展到 `body_x/body_y/span_x/span_y/lead_width/lead_length` 全字段 + 有 EPAD 时 `epad_x/epad_y`，矢量页非空才触发，STM32 零触发测试保留（`TestVlmIsolationAndTrigger`）；
+     - 双保险非正值门禁：`reconcile._check_geometry_constraints` 候选封装任一关键尺寸零值/非正值直接拒绝；`_check_v4` 新增 `V4_PACKAGE_DIM_NONPOSITIVE` L1 ERROR（非 EPAD 零值尺寸无人工裁决通道，一律 Exit 2 不发黄屏）；`solve_footprint` 入口兜底 `ValueError`（EPAD 仅拦"数值已给出但零值"，`None` 合法 L2 缺失态不误伤）——三层合围消灭零引脚/零本体/0×0 幽灵焊盘；`pitch_mm` 改 `StrictNumber`，`True`/`"0.4"` 解析期即拒；
+     - 非 EPAD 零值 VLM 补不齐一律 L1：reconcile 新增 `unresolvable_l1` 对账状态——body/span 类（VLM Schema 不可读）在入口分流，lead 类 VLM 未读出在映射后分流，二者均不发 L2 黄屏、`auto_applied=False` 且原值零落盘；EPAD 零值保留 L2 `--resolve` 通道（`V4_EPAD_DIMS_MISSING`）。
+  2. **P1-2 OCR 对账收紧**：`evidence_page` 必须在渲染页内（`999` 与跨页 `p.78 洗白 p.77` 全拦），OCR 匹配限定 `evidence_page` 同页 token；容差分级 `<=1.0mm→±0.005`、`>1.0mm→±0.01`（废弃固定 `0.05`，`OCR_MATCH_TOL_MM` 常量删除）；只接受带小数点/逗号 token，裸整数（引脚号/页码）一律剔除；零公差维度（`min==max`）不得自动 agreed 一律降级 L2；半公差匹配收紧为同页 + 与标称命中 token 同文本块/邻近（bbox 相交或间隙 `<=150px`）+ `abs 差 <= 1e-6`（`0.10` 不再吸附 `0.05`）；渲染截断页码如实记录在 `trigger_reason`。
+  3. **P2**：`--use-vlm` 零回退——删除 `_resolve_vlm_config` 的 `cfg_a` 主 Key/BaseURL 复用，`PINSEAL_VLM_API_KEY` 与 `PINSEAL_VLM_MODEL` 缺任一即 `MissingApiKeyError`（`CONFIG_ERROR` Exit 1）；`build-from-ir` 复核盘上 `vlm_evidence/*.png` 与 IR 内嵌 `RenderedImageRecord.sha256` 逐张一致，篡改/缺失（证据目录存在时）→ `IR_INTEGRITY_MISMATCH` Exit 2 清脏（下游 IR 目录未随证据搬运时跳过复核，不误杀多步裁决流）；在线 `--resolve` 补 `vlm_ocr_sha256` 校验——上下文绑定该哈希时实时三方对账审计必须逐字节复现，漂移即硬熔断；L1 红牌 `write_audit_report_html` 补传 `vlm_ocr_audit`，且模板改为红/黄牌状态同样渲染「封装参数」面板（此前仅 PASSED 态渲染，审计标注在熔断牌上缺位）；看板按 `missing_fields` 动态标注来源：`_param_rows` 为 lead/body/span 类缺失字段逐字段输出「来源 · 引脚宽 b/本体宽 D/…」（vlm+ocr 自动填入 / 视觉候选·待确认（VLM=模型名） / VLM 补不齐 → L1 Exit 2（无裁决通道）），`_sidebar_checks` 对 `unresolvable_l1` 追加「封装尺寸 FAIL（VLM 补不齐 · 无裁决通道）」，EPAD 字段仍由原专用行动态标注不重复。
+  4. **P3**：`VlmExtractedDims` 剔除 `raw_json` 字段（Prompt JSON Schema 与解析模型同步），VLM 返回多余键经 `extra="forbid"` 直接拒绝。
+  5. **验收向量全过（专项测试类显式实跑）**：
+     - 向量 1 零值矩阵（`TestZeroValueMatrix` 8 项）：lead `0/0/0`、半零 `0/0.2/0.25`、body `0/7/7.05` 全部 `V4_PACKAGE_DIM_NONPOSITIVE` L1 Exit 2 且 `solve_footprint` 抛"幽灵焊盘"；epad `0/0/0` 走 L2（`V4_EPAD_DIMS_MISSING`，Exit 3）不误升 L1 且 VLM 一致时自动填入 `4.0`；pitch `True`/`"0.4"` 解析期拒绝；只缺 lead 不缺 epad 的无 EPAD 矢量页真实触发 VLM 并三方一致自动补齐；lead VLM 未读出 → `unresolvable_l1`；
+     - 向量 2 洗白 8 向量（`TestAntiWhitewashEightVectors`）：偏移 `4.00/4.05/4.10`、零公差 `4.04×3`、引脚号裸整数、形位公差 `3.90/4.00/4.10`、小公差 `0.10` 吸附 `0.05`、跨页 `p.78` 洗白 `p.77`、lead 偏移 `0.20/0.25/0.30`、`evidence_page=999` —— 全部非 agreed 且原值零落盘；
+     - 向量 3 正例不误杀：ESP32 真值 `3.950/4.000/4.050` 仍 agreed；BQ 逗号小数 `2,70±0,10` 仍命中（半公差同文本块精确匹配）且真实间隙 `0.070mm < 0.20mm` 仍拦为 `geometry_conflict` 降级黄屏（原测试保留全过）；`3.90/4.00/4.10 ±0.10` 在半公差邻近同文本块时正确 agreed（邻近对照远离拒绝）；
+     - 向量 4：篡改 `vlm_evidence` PNG 后 `build-from-ir` Exit 2（`vlm_evidence 渲染图哈希不匹配`，删图同拦，零脏文件）；L1 红牌保留「视觉候选·待确认」+ VLM 模型名标注；`VlmExtractedDims` Schema 与发送给 VLM 的 Prompt 均无 `raw_json`。
+  6. **门禁实跑结果（2027-01-02）**：
+     - `python -m ruff check src tests scripts benchmarks` → **`All checks passed!`**（`0 error`）；
+     - `.\cases\case04_fault_injection\run.ps1` → **`All Case 04 assertions PASSED!`**；
+     - 无客户端仿真 `LCEDA_PRO_EXE=C:\nonexistent\lceda.exe python -m pytest -q -rs` → **`409 passed, 10 skipped, 0 failed`**（`71.39s`，含本轮新增 42 项 VLM/OCR 收紧专项测试）；
+     - 本机完整 `python -m pytest -q`（含全部真机 `lceda-pro` CLI/DRC）→ **`419 passed, 0 failed, 0 skipped`**（`120.86s`）；
+     - `lceda-pro session list --json` → **`total=3, cli_non_closed=0`**；
+     - `git diff -- benchmarks/results/ tests/conftest.py` → **为空**；未 `git commit` / `push`，保持 `status = WAITING_STRONG_REVIEW`。
+- **VLM+OCR 轮强审复测剩余 3 项整改回报（2027-01-02，规格锁定，APPROVED 部分未动，停 `WAITING_STRONG_REVIEW`，待独立终端复核）**：
+  1. **EPAD 零值/半零保留 L2 通道**：
+     - `src/pinseal/solvers/ipc7351.py` `solve_footprint` 移除零值 EPAD 抛 `ValueError` 分支；EPAD 焊盘生成条件改为 `has_exposed_pad` 且 `epad_x/epad_y` 均非 `is_dim_missing_or_nonpositive`——零值与 `None` 同口径：不画假焊盘、不抛 L1（非 EPAD body/span/lead 零值兜底不变）；新增半零 `0/6.5/6.5` 回归断言上界校验不误升 L1；
+     - `src/pinseal/cli.py` `_solve_geometry` 钢网/散热过孔守卫同步改 `not is_dim_missing_or_nonpositive`（防 0×0 触发 `V5_IPC_PROCESS_VIOLATION` L1 误伤）；`src/pinseal/verifier/cross_check.py` EPAD 上界校验加 `not epad_dims_missing`；`html_builder.py`（`_param_rows` EPAD 行、`_log_lines` 人工补填行）与 `svg_render.py`（本体"待人工补填"橙字、底部 meta 行）四处展示判断同步——黄牌/SVG 显示"EPAD 尺寸待人工补填"，绝不显示 `0.00 × 0.00`；
+     - 新增端到端 CLI 回归（`TestEpadZeroL2Channel`，参数化 `0/0/0` 与 `0/4/4.05`）：`build-from-ir` → **Exit 3** 产 `pending_review.json`（黄牌含"待人工补填"、无 `0.00 × 0.00`）→ 补填 `4.0×4.0` 签字 `--resolve` → **Exit 0** + `.eprj3` 落盘 + 看板保留"人工补填/李四"。
+  2. **证据目录 fail-closed**：
+     - `_verify_vlm_evidence_pngs` 改为 fail-closed：audit 含 `rendered_images` 且 `vlm_evidence/` 目录不存在 → `IR_INTEGRITY_MISMATCH` Exit 2 清脏，不再跳过放行；
+     - 防多步 `--resolve` 误杀：新增 `_sync_vlm_evidence_to_out()`，在落盘 IR/meta 的两处（L2 暂停与通过闸门）将源目录已验渲染 PNG 同步复制到 `out_dir/vlm_evidence`（同目录续跑自动跳过）；
+     - 回归（`TestVlmOcrEvidenceIntegrity`）：删整个 `vlm_evidence/` → Exit 2（"证据目录缺失"）；多步 `--resolve` 换目录（out1→out2→out3）证据随迁、复核零误杀；单图篡改/缺失维持 Exit 2；既有 `test_cli_l2_prefills...` 测试场景修正为真实布局（渲染证据落 `<out>/vlm_evidence`）。
+  3. **P3 一行**：`reconcile` 半公差对称性条件 `abs(half_tol_lo-half_tol_hi) <= 0.02` 收紧为 `<= 1e-6`（非对称公差带必须由 min/max 三值印证）；补负例 `2.30/2.40/2.51`（lo=0.10/hi=0.11）+ 单一 `0,10` token → 非 agreed（`test_asymmetric_tolerance_band_not_confirmed_by_single_tol_token`），BQ `2,70±0,10` 对称带仍 agreed 不误杀。
+  4. **门禁实跑结果（2027-01-02）**：
+     - `python -m ruff check src tests scripts benchmarks` → **`All checks passed!`**（`0 error`）；
+     - `.\cases\case04_fault_injection\run.ps1` → **`All Case 04 assertions PASSED!`**；
+     - 无客户端仿真 `LCEDA_PRO_EXE=C:\nonexistent\lceda.exe python -m pytest -q -rs` → **`415 passed, 10 skipped, 0 failed`**（`85.50s`）；
+     - 本机完整 `python -m pytest -q`（含全部真机 `lceda-pro` CLI/DRC）→ 首轮 `424 passed, 1 failed`（`test_headless_drc_case2_rules_readback` 冷启动 60s `REQUEST_TIMEOUT`，与四审终检记录同型），单跑复测 `1 passed` 后完整重跑 → **`425 passed, 0 failed, 0 skipped`**（`124.36s`）；
+     - `lceda-pro session list --json` → **`total=6, cli_non_closed=0`**；
+     - `git diff -- benchmarks/results/ tests/conftest.py` → **为空**；未 `git commit` / `push`，保持 `status = WAITING_STRONG_REVIEW`。
+- **VLM+OCR 轮独立终端终检（2027-01-02 12:55，`APPROVED`，提交推送 `origin/main`；主赛完整版视频未收口暂不标 `ALL_DONE`）**：
+  1. **项 1（EPAD 零值/半零端到端 CLI）独立实测通过**：
+     - `epad 0/0/0` 与 `0/4/4.05` 真跑 `python -m pinseal build-from-ir` → **Exit `3`**（`REVIEW_REQUIRED` / `V4_EPAD_DIMS_MISSING`）、产 `pending_review.json`、预埋脏 `.eprj3` 全部清空、黄牌 HTML 含「待人工补填」且无 `0.00×0.00` / `0.00 × 0.00`；补填 `4.0×4.0` 签字 `--resolve` → **Exit `0`**（`PASSED`）、`.eprj3`/`.esch2`/`.epcb2` 正常落盘且看板保留人工补填与签字；
+     - 半零 `0/6.5/6.5` 真跑 `build-from-ir` → **Exit `3`**（`error_codes=[]`, `review_codes=["V4_EPAD_DIMS_MISSING"]`），不误升 L1，HTML 无 `6.50 × 6.50` / `0.00 × 0.00` 泄露。
+  2. **项 2（`vlm_evidence/` fail-closed 与多步换目录迁移）独立实测通过**：
+     - 删整个 `vlm_evidence/` 目录（无 `--resolve` 与带 `--resolve` 均测）→ **Exit `2`**（`IR_INTEGRITY_MISMATCH`）、零脏文件；
+     - 两步 `--resolve` 换目录 `out1 → out2 → out3`（步骤 1 补填 `EPAD_DIMS` Exit `3`、步骤 2 签字 `ACK_CHANNEL_B_DEGRADED` Exit `0`）→ 两张渲染 PNG 随迁至 `out2/vlm_evidence` 与 `out3/vlm_evidence` 且 SHA-256 逐字节一致，零误杀；
+     - 单图篡改与单图缺失 → 均 **Exit `2`**（`IR_INTEGRITY_MISMATCH`）、零脏文件。
+  3. **项 3（非对称 vs 对称公差带）独立实测通过**：
+     - 非对称 `2.30/2.40/2.51` 配 `2,40` + `0,10` token → `ocr_matched=False`、`reconcile_status="disagreed"`、`auto_applied=False`；
+     - BQ `2,70±0,10`（`2.60/2.70/2.80`）配 `2,70` + `0,10` token → `ocr_matched=True`、`reconcile_status="agreed"`、`auto_applied=True`、`source="vlm+ocr"`。
+  4. **门禁抽验与安全扫描全绿**：
+     - `python -m ruff check src tests scripts benchmarks` → **`All checks passed!`**；
+     - `.\cases\case04_fault_injection\run.ps1` → **`All Case 04 assertions PASSED!`**；
+     - 红线 `git diff -- benchmarks/results/ tests/conftest.py` 与 `git status --short -- benchmarks/results/ tests/conftest.py` → **为空**；
+     - 离线复跑 `LCEDA_PRO_EXE=C:\nonexistent\lceda.exe python -m pytest -q -rs` → **`415 passed, 10 skipped, 0 failed`（94.88s）**；
+     - 全量 18 个改动/新增文件敏感信息与个人路径扫描 → **0 命中**。

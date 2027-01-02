@@ -52,18 +52,22 @@ _PACKAGE_PATTERNS: tuple[tuple[re.Pattern[str], float, str], ...] = (
 )
 
 _RULE_PATTERNS: tuple[tuple[re.Pattern[str], float, str], ...] = (
-    (re.compile(r"\b(?:pcb\s+)?layout\s+guidelines?\b|\blayout\s+considerations?\b", re.IGNORECASE), 6.0, "layout_guide"),
-    (re.compile(r"\bdecoupling\b|\bbypass\s+capacitor\b", re.IGNORECASE), 5.0, "decoupling"),
-    (re.compile(r"\bpower\s+supply\s+scheme\b|\bpower\s+distribution\b", re.IGNORECASE), 4.5, "power_scheme"),
-    (re.compile(r"\bdifferential\s+pair\b|\b90\s*(?:Ω|ohm)\b|\bimpedance\b", re.IGNORECASE), 5.0, "diff_pair"),
-    (re.compile(r"\bstrapping\s+pins?\b|\bboot\s+mode\b|\bBOOT0\b", re.IGNORECASE), 5.0, "strapping"),
-    (re.compile(r"\bthermal\s+vias?\b|\bvia[\s-]in[\s-]pad\b|\bstencil\b", re.IGNORECASE), 4.5, "thermal_via"),
-    (re.compile(r"\bkeep[\s-]?out\b|\bantenna\s+keep\b|\bprohibit\b", re.IGNORECASE), 5.0, "keepout"),
-    (re.compile(r"\b(?:trace|track)\s+width\b|\bhigh[\s-]?current\b", re.IGNORECASE), 4.0, "track_width"),
-    (re.compile(r"\b100\s*nF\b|\b0\.1\s*[uμ]F\b", re.IGNORECASE), 2.0, "cap_value"),
+    (re.compile(r"\b(?:pcb\s+)?layout\s+guidelines?\b|\blayout\s+considerations?\b|\bgeneral\s+pcb\s+design\b", re.IGNORECASE), 6.5, "layout_guide"),
+    (re.compile(r"\blayout\s+example\b|\bhigh\s+frequency\s+current\s+path\b", re.IGNORECASE), 4.5, "layout_example"),
+    (re.compile(r"\bdecoupling\b|\bbypass\s+capacitor\b|\bfiltering\s+ceramic\b", re.IGNORECASE), 5.0, "decoupling"),
+    (re.compile(r"\bpower\s+supply\s+scheme\b|\bpower\s+distribution\b|\bpower\s+scheme\b", re.IGNORECASE), 5.5, "power_scheme"),
+    (re.compile(r"\bdifferential\s+(?:pair|signal|clock)\b|\b90\s*(?:Ω|ohm)\b|\bimpedance\b|\busb_d[\+\-]", re.IGNORECASE), 5.0, "diff_pair"),
+    (re.compile(r"\bstrapping\s+pins?\b|\bboot\s+(?:mode|configurations?)\b|\bBOOT0\b|\bILIM\b", re.IGNORECASE), 5.0, "strapping"),
+    (re.compile(r"\bthermal\s+vias?\b|\bvia[\s-]in[\s-]pad\b|\bstencil\b|\bexposed\s+power\s+pad\b", re.IGNORECASE), 5.0, "thermal_via"),
+    (re.compile(r"\bkeep[\s-]?out\b|\bantenna\s+keep\b|\bprohibit\b|\bLNA_IN\b", re.IGNORECASE), 5.0, "keepout"),
+    (re.compile(r"\b(?:trace|track)\s+width\b|\bhigh[\s-]?current\b|\bcopper\s+trace\b", re.IGNORECASE), 4.5, "track_width"),
+    (re.compile(r"\b100\s*nF\b|\b0\.1\s*[uμ]F\b|\b10\s*[uμ]F\b|\b4\.7\s*[uμ]F\b", re.IGNORECASE), 2.5, "cap_value"),
 )
 
-_TOC_HEADER_RE = re.compile(r"\btable\s+of\s+contents\b|^\s*contents\s*$", re.IGNORECASE | re.MULTILINE)
+_TOC_HEADER_RE = re.compile(
+    r"\b(?:table\s+of\s+contents|list\s+of\s+(?:figures|tables))\b|^\s*contents\s*$",
+    re.IGNORECASE | re.MULTILINE,
+)
 _DOT_LEADER_RE = re.compile(r"\.{5,}\s*\d+")
 _PIN_ROW_LINE_RE = re.compile(
     r"^\s*(?:(?:\d{1,3}|-|—)\s+){1,4}[A-Z][A-Z0-9_/\-\+]{1,20}\b",
@@ -345,7 +349,7 @@ def locate_datasheet_pages(
     package_hint: str = "",
     max_pinout_pages: int = 12,
     max_package_pages: int = 4,
-    max_rule_pages: int = 6,
+    max_rule_pages: int = 8,
     min_score: float = 4.0,
     max_total_chars: int = DEFAULT_MAX_TOTAL_CHARS,
     image_dir: Path | None = None,

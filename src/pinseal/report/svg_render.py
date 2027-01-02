@@ -21,7 +21,12 @@ from __future__ import annotations
 import html
 
 from pinseal.eda.emitter_symbol import layout_unit_local
-from pinseal.models import FootprintGeom, PackageDimsIR, SymbolGeom
+from pinseal.models import (
+    FootprintGeom,
+    PackageDimsIR,
+    SymbolGeom,
+    is_dim_missing_or_nonpositive,
+)
 
 FP_SCALE = 24.0   # 封装缩放：24 px / mm（大尺度避免浏览器极小字号与细线舍入畸变）
 SYM_SCALE = 2.4   # 符号缩放：2.4 px / canvas_unit
@@ -134,6 +139,7 @@ def render_footprint_svg(
     gap_highlight: dict | None = None,
     chip_rules=None,
     manual_epad_filled: bool = False,
+    epad_source_label: str = "",
 ) -> str:
     """将 FootprintGeom 渲染为数据手册风格分层 SVG（Y-up → SVG Y-down，零外链）。
 
@@ -246,7 +252,12 @@ def render_footprint_svg(
                 f'font-size="{_fmt(pkg_fs)}" font-family="ui-monospace,Consolas,monospace" '
                 f'text-anchor="middle" dominant-baseline="central">{_esc(fp.package_name)}</text>'
             )
-            if package.has_exposed_pad and (package.epad_x is None or package.epad_y is None):
+            # 复测整改：零值/缺失 EPAD 与 None 同口径——不画假 EPAD 矩形，
+            # 在本体内用橙色提示字明确标出待人工补填（绝不显示 0.00 × 0.00）
+            if package.has_exposed_pad and (
+                is_dim_missing_or_nonpositive(package.epad_x)
+                or is_dim_missing_or_nonpositive(package.epad_y)
+            ):
                 # 不画假 EPAD 矩形，仅在本体内用橙色提示字明确标出待人工补填
                 body_label_items.append(
                     f'<text class="epad-pending-note" x="0" y="{_fmt(cy_center + 32.0)}" '
@@ -493,12 +504,22 @@ def render_footprint_svg(
             )
             meta_y = dy + 28.0
         meta = f"PITCH {package.pitch_mm:.2f}"
-        if package.has_exposed_pad and package.epad_x is not None and package.epad_y is not None:
+        # 复测整改：零值/缺失 EPAD 与 None 同口径——meta 走"待人工补填"分支，绝不显示 0.00 × 0.00
+        if (
+            package.has_exposed_pad
+            and not is_dim_missing_or_nonpositive(package.epad_x)
+            and not is_dim_missing_or_nonpositive(package.epad_y)
+        ):
             meta += f" · EPAD {package.epad_x.nom_mm:.2f} × {package.epad_y.nom_mm:.2f}"
             if manual_epad_filled:
                 meta += "（人工补填）"
+            elif epad_source_label:
+                meta += f"（{epad_source_label}）"
         elif package.has_exposed_pad:
-            meta += " · EPAD 尺寸待人工补填"
+            if epad_source_label:
+                meta += f" · EPAD {epad_source_label}"
+            else:
+                meta += " · EPAD 尺寸待人工补填"
         dim_items.append(
             f'<text x="0" y="{_fmt(meta_y)}" fill="{NUM_GRAY}" font-size="9.5" '
             'font-family="ui-monospace,Consolas,monospace" '

@@ -28,6 +28,7 @@ from pinseal.models import (
     PackageDimsIR,
     PinSpec,
     VerificationReport,
+    is_dim_missing_or_nonpositive,
 )
 from pinseal.models.verification import (
     CHANNEL_B_ACK_VALUE,
@@ -306,6 +307,26 @@ def _check_channel_b_coverage(chip: ChipSpecIR, report: VerificationReport,
 def _check_v4(chip: ChipSpecIR, report: VerificationReport,
               footprint: FootprintGeom | None = None) -> None:
     pkg = chip.package
+    # P1-1 双保险非正值门禁（第一道）：body/span/lead 任一字段 None 或 min/nom/max 任一 <=0
+    # → L1 ERROR（非 EPAD 零值尺寸无人工裁决通道，VLM 补不齐一律 Exit 2，绝不发黄屏；
+    #   同时消灭零引脚/零本体算出幽灵焊盘）。
+    nonpos_fields = [
+        fname for fname, dim in (
+            ("body_x", pkg.body_x), ("body_y", pkg.body_y),
+            ("span_x", pkg.span_x), ("span_y", pkg.span_y),
+            ("lead_width", pkg.lead_width), ("lead_length", pkg.lead_length),
+        ) if is_dim_missing_or_nonpositive(dim)
+    ]
+    if nonpos_fields:
+        _add(report, severity="ERROR", code="V4_PACKAGE_DIM_NONPOSITIVE",
+             category="package",
+             message=(
+                 f"封装关键尺寸出现零值/非正值（{', '.join(nonpos_fields)}）："
+                 "非 EPAD 零值尺寸无人工裁决通道，一律 L1 Exit 2（不发黄屏）"
+             ),
+             subject=pkg.package_name, evidence_page=pkg.evidence_page,
+             detail="零引脚/零本体禁止求解幽灵焊盘；修复需经 --use-vlm 矢量页读数或人工修正 IR 后重新提取",
+             suggestion="修正 IR 中的零值尺寸（或重新在线提取让 VLM+OCR 三方对账补齐）后重试")
     pps = pkg.pins_per_side
     if pps is not None:
         n_left, n_bottom, n_right, n_top = pps
@@ -323,18 +344,23 @@ def _check_v4(chip: ChipSpecIR, report: VerificationReport,
                  subject=pkg.package_name, evidence_page=pkg.evidence_page)
     # 阶段一 B 方案：有 EPAD 但机械尺寸（epad_x / epad_y）未知（None）→ L2 软熔断（Exit 3），
     # 绝不要求模型改填 false 或猜数，也不得误升档为 L1。
-    epad_dims_missing = pkg.has_exposed_pad and (pkg.epad_x is None or pkg.epad_y is None)
+    # P1-1：零值 EPAD（如 0/0/0、半零 0/nom/max）与缺失（None）同罪——统一判定走 L2
+    # （EPAD 有 --resolve 人工补填通道），绝不静默生成 0×0 幽灵散热盘，也不误升 L1。
+    epad_dims_missing = pkg.has_exposed_pad and (
+        is_dim_missing_or_nonpositive(pkg.epad_x) or is_dim_missing_or_nonpositive(pkg.epad_y)
+    )
     if epad_dims_missing:
         epad_num = (pkg.epad_pin_number or str(pkg.pin_count + 1)).strip()
         _add(report, severity="REVIEW_REQUIRED", code="V4_EPAD_DIMS_MISSING",
              category="package",
              message=(
                  f"EPAD 尺寸待人工补填：封装声明含散热焊盘（EPAD 脚 {epad_num}），"
-                 "但 epad_x / epad_y 缺失（可能为无文字层矢量机械图），触发 L2 软熔断"
+                 "但 epad_x / epad_y 缺失或含零值/非正值（可能为无文字层矢量机械图），触发 L2 软熔断"
              ),
              subject="EPAD_DIMS",
              evidence_page=pkg.evidence_page,
-             detail="has_exposed_pad=True 但 epad_x 或 epad_y 为 None；严禁猜填或改写为 false，"
+             detail="has_exposed_pad=True 但 epad_x 或 epad_y 为 None 或 min/nom/max 任一 <=0；"
+                    "严禁猜填或改写为 false，也严禁以 0×0 落盘幽灵散热盘，"
                     "请查阅原厂数据手册机械图后人工补填 EPAD 尺寸",
              suggestion="查阅原厂数据手册机械图（如 Figure 7-1 / Mechanical Data）量取后补填 epad_x / epad_y（mm）")
 
@@ -342,7 +368,14 @@ def _check_v4(chip: ChipSpecIR, report: VerificationReport,
     # 才按「本体 − 2×引脚长」卡 EPAD 上限；其余家族（HTSSOP/SOIC/LQFP 外伸引脚
     # 带散热盘、DFN 无脚轴）按本体标称卡上限，杜绝误杀。
     # 复审 P2：同时校验 nom_mm 与 max_mm 均严格小于可用区上限（防止 nom=4.0 但 max=6.5 绕过）。
-    if pkg.has_exposed_pad and pkg.epad_x is not None and pkg.epad_y is not None:
+    # 复测整改：零值/缺失（epad_dims_missing）时跳过上界校验——零值路由 L2 补填通道，
+    # 不得因半零（如 0/6.5/6.5）或零值触发 V4_PACKAGE_DIM_INCONSISTENT 误升 L1。
+    if (
+        pkg.has_exposed_pad
+        and not epad_dims_missing
+        and pkg.epad_x is not None
+        and pkg.epad_y is not None
+    ):
         n_left, n_bottom, n_right, n_top = (pkg.pins_per_side or (0, 0, 0, 0))
         nolead = pkg.family in ("QFN", "DFN")
         limit_x = pkg.body_x.nom_mm - (

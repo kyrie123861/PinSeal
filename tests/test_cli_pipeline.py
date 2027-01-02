@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 from conftest import (
+    dim,
     make_chip,
     make_lqfp48,
     make_qfn56,
@@ -796,7 +797,20 @@ class TestBuildFromPdfCli:
         assert "CONFIG_ERROR" in res_err.output
         assert not (out_missing / "_locate_pages").exists()
 
-        # 2. 仅配 PINSEAL_VLM_MODEL 时复用主 Key，走 vlm_coarse 且 --out 无 _locate_pages 残留
+        # 1b. P2 零回退：仅配 PINSEAL_VLM_MODEL（不配 VLM_API_KEY）也不得复用文本主 Key → CONFIG_ERROR
+        out_model_only = tmp_path / "vlm_model_only"
+        monkeypatch.setenv("PINSEAL_VLM_MODEL", "mock-vlm")
+        res_model_only = runner.invoke(app, [
+            "build", "--pdf", str(pdf), "--chip", "STM32G431CBT6",
+            "--package", "LQFP-48", "--out", str(out_model_only), "--use-vlm",
+        ])
+        assert res_model_only.exit_code == 1, res_model_only.output
+        assert "CONFIG_ERROR" in res_model_only.output
+        assert "零回退" in res_model_only.output
+        monkeypatch.delenv("PINSEAL_VLM_MODEL", raising=False)
+
+        # 2. 完整配置 PINSEAL_VLM_API_KEY + PINSEAL_VLM_MODEL 后走 vlm_coarse 且 --out 无 _locate_pages 残留
+        monkeypatch.setenv("PINSEAL_VLM_API_KEY", "test-mock-key")
         monkeypatch.setenv("PINSEAL_VLM_MODEL", "mock-vlm")
         chip = make_chip(make_lqfp48())
         mock_a, _ = _make_mock_client([
@@ -1366,6 +1380,8 @@ class TestPhase2EpadResolvePipeline:
         pdf = make_synthetic_datasheet(tmp_path / "esp32_vlm.pdf", filler_pages=2)
         monkeypatch.setenv("PINSEAL_API_KEY", "test-key")
         monkeypatch.setenv("PINSEAL_MODEL", "mock-llm")
+        # P2 零回退：--use-vlm 必须显式配置 VLM 独立 API Key（仅配模型名不再复用主 Key）
+        monkeypatch.setenv("PINSEAL_VLM_API_KEY", "test-mock-key")
         monkeypatch.setenv("PINSEAL_VLM_MODEL", "mock-vlm")
 
         from pinseal.ingest.pdf_locator import locate_datasheet_pages
@@ -2540,3 +2556,240 @@ class TestPhase2EpadResolvePipeline:
         assert any(e["code"] == "IR_INTEGRITY_MISMATCH" for e in json.loads(res.output)["errors"])
         assert _has_dirty_eda_files(out_dir) == []
         assert not (out_dir / "chip_spec_ir.json").exists()
+
+
+# ---------------------------------------------------------------- 五审整改：vlm_evidence PNG 复核 + 在线 --resolve vlm_ocr_sha256 校验
+
+
+def _make_vector_only_datasheet(pdf_path: Path) -> Path:
+    """构造 p.1 引脚表 + p.2 高矢量无文字机械图的合成 datasheet（触发 VLM+OCR 对账通道）。"""
+    import fitz
+
+    doc = fitz.open()
+    p1 = doc.new_page()
+    p1.insert_text((40, 40), "Pin definitions QFN-56\n1 VBAT Power\n2 P2 IO\n", fontsize=9)
+    p2 = doc.new_page()
+    prose = (
+        "7 Packaging\nRecommended land pattern for QFN-56 (7x7 mm) Package.\n"
+        "Figure 7-1. QFN56 (7x7 mm) Package outline.\n"
+    ) + ("Packaging mechanical outline notes without numeric values. " * 12)
+    p2.insert_text((40, 40), prose, fontsize=9)
+    for k in range(1050):
+        sh = p2.new_shape()
+        sh.draw_rect(fitz.Rect(40 + (k % 50) * 8, 280 + (k // 50) * 8, 45 + (k % 50) * 8, 285 + (k // 50) * 8))
+        sh.finish(color=(0, 0, 0), width=0.4)
+        sh.commit()
+    doc.save(pdf_path)
+    doc.close()
+    return pdf_path
+
+
+def _mocked_online_build_env(monkeypatch, chip):
+    """构造确定性在线提取 mock（pin/package/rules 三连响应），返回客户端工厂。"""
+
+    def _mk():
+        return _make_mock_client([
+            chip.pin_table.model_dump_json(),
+            chip.package.model_dump_json(),
+            chip.rules.model_dump_json(),
+        ], model="deepseek-v4.1-flash-1214-cheap")[0]
+
+    return _mk
+
+
+class TestVlmOcrEvidenceIntegrity:
+    """验收向量 4：篡改 vlm_evidence PNG 后 build-from-ir Exit 2；在线 --resolve 补 vlm_ocr_sha256 校验。"""
+
+    def test_tampered_vlm_evidence_png_blocks_build_from_ir(self, monkeypatch, tmp_path):
+        import shutil
+
+        pdf = _make_vector_only_datasheet(tmp_path / "esp32_vec.pdf")
+        monkeypatch.setenv("PINSEAL_API_KEY", "test-key")
+        monkeypatch.setenv("PINSEAL_MODEL", "deepseek-v4.1-flash-1214-cheap")
+        monkeypatch.delenv("PINSEAL_VLM_API_KEY", raising=False)
+        monkeypatch.delenv("PINSEAL_VLM_MODEL", raising=False)
+        monkeypatch.delenv("PINSEAL_CHANNEL_B_MODEL", raising=False)
+
+        chip = make_chip(make_qfn56(epad_x=None, epad_y=None))
+        mk = _mocked_online_build_env(monkeypatch, chip)
+        monkeypatch.setattr(cli_mod, "OpenAICompatibleClient", lambda cfg: mk())
+
+        out1 = tmp_path / "pause"
+        r1 = runner.invoke(app, [
+            "build", "--pdf", str(pdf), "--chip", "ESP32-S3", "--package", "QFN-56",
+            "--out", str(out1), "--layers", "2",
+        ])
+        assert r1.exit_code == 3, r1.output
+        evidence = out1 / "vlm_evidence"
+        assert evidence.is_dir()
+        pngs = sorted(evidence.glob("*.png"))
+        assert pngs, "矢量页渲染证据（vlm_evidence PNG）必须已落盘"
+        # 暂停 IR 内嵌 VLM+OCR 审计与渲染图哈希
+        paused_ir = json.loads((out1 / "chip_spec_ir.json").read_text(encoding="utf-8"))
+        rendered = paused_ir["audit_context"]["vlm_ocr_audit"]["rendered_images"]
+        assert rendered and all(r["sha256"] for r in rendered)
+
+        # 对照：证据未篡改 → PNG 复核通过 → 照常 L2 Exit 3
+        ctrl_out = tmp_path / "ctrl"
+        r_ctrl = runner.invoke(app, [
+            "build-from-ir", "--ir", str(out1 / "chip_spec_ir.json"),
+            "--out", str(ctrl_out), "--layers", "2",
+        ])
+        assert r_ctrl.exit_code == 3, r_ctrl.output
+        assert "IR_INTEGRITY_MISMATCH" not in r_ctrl.output
+
+        # 篡改任一 vlm_evidence PNG → build-from-ir Exit 2（IR_INTEGRITY_MISMATCH，零脏文件）
+        tampered = tmp_path / "tampered"
+        shutil.copytree(out1, tampered)
+        target = min(tampered.glob("vlm_evidence/*.png"))
+        target.write_bytes(target.read_bytes() + b"\x00TAMPERED")
+        r_tam = runner.invoke(app, [
+            "build-from-ir", "--ir", str(tampered / "chip_spec_ir.json"),
+            "--out", str(tmp_path / "tam_out"), "--layers", "2",
+        ])
+        assert r_tam.exit_code == 2, r_tam.output
+        assert "IR_INTEGRITY_MISMATCH" in r_tam.output
+        assert "vlm_evidence 渲染图哈希不匹配" in r_tam.output
+        assert _has_dirty_eda_files(tmp_path / "tam_out") == []
+
+        # 删除渲染图同样拦截（证据链破坏）
+        deleted = tmp_path / "deleted"
+        shutil.copytree(out1, deleted)
+        min(deleted.glob("vlm_evidence/*.png")).unlink()
+        r_del = runner.invoke(app, [
+            "build-from-ir", "--ir", str(deleted / "chip_spec_ir.json"),
+            "--out", str(tmp_path / "del_out"), "--layers", "2",
+        ])
+        assert r_del.exit_code == 2, r_del.output
+        assert "vlm_evidence 渲染图缺失" in r_del.output
+
+        # 删除整个 vlm_evidence/ 目录（证据链破坏）→ fail-closed Exit 2（复测整改：不再放行）
+        wiped = tmp_path / "wiped"
+        shutil.copytree(out1, wiped)
+        shutil.rmtree(wiped / "vlm_evidence")
+        r_wipe = runner.invoke(app, [
+            "build-from-ir", "--ir", str(wiped / "chip_spec_ir.json"),
+            "--out", str(tmp_path / "wipe_out"), "--layers", "2",
+        ])
+        assert r_wipe.exit_code == 2, r_wipe.output
+        assert "IR_INTEGRITY_MISMATCH" in r_wipe.output
+        assert "证据目录缺失" in r_wipe.output
+        assert _has_dirty_eda_files(tmp_path / "wipe_out") == []
+
+        # 多步 --resolve 换目录续跑：落盘时同步携带已验 PNG，证据复核不误杀
+        out2 = tmp_path / "step2"
+        r_step2 = runner.invoke(app, [
+            "build-from-ir", "--ir", str(out1 / "chip_spec_ir.json"),
+            "--resolve", str(out1 / "pending_review.json"),
+            "--out", str(out2), "--layers", "2",
+        ])
+        assert r_step2.exit_code == 3, r_step2.output  # 未签字 → 仍停 L2（证据已随迁）
+        step2_evidence = sorted((out2 / "vlm_evidence").glob("*.png"))
+        assert step2_evidence, "多步 --resolve 落盘必须同步携带 vlm_evidence PNG"
+        # 换目录后的下游 IR 证据复核通过（无 IR_INTEGRITY_MISMATCH）
+        assert "IR_INTEGRITY_MISMATCH" not in r_step2.output
+        out3 = tmp_path / "step3_check"
+        r_step3 = runner.invoke(app, [
+            "build-from-ir", "--ir", str(out2 / "chip_spec_ir.json"),
+            "--out", str(out3), "--layers", "2",
+        ])
+        assert r_step3.exit_code == 3, r_step3.output
+        assert "IR_INTEGRITY_MISMATCH" not in r_step3.output
+
+    def test_online_resolve_vlm_ocr_sha256_drift_blocked(self, monkeypatch, tmp_path):
+        """在线 build --resolve：上下文绑定的 vlm_ocr_sha256 与实时对账审计哈希不一致 → Exit 2。"""
+        pdf = _make_vector_only_datasheet(tmp_path / "esp32_vec2.pdf")
+        monkeypatch.setenv("PINSEAL_API_KEY", "test-key")
+        monkeypatch.setenv("PINSEAL_MODEL", "deepseek-v4.1-flash-1214-cheap")
+        monkeypatch.delenv("PINSEAL_VLM_API_KEY", raising=False)
+        monkeypatch.delenv("PINSEAL_VLM_MODEL", raising=False)
+        monkeypatch.delenv("PINSEAL_CHANNEL_B_MODEL", raising=False)
+
+        chip = make_chip(make_qfn56(epad_x=None, epad_y=None))
+        mk = _mocked_online_build_env(monkeypatch, chip)
+
+        out1 = tmp_path / "pause"
+        monkeypatch.setattr(cli_mod, "OpenAICompatibleClient", lambda cfg: mk())
+        r1 = runner.invoke(app, [
+            "build", "--pdf", str(pdf), "--chip", "ESP32-S3", "--package", "QFN-56",
+            "--out", str(out1), "--layers", "2",
+        ])
+        assert r1.exit_code == 3, r1.output
+        pending = json.loads((out1 / "pending_review.json").read_text(encoding="utf-8"))
+        assert "vlm_ocr_sha256" in pending["context"], "在线暂停必须绑定 VLM+OCR 审计哈希"
+
+        # 对照：正确 vlm_ocr_sha256 → 完整性校验通过（不签 EPAD 仍停 L2，Exit 3）
+        out_ok = tmp_path / "resolve_ok"
+        monkeypatch.setattr(cli_mod, "OpenAICompatibleClient", lambda cfg: mk())
+        r_ok = runner.invoke(app, [
+            "build", "--pdf", str(pdf), "--chip", "ESP32-S3", "--package", "QFN-56",
+            "--resolve", str(out1 / "pending_review.json"),
+            "--out", str(out_ok), "--layers", "2",
+        ])
+        assert r_ok.exit_code == 3, r_ok.output
+        assert "IR_INTEGRITY_MISMATCH" not in r_ok.output
+
+        # 篡改 vlm_ocr_sha256 并重签 context_sha256 → 实时审计哈希不匹配 → Exit 2
+        drifted = json.loads(json.dumps(pending))
+        drifted["context"]["vlm_ocr_sha256"] = "f" * 64
+        parsed_ctx, ctx_err = cli_mod._parse_resolve_context(drifted["context"])
+        assert ctx_err is None and parsed_ctx is not None
+        drifted["context_sha256"] = cli_mod.compute_context_sha256(drifted["ir_sha256"], parsed_ctx)
+        rf = tmp_path / "drifted_resolve.json"
+        rf.write_text(json.dumps(drifted, ensure_ascii=False), encoding="utf-8")
+        out_bad = tmp_path / "resolve_drift"
+        monkeypatch.setattr(cli_mod, "OpenAICompatibleClient", lambda cfg: mk())
+        r_bad = runner.invoke(app, [
+            "build", "--pdf", str(pdf), "--chip", "ESP32-S3", "--package", "QFN-56",
+            "--resolve", str(rf), "--out", str(out_bad), "--layers", "2",
+        ])
+        assert r_bad.exit_code == 2, r_bad.output
+        assert "IR_INTEGRITY_MISMATCH" in r_bad.output
+        assert "vlm_ocr_sha256" in r_bad.output
+        assert _has_dirty_eda_files(out_bad) == []
+
+
+class TestEpadZeroL2Channel:
+    """复测整改 1：EPAD 零值/半零保留 L2 通道——build-from-ir Exit 3 产 pending → 补填 4.0×4.0 → Exit 0。"""
+
+    @pytest.mark.parametrize("epad", [dim(0, 0, 0), dim(0, 4, 4.05)], ids=["all_zero", "half_zero"])
+    def test_epad_zero_pause_then_manual_resolve_exit0(self, tmp_path, epad):
+        chip = make_chip(make_qfn56(epad_x=epad, epad_y=epad))
+        ir = _write_ir(tmp_path / "epad_zero.json", chip)
+
+        # Step 1：离线 build-from-ir → L2 Exit 3 产 pending_review.json（绝不 L1、绝不 0×0 假焊盘）
+        out1 = tmp_path / "pause"
+        r1 = runner.invoke(app, [
+            "build-from-ir", "--ir", str(ir), "--out", str(out1), "--layers", "2",
+        ])
+        assert r1.exit_code == 3, r1.output
+        assert "IR_INTEGRITY_MISMATCH" not in r1.output
+        assert (out1 / "pending_review.json").is_file()
+        paused = json.loads((out1 / "chip_spec_ir.json").read_text(encoding="utf-8"))
+        assert paused["package"]["epad_x"] == {"min_mm": epad.min_mm, "nom_mm": epad.nom_mm, "max_mm": epad.max_mm}
+        # 黄牌/SVG 显示"待人工补填"，绝不显示 0.00 × 0.00
+        html1 = (out1 / "audit_report.html").read_text(encoding="utf-8")
+        assert "EPAD 尺寸待人工补填" in html1
+        assert "0.00 × 0.00" not in html1
+
+        # Step 2：人工补填 4.0×4.0 签字放行 → Exit 0
+        payload = _resolve_payload_for(chip, [{
+            "pin_or_field": "EPAD_DIMS", "epad_x": 4.0, "epad_y": 4.0,
+            "reviewer": "李四", "source": "查 Figure 7-1 人工量取",
+        }], layers=2)
+        rf = tmp_path / "resolved.json"
+        rf.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        out2 = tmp_path / "resolved"
+        r2 = runner.invoke(app, [
+            "build-from-ir", "--ir", str(out1 / "chip_spec_ir.json"),
+            "--resolve", str(rf), "--out", str(out2), "--layers", "2",
+        ])
+        assert r2.exit_code == 0, r2.output
+        data2 = json.loads(r2.output)
+        assert data2["status"] == "PASSED"
+        assert data2["manual_epad_fill"]["reviewer"] == "李四"
+        assert (out2 / "STM32G431CBT6.eprj3").is_file() or any(
+            p.suffix == ".eprj3" for p in out2.rglob("*")
+        )
+        html2 = (out2 / "audit_report.html").read_text(encoding="utf-8")
+        assert "人工补填" in html2 and "李四" in html2

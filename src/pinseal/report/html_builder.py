@@ -20,7 +20,13 @@ from typing import Any
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from markupsafe import Markup, escape
 
-from pinseal.models import ChipSpecIR, FootprintGeom, SymbolGeom, VerificationReport
+from pinseal.models import (
+    ChipSpecIR,
+    FootprintGeom,
+    SymbolGeom,
+    VerificationReport,
+    is_dim_missing_or_nonpositive,
+)
 from pinseal.report.svg_render import render_footprint_svg, render_symbol_svgs
 from pinseal.solvers.stencil_thermal import (
     AREA_RATIO_MIN,
@@ -32,6 +38,19 @@ from pinseal.verifier.cross_check import SOLDER_BRIDGE_ERROR_MM, SOLDER_BRIDGE_W
 from pinseal.verifier.truth_adapters import TruthTable
 
 _TEMPLATE_DIR = Path(__file__).parent / "templates"
+
+# P2：看板按 missing_fields 动态标注来源使用的字段中文名（与
+# pinseal.ingest.reconcile_vlm_ocr.FIELD_LABELS 保持一致；本地定义避免 report → ingest 依赖）
+_VLM_FIELD_LABELS: dict[str, str] = {
+    "epad_x": "EPAD 宽 D2",
+    "epad_y": "EPAD 长 E2",
+    "lead_width": "引脚宽 b",
+    "lead_length": "引脚长 L",
+    "body_x": "本体宽 D",
+    "body_y": "本体长 E",
+    "span_x": "跨距 X",
+    "span_y": "跨距 Y",
+}
 
 _ENV = Environment(
     loader=FileSystemLoader(str(_TEMPLATE_DIR)),
@@ -265,6 +284,7 @@ def _sidebar_checks(
     truth: TruthTable | None,
     *,
     manual_epad_info: dict[str, Any] | None = None,
+    vlm_ocr_audit: Any = None,
 ) -> list[dict[str, str]]:
     """左栏「校验通道」行：状态灯 + 检查名 + 等宽数值。缺数据的检查显示"未执行"，绝不冒充通过。"""
     checks: list[dict[str, str]] = []
@@ -366,6 +386,16 @@ def _sidebar_checks(
         checks.append({"label": "规则引脚", "value": "FAIL", "status": "fail"})
     if _err_codes(report, "V4_"):
         checks.append({"label": "封装自洽", "value": "FAIL", "status": "fail"})
+    # P2：看板按 missing_fields 动态标注来源——非 EPAD 零值尺寸 VLM 补不齐（unresolvable_l1）专项红标
+    if (
+        vlm_ocr_audit is not None
+        and getattr(vlm_ocr_audit, "reconcile_status", "") == "unresolvable_l1"
+    ):
+        checks.append({
+            "label": "封装尺寸",
+            "value": "FAIL（VLM 补不齐 · 无裁决通道）",
+            "status": "fail",
+        })
     if "IR_INTEGRITY_MISMATCH" in _err_codes(report, "IR_"):
         checks.append({"label": "IR 完整性", "value": "FAIL", "status": "fail"})
     if _err_codes(report, "RESOLVE_"):
@@ -376,9 +406,18 @@ def _sidebar_checks(
         i.severity == "REVIEW_REQUIRED" and i.code == "V4_EPAD_DIMS_MISSING"
         for i in report.issues
     ):
-        checks.append({"label": "EPAD 尺寸", "value": "待人工补填", "status": "review"})
+        if vlm_ocr_audit is not None and getattr(vlm_ocr_audit, "source", "") == "vlm_candidate":
+            checks.append({"label": "EPAD 尺寸", "value": "视觉候选·待确认", "status": "review"})
+        else:
+            checks.append({"label": "EPAD 尺寸", "value": "待人工补填", "status": "review"})
     elif manual_epad_info is not None:
         checks.append({"label": "EPAD 尺寸", "value": "人工补填", "status": "warn"})
+    elif (
+        vlm_ocr_audit is not None
+        and getattr(vlm_ocr_audit, "auto_applied", False)
+        and getattr(vlm_ocr_audit, "source", "") == "vlm+ocr"
+    ):
+        checks.append({"label": "EPAD 来源", "value": "vlm+ocr", "status": "ok"})
     if any(
         i.severity == "ERROR" and i.code == "V5_IPC_PROCESS_VIOLATION"
         and any(k in (i.message or "") for k in ("G_min", "树脂塞孔", "resin_plugged_6l"))
@@ -442,6 +481,7 @@ def _param_rows(
     ingest_metrics: dict | None,
     *,
     manual_epad_info: dict[str, Any] | None = None,
+    vlm_ocr_audit: Any = None,
 ) -> list[dict[str, str]]:
     """右栏「封装参数」键值行（全部来自真实 IR / 求解结果）。"""
     pkg = chip.package
@@ -454,21 +494,84 @@ def _param_rows(
         pad_len = footprint.calc_trace.get("pad_len_mm")
         if isinstance(x_max, (int, float)) and isinstance(pad_len, (int, float)):
             rows.append({"label": "焊盘", "value": f"{x_max:.2f} × {pad_len:.2f} mm"})
-    if pkg.has_exposed_pad and pkg.epad_x is not None and pkg.epad_y is not None:
+    vlm_auto = (
+        vlm_ocr_audit is not None
+        and getattr(vlm_ocr_audit, "auto_applied", False)
+        and getattr(vlm_ocr_audit, "source", "") == "vlm+ocr"
+    )
+    # 复测整改：零值/缺失 EPAD 与 None 同口径——黄牌显示待人工补填，绝不显示 0.00 × 0.00
+    if (
+        pkg.has_exposed_pad
+        and not is_dim_missing_or_nonpositive(pkg.epad_x)
+        and not is_dim_missing_or_nonpositive(pkg.epad_y)
+    ):
         val = f"{pkg.epad_x.nom_mm:.2f} × {pkg.epad_y.nom_mm:.2f} mm"
         if manual_epad_info is not None:
             val += "（人工补填）"
+        elif vlm_auto:
+            val += "（vlm+ocr）"
         rows.append({"label": "EPAD", "value": val})
         if manual_epad_info is not None:
             src = str(manual_epad_info.get("source") or "").strip()
             rev = str(manual_epad_info.get("reviewer") or "").strip()
             src_txt = f"{src}（签字：{rev}）" if (src and rev) else (src or rev or "人工补填")
             rows.append({"label": "EPAD 来源", "value": src_txt})
+        elif vlm_auto:
+            v_model = str(getattr(vlm_ocr_audit, "vlm_model", "") or "—")
+            o_eng = str(getattr(vlm_ocr_audit, "ocr_engine", "") or "—")
+            imgs = list(getattr(vlm_ocr_audit, "rendered_images", None) or [])
+            short_h = imgs[0].sha256[:12] if imgs else ""
+            rows.append({
+                "label": "EPAD 来源",
+                "value": f"vlm+ocr（{v_model} + {o_eng}{' · ' + short_h if short_h else ''}）",
+            })
+        else:
+            rows.append({"label": "EPAD 来源", "value": "文本提取"})
     elif pkg.has_exposed_pad:
-        rows.append({
-            "label": "EPAD",
-            "value": "EPAD 尺寸待人工补填",
-        })
+        prefill = getattr(vlm_ocr_audit, "visual_candidate_prefill", None) if vlm_ocr_audit is not None else None
+        if isinstance(prefill, dict) and prefill.get("epad_x") and prefill.get("epad_y"):
+            ex_d = prefill["epad_x"]
+            ey_d = prefill["epad_y"]
+            ex_nom = ex_d.get("nom_mm") if isinstance(ex_d, dict) else ex_d
+            ey_nom = ey_d.get("nom_mm") if isinstance(ey_d, dict) else ey_d
+            _pf_model = str(prefill.get("vlm_model") or "").strip()
+            _pf_txt = f"视觉候选·待确认：{ex_nom} × {ey_nom} mm"
+            if _pf_model:
+                _pf_txt += f"（VLM={_pf_model}）"
+            rows.append({
+                "label": "EPAD",
+                "value": _pf_txt,
+            })
+        else:
+            rows.append({
+                "label": "EPAD",
+                "value": "EPAD 尺寸待人工补填",
+            })
+    # P2：看板按 missing_fields 动态标注来源（EPAD 字段已由上方 EPAD/EPAD 来源行覆盖，
+    # 此处动态覆盖 lead/body/span 类缺失字段，绝不硬编码单一 EPAD 假设）
+    _missing_src_fields = list(getattr(vlm_ocr_audit, "missing_fields", None) or [])
+    if _missing_src_fields:
+        _prefill = getattr(vlm_ocr_audit, "visual_candidate_prefill", None)
+        _prefill = _prefill if isinstance(_prefill, dict) else {}
+        _auto_applied = (
+            getattr(vlm_ocr_audit, "auto_applied", False)
+            and getattr(vlm_ocr_audit, "source", "") == "vlm+ocr"
+        )
+        _unresolvable = getattr(vlm_ocr_audit, "reconcile_status", "") == "unresolvable_l1"
+        for _fname in _missing_src_fields:
+            if _fname in ("epad_x", "epad_y"):
+                continue  # EPAD 来源已由上方专用行动态标注
+            _flabel = _VLM_FIELD_LABELS.get(_fname, _fname)
+            if _auto_applied:
+                _src_val = "vlm+ocr 自动填入"
+            elif _unresolvable:
+                _src_val = "VLM 补不齐 → L1 Exit 2（无裁决通道）"
+            elif isinstance(_prefill.get(_fname), dict):
+                _nom = _prefill[_fname].get("nom_mm")
+                _src_val = f"视觉候选·待确认（nom {_nom} mm）"
+            else:
+                _src_val = "待人工补填/审查"
+            rows.append({"label": f"来源 · {_flabel}", "value": _src_val})
     tol_x = pkg.body_x.tolerance_mm / 2.0
     tol_y = pkg.body_y.tolerance_mm / 2.0
     tol_txt = f"±{tol_x:.2f} mm" if abs(tol_x - tol_y) < 1e-9 else f"X ±{tol_x:.2f} / Y ±{tol_y:.2f}"
@@ -633,7 +736,11 @@ def _log_lines(
             "cls": "warn",
             "text": f"矢量机械页（vector-only）· p.{pages_str}（文本层无尺寸数值）",
         })
-    if manual_epad_info is not None and pkg.epad_x is not None and pkg.epad_y is not None:
+    if (
+        manual_epad_info is not None
+        and not is_dim_missing_or_nonpositive(pkg.epad_x)
+        and not is_dim_missing_or_nonpositive(pkg.epad_y)
+    ):
         src = str(manual_epad_info.get("source") or "").strip()
         rev = str(manual_epad_info.get("reviewer") or "").strip()
         logs.append({
@@ -854,6 +961,7 @@ def render_audit_report_html(
     board_layers: int = 4,
     ingest_metrics: dict | None = None,
     manual_epad_info: dict[str, Any] | None = None,
+    vlm_ocr_audit: Any = None,
     project_generated: bool | None = None,
     dry_run: bool = False,
 ) -> str:
@@ -868,7 +976,21 @@ def render_audit_report_html(
         )
 
     resolved_manual_epad = _extract_manual_epad_info(report, manual_epad_info)
+    resolved_vlm_ocr = (
+        vlm_ocr_audit
+        if vlm_ocr_audit is not None
+        else (chip.audit_context.vlm_ocr_audit if chip.audit_context is not None else None)
+    )
     conflicts, gap_hl = _svg_conflicts(chip, report, footprint)
+    epad_src_label = ""
+    if resolved_vlm_ocr is not None and resolved_manual_epad is None:
+        if (
+            getattr(resolved_vlm_ocr, "auto_applied", False)
+            and getattr(resolved_vlm_ocr, "source", "") == "vlm+ocr"
+        ):
+            epad_src_label = "vlm+ocr"
+        elif getattr(resolved_vlm_ocr, "source", "") == "vlm_candidate":
+            epad_src_label = "视觉候选·待确认"
     fp_svg = Markup(render_footprint_svg(
         footprint,
         package=chip.package,
@@ -877,6 +999,7 @@ def render_audit_report_html(
         gap_highlight=gap_hl,
         chip_rules=chip.rules,
         manual_epad_filled=(resolved_manual_epad is not None),
+        epad_source_label=epad_src_label,
     )) if footprint is not None else None
     sym_units = (
         [{**item, "svg": Markup(item["svg"])} for item in render_symbol_svgs(symbol)]
@@ -907,14 +1030,18 @@ def render_audit_report_html(
             dry_run=dry_run, validate_failed=validate_failed,
         ),
         checks=_sidebar_checks(
-            chip, report, footprint, truth, manual_epad_info=resolved_manual_epad,
+            chip, report, footprint, truth,
+            manual_epad_info=resolved_manual_epad,
+            vlm_ocr_audit=resolved_vlm_ocr,
         ),
         outputs=_sidebar_outputs(
             report, format_validate_summary, project_generated,
             dry_run=dry_run, validate_failed=validate_failed,
         ),
         params=_param_rows(
-            chip, footprint, ingest_metrics, manual_epad_info=resolved_manual_epad,
+            chip, footprint, ingest_metrics,
+            manual_epad_info=resolved_manual_epad,
+            vlm_ocr_audit=resolved_vlm_ocr,
         ),
         conflicts=_conflict_rows(
             chip, report, truth, footprint,

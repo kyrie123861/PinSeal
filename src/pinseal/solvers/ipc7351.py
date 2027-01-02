@@ -18,6 +18,7 @@ from pinseal.models import (
     PackageDimsIR,
     PadGeom,
     PolylineGeom,
+    is_dim_missing_or_nonpositive,
 )
 
 # 可配置公差参数（方案 §4.2 第 1 条）
@@ -134,6 +135,26 @@ def solve_footprint(package: PackageDimsIR,
     if package.pins_per_side is None:
         raise ValueError("pins_per_side 缺失，无法确定焊盘分布（先由提取阶段补全）")
 
+    # P1-1 入口兜底（第三道门禁）：任一关键尺寸零值/非正值一律拒绝求解，
+    # 消灭零引脚/零本体算出幽灵焊盘（前两道为 reconcile 几何门禁与 cross_check._check_v4）。
+    nonpos = [
+        fname for fname, dim in (
+            ("body_x", package.body_x), ("body_y", package.body_y),
+            ("span_x", package.span_x), ("span_y", package.span_y),
+            ("lead_width", package.lead_width), ("lead_length", package.lead_length),
+        ) if is_dim_missing_or_nonpositive(dim)
+    ]
+    if nonpos:
+        raise ValueError(
+            f"封装关键尺寸零值/非正值（{', '.join(nonpos)}），拒绝求解幽灵焊盘"
+            "（须经 --use-vlm 矢量页读数或人工补齐后再求解）"
+        )
+    if not (package.pitch_mm > 0):
+        raise ValueError(f"pitch_mm 非法（需严格 > 0 mm）：{package.pitch_mm}")
+    # 复测整改：零值/缺失 EPAD 不在此抛 ValueError——与 None 同口径（不画假焊盘、不抛 L1），
+    # 由 cross_check.V4_EPAD_DIMS_MISSING 统一路由 L2 --resolve 人工补填通道。
+    # 非 EPAD 关键尺寸（body/span/lead）零值仍拒绝求解幽灵焊盘（L1 双保险不变）。
+
     jv = jdec_values(package)
     ax = solve_axis(package.span_x, package.lead_length, package.lead_width, jv, f_mm, p_mm)
     ay = solve_axis(package.span_y, package.lead_length, package.lead_width, jv, f_mm, p_mm)
@@ -173,8 +194,14 @@ def solve_footprint(package: PackageDimsIR,
             center_x_mm=_g(((n_top - 1) / 2 - i) * pitch), center_y_mm=cy,
             width_mm=pad_w_y, height_mm=pad_len_y))
 
-    # EPAD（散热盘）：尺寸取标称值（IPC 无引脚封装散热盘 B 档零延伸惯例）
-    if package.has_exposed_pad and package.epad_x is not None and package.epad_y is not None:
+    # EPAD（散热盘）：尺寸取标称值（IPC 无引脚封装散热盘 B 档零延伸惯例）。
+    # 零值/缺失（None 或 min/nom/max 任一 <=0）与 None 同口径：一律不生成焊盘（不画假 EPAD），
+    # 留待 cross_check.V4_EPAD_DIMS_MISSING L2 人工补填后重解。
+    if (
+        package.has_exposed_pad
+        and not is_dim_missing_or_nonpositive(package.epad_x)
+        and not is_dim_missing_or_nonpositive(package.epad_y)
+    ):
         pads.append(PadGeom(
             number=package.epad_pin_number or str(package.pin_count + 1),
             center_x_mm=0.0, center_y_mm=0.0,

@@ -19,6 +19,7 @@ import json
 import math
 import os
 import re
+import shutil
 import sys
 import tempfile
 from dataclasses import dataclass
@@ -50,9 +51,11 @@ from pinseal.ingest import (
     VlmCoarsePinCheck,
     extract_chip_spec_from_pdf,
     load_ground_truth,
+    load_vlm_only_config,
     normalize_chip_pin_conventions,
     normalize_rule_pin_refs,
 )
+from pinseal.ingest.vector_render import compute_file_sha256
 from pinseal.models import (
     AdjudicationItem,
     AuditContextIR,
@@ -62,6 +65,8 @@ from pinseal.models import (
     IngestMetricsAudit,
     ManualEpadFillAudit,
     VerificationReport,
+    VlmOcrAudit,
+    is_dim_missing_or_nonpositive,
 )
 from pinseal.models.ir import DensityLevel
 from pinseal.report import write_audit_report_html, write_validation_halt_html
@@ -213,6 +218,106 @@ def compute_manual_epad_sha256(manual_audit: ManualEpadFillAudit | None) -> str 
     return hashlib.sha256(canonical).hexdigest()
 
 
+def extract_vlm_ocr_audit(raw: object) -> VlmOcrAudit | None:
+    """从字典或模型提取并严格校验 VLM+OCR 三方对账审计对象。"""
+    if raw is None:
+        return None
+    if isinstance(raw, VlmOcrAudit):
+        return raw
+    if not isinstance(raw, dict):
+        raise TypeError("vlm_ocr_audit 必须为 JSON 对象")
+    return VlmOcrAudit.model_validate(raw)
+
+
+def compute_vlm_ocr_audit_sha256(vlm_audit: VlmOcrAudit | None) -> str | None:
+    """计算规范化 VlmOcrAudit 的 SHA-256（无记录时返回 None，兼容既有上下文哈希）。"""
+    if vlm_audit is None:
+        return None
+    canonical = json.dumps(
+        vlm_audit.model_dump(mode="json"),
+        sort_keys=True,
+        ensure_ascii=False,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return hashlib.sha256(canonical).hexdigest()
+
+
+# 渲染存档文件名后缀与 RenderedImageRecord.kind 的映射（与 vector_render 命名约定一致）
+_VLM_EVIDENCE_PNG_SUFFIX = {"full_page": "full", "mech_crop": "mech_crop"}
+
+
+def vlm_evidence_png_path(ir_path: Path, img) -> Path:
+    """按渲染存档命名约定还原盘上 PNG 路径（``<ir 目录>/vlm_evidence/page_NNN_<kind>.png``）。"""
+    suffix = _VLM_EVIDENCE_PNG_SUFFIX.get(getattr(img, "kind", ""), str(getattr(img, "kind", "")))
+    return (
+        Path(ir_path).parent / "vlm_evidence" / f"page_{int(img.page_number):03d}_{suffix}.png"
+    )
+
+
+def _verify_vlm_evidence_pngs(
+    vlm_audit: VlmOcrAudit | None,
+    ir_path: Path,
+) -> str | None:
+    """P2/复测：build-from-ir 复核盘上 vlm_evidence 渲染 PNG 与 IR 内嵌 SHA-256 是否一致（fail-closed）。
+
+    - IR 未内嵌 VLM 审计或无渲染图记录 → 无可复核，返回 None；
+    - 审计含渲染图记录但 ``vlm_evidence/`` 目录不存在 → 证据链被破坏，返回错误（L1 Exit 2，不再放行）；
+    - 记录的 PNG 缺失或哈希不一致 → 视为篡改/损毁，返回错误描述（L1 拦截）。
+    多步 --resolve 的下游目录由 ``_sync_vlm_evidence_to_out`` 在落盘时同步携带证据，不会被误杀。
+    """
+    if vlm_audit is None or not vlm_audit.rendered_images:
+        return None
+    evidence_dir = Path(ir_path).parent / "vlm_evidence"
+    if not evidence_dir.is_dir():
+        return (
+            f"IR 内嵌 VLM+OCR 审计含 {len(vlm_audit.rendered_images)} 张渲染图记录，"
+            f"但证据目录缺失：{evidence_dir}（证据链被破坏，疑似删改），已拒绝复核放行"
+        )
+    for img in vlm_audit.rendered_images:
+        png_path = vlm_evidence_png_path(ir_path, img)
+        if not png_path.is_file():
+            return (
+                f"vlm_evidence 渲染图缺失：{png_path.name}"
+                f"（IR 内嵌 SHA-256={img.sha256[:12]}…），证据链被破坏"
+            )
+        actual = compute_file_sha256(png_path)
+        if actual != img.sha256:
+            return (
+                f"vlm_evidence 渲染图哈希不匹配：{png_path.name}"
+                f"（盘上 {actual[:12]}… vs IR 内嵌 {img.sha256[:12]}…），疑似被篡改"
+            )
+    return None
+
+
+def _sync_vlm_evidence_to_out(
+    ir_source_path: Path | None,
+    out_dir: Path,
+    vlm_audit: VlmOcrAudit | None,
+) -> None:
+    """复测整改：落盘 IR/meta（L2 暂停与通过两处）时，源目录已验渲染 PNG 同步携带到 out_dir。
+
+    源目录无证据、无审计记录或目标同目录时跳过；确保多步 ``--resolve`` 换目录续跑
+    在证据目录 fail-closed 复核下不被误杀。
+    """
+    if ir_source_path is None or vlm_audit is None or not vlm_audit.rendered_images:
+        return
+    src_dir = Path(ir_source_path).parent / "vlm_evidence"
+    dst_dir = Path(out_dir) / "vlm_evidence"
+    if not src_dir.is_dir():
+        return
+    try:
+        if src_dir.resolve() == dst_dir.resolve():
+            return
+    except OSError:
+        if src_dir.absolute() == dst_dir.absolute():
+            return
+    dst_dir.mkdir(parents=True, exist_ok=True)
+    for img in vlm_audit.rendered_images:
+        src_png = vlm_evidence_png_path(ir_source_path, img)
+        if src_png.is_file():
+            shutil.copy2(src_png, dst_dir / src_png.name)
+
+
 def _sidecar_meta_path(ir_path: Path) -> Path:
     return Path(ir_path).with_suffix(".meta.json")
 
@@ -282,9 +387,10 @@ class ResolveContext:
     sidecar_required: bool
     ingest_metrics_sha256: str | None = None
     manual_epad_fill_sha256: str | None = None
+    vlm_ocr_sha256: str | None = None
 
     def to_dict(self) -> dict:
-        return {
+        data = {
             "board_layers": int(self.board_layers),
             "channel_b_mode": self.channel_b_mode,
             "channel_b_verified_pins": self.channel_b_verified_pins,
@@ -300,6 +406,10 @@ class ResolveContext:
             "ingest_metrics_sha256": self.ingest_metrics_sha256,
             "manual_epad_fill_sha256": self.manual_epad_fill_sha256,
         }
+        # 仅在存在 VLM+OCR 审计记录时写入哈希键，保持既有 case04 l2_adjudications.json 哈希完全兼容
+        if self.vlm_ocr_sha256 is not None:
+            data["vlm_ocr_sha256"] = self.vlm_ocr_sha256
+        return data
 
 
 def compute_context_sha256(ir_sha256: str, ctx: ResolveContext) -> str:
@@ -319,11 +429,13 @@ def _should_write_sidecar(
     channel_b_mode: str,
     ingest_metrics: dict | None,
     manual_epad_info: dict | None,
+    vlm_ocr_audit: VlmOcrAudit | None = None,
 ) -> bool:
     return (
         channel_b_mode not in ("offline_ir", "none", "")
         or ingest_metrics is not None
         or manual_epad_info is not None
+        or (vlm_ocr_audit is not None and vlm_ocr_audit.triggered)
     )
 
 
@@ -367,6 +479,7 @@ def _write_ir_sidecar(
     truth: TruthTable | None,
     ingest_metrics: dict | None,
     manual_epad_info: dict | None,
+    vlm_ocr_audit: VlmOcrAudit | None = None,
 ) -> Path | None:
     """随 chip_spec_ir.json 持久化完整旁车审计元数据与只读 truth_table 快照（复审 P1 + P2#6 + P3#8）。"""
     meta_path = _sidecar_meta_path(ir_path)
@@ -403,6 +516,8 @@ def _write_ir_sidecar(
         payload["ingest_metrics"] = ingest_metrics
     if manual_epad_info is not None:
         payload["manual_epad_fill"] = manual_epad_info
+    if vlm_ocr_audit is not None:
+        payload["vlm_ocr_audit"] = vlm_ocr_audit.model_dump(mode="json")
     meta_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8", newline="\n")
     return meta_path
 
@@ -480,6 +595,13 @@ def _parse_resolve_context(raw_ctx: object) -> tuple[ResolveContext | None, str 
     )
     if man_err is not None:
         return None, man_err
+    vlm_hash: str | None = None
+    if "vlm_ocr_sha256" in raw_ctx:
+        vlm_hash, vlm_err = _parse_optional_sha256(
+            raw_ctx.get("vlm_ocr_sha256"), "context.vlm_ocr_sha256",
+        )
+        if vlm_err is not None:
+            return None, vlm_err
     return (
         ResolveContext(
             board_layers=bl,  # type: ignore[arg-type]
@@ -492,6 +614,7 @@ def _parse_resolve_context(raw_ctx: object) -> tuple[ResolveContext | None, str 
             sidecar_required=sc_req,
             ingest_metrics_sha256=ing_hash,
             manual_epad_fill_sha256=man_hash,
+            vlm_ocr_sha256=vlm_hash,
         ),
         None,
     )
@@ -510,6 +633,7 @@ def _audit_context_requires_sidecar(audit_ctx: AuditContextIR) -> bool:
         audit_ctx.channel_b_mode not in ("offline_ir", "none", "")
         or audit_ctx.ingest_summary is not None
         or audit_ctx.manual_epad_fill is not None
+        or (audit_ctx.vlm_ocr_audit is not None and audit_ctx.vlm_ocr_audit.triggered)
     )
 
 
@@ -566,6 +690,12 @@ def _verify_embedded_audit_against_context(
         return (
             f"IR 内嵌 audit_context.manual_epad_fill 哈希({emb_man_hash!r}) "
             f"与{label} manual_epad_fill_sha256({expected_ctx.manual_epad_fill_sha256!r})不一致"
+        )
+    emb_vlm_hash = compute_vlm_ocr_audit_sha256(embedded.vlm_ocr_audit)
+    if emb_vlm_hash != expected_ctx.vlm_ocr_sha256:
+        return (
+            f"IR 内嵌 audit_context.vlm_ocr_audit 哈希({emb_vlm_hash!r}) "
+            f"与{label} vlm_ocr_sha256({expected_ctx.vlm_ocr_sha256!r})不一致"
         )
     return None
 
@@ -627,6 +757,18 @@ def _verify_sidecar_self_and_context(
             "（人工补填签字人/来源/尺寸可能被篡改）"
         )
 
+    raw_vlm_ocr = sidecar.get("vlm_ocr_audit")
+    try:
+        sc_vlm_audit = extract_vlm_ocr_audit(raw_vlm_ocr)
+    except (ValidationError, TypeError, ValueError) as exc:
+        return None, f"旁车元数据 vlm_ocr_audit 格式非法：{exc}"
+    actual_vlm_hash = compute_vlm_ocr_audit_sha256(sc_vlm_audit)
+    if actual_vlm_hash != sc_ctx.vlm_ocr_sha256:
+        return None, (
+            "旁车元数据 vlm_ocr_audit 与 vlm_ocr_sha256 不匹配"
+            "（VLM 读数/OCR 原文/渲染图哈希可能被篡改）"
+        )
+
     # 四审拦截伪造旁车：只要 .meta.json 存在，必须同时满足 sidecar_required is True、
     # 与 _should_write_sidecar(...) 一致、且 IR 存在内嵌 audit_context 并与旁车逐项匹配
     if not sc_ctx.sidecar_required:
@@ -635,6 +777,7 @@ def _verify_sidecar_self_and_context(
         channel_b_mode=sc_ctx.channel_b_mode,
         ingest_metrics=raw_ingest if isinstance(raw_ingest, dict) else None,
         manual_epad_info=raw_manual if isinstance(raw_manual, dict) else None,
+        vlm_ocr_audit=sc_vlm_audit,
     )
     if not expected_sidecar_req or sc_ctx.sidecar_required is not expected_sidecar_req:
         return None, (
@@ -754,8 +897,14 @@ def _write_pending_review(
     *,
     ir_sha256: str,
     ctx: ResolveContext,
+    vlm_ocr_audit: VlmOcrAudit | None = None,
 ) -> Path:
     items: list[dict] = []
+    prefill = (
+        dict(vlm_ocr_audit.visual_candidate_prefill)
+        if vlm_ocr_audit is not None and vlm_ocr_audit.visual_candidate_prefill
+        else {}
+    )
     for issue in report.issues:
         if issue.severity != "REVIEW_REQUIRED":
             continue
@@ -770,10 +919,22 @@ def _write_pending_review(
             "suggestion": issue.suggestion or "",
         }
         if issue.code == "V4_EPAD_DIMS_MISSING":
-            entry["epad_x"] = None
-            entry["epad_y"] = None
+            if prefill and ("epad_x" in prefill or "epad_y" in prefill):
+                entry["epad_x"] = prefill.get("epad_x")
+                entry["epad_y"] = prefill.get("epad_y")
+                entry["candidate_label"] = prefill.get("candidate_label", "视觉候选·待确认")
+                short_hashes = ", ".join(str(h)[:12] for h in (prefill.get("image_sha256s") or [])[:2])
+                entry["source"] = (
+                    f"视觉候选·待确认（VLM={prefill.get('vlm_model') or '—'}"
+                    f"{'；图哈希=' + short_hashes if short_hashes else ''}"
+                    f"；原因={str(prefill.get('reason') or '')[:60]}）"
+                )[:200]
+            else:
+                entry["epad_x"] = None
+                entry["epad_y"] = None
+                entry["source"] = ""
+            # 无论是否预填视觉候选，reviewer 必须留空由人类工程师明确签字确认！
             entry["reviewer"] = ""
-            entry["source"] = ""
         items.append(entry)
     ack_note = ""
     if any(i["code"] == "V3_CHANNEL_B_DEGRADED" for i in items):
@@ -912,9 +1073,11 @@ def _solve_geometry(
 
     if (
         chip.package.has_exposed_pad
-        and chip.package.epad_x is not None
-        and chip.package.epad_y is not None
+        and not is_dim_missing_or_nonpositive(chip.package.epad_x)
+        and not is_dim_missing_or_nonpositive(chip.package.epad_y)
     ):
+        # 零值/缺失 EPAD 与 None 同口径：跳过钢网/过孔求解（防 0×0 触发钢网违规 L1 误伤），
+        # 留待 V4_EPAD_DIMS_MISSING L2 人工补填后重解。
         ex, ey = chip.package.epad_x.nom_mm, chip.package.epad_y.nom_mm
         try:
             stencil = solve_stencil(ex, ey)
@@ -1012,6 +1175,7 @@ def _run_verified_build(
     channel_b_mode: str = "none",
     ingest_metrics: dict | None = None,
     vlm_coarse: VlmCoarsePinCheck | None = None,
+    vlm_ocr_audit: VlmOcrAudit | None = None,
     ir_source_path: Path | None = None,
     from_live_ingest: bool = False,
 ) -> None:
@@ -1087,6 +1251,7 @@ def _run_verified_build(
     # 三审 P1-1 / P1-2 / P1-3 / P2-1：三方一致性校验（IR 内嵌 audit_context ↔ pending ↔ 旁车 .meta.json）
     integrity_issues: list[CheckIssue] = []
     carried_manual_epad_info: dict | None = None
+    carried_vlm_ocr_audit: VlmOcrAudit | None = vlm_ocr_audit
     embedded_audit = chip.audit_context
 
     if adjudication_bundle is not None:
@@ -1211,6 +1376,8 @@ def _run_verified_build(
                                 ingest_metrics = sidecar_meta["ingest_metrics"]
                             if isinstance(sidecar_meta.get("manual_epad_fill"), dict):
                                 carried_manual_epad_info = sidecar_meta["manual_epad_fill"]
+                            if carried_vlm_ocr_audit is None and sidecar_meta.get("vlm_ocr_audit") is not None:
+                                carried_vlm_ocr_audit = extract_vlm_ocr_audit(sidecar_meta.get("vlm_ocr_audit"))
                 elif sidecar_meta is not None:
                     # 即使 pending 声称 offline_ir/无需旁车，若同目录存在旁车仍须做完整自洽与三方核对，防伪造降级
                     _, sc_err = _verify_sidecar_self_and_context(
@@ -1229,6 +1396,8 @@ def _run_verified_build(
                         ))
                     elif isinstance(sidecar_meta.get("manual_epad_fill"), dict):
                         carried_manual_epad_info = sidecar_meta["manual_epad_fill"]
+                    if not sc_err and carried_vlm_ocr_audit is None and sidecar_meta.get("vlm_ocr_audit") is not None:
+                        carried_vlm_ocr_audit = extract_vlm_ocr_audit(sidecar_meta.get("vlm_ocr_audit"))
             elif from_live_ingest and not integrity_issues:
                 # 在线 build --resolve：校验实时提取模式与 ingest_metrics 摘要未漂移
                 if channel_b_mode != bound_ctx.channel_b_mode:
@@ -1254,6 +1423,26 @@ def _run_verified_build(
                         ),
                         subject="SIDECAR_CONTEXT",
                     ))
+                # P2：在线 --resolve 补 vlm_ocr_sha256 校验——上下文绑定了 VLM+OCR 审计哈希时，
+                # 本次实时提取的三方对账审计（VLM 读数/OCR 原文/渲染图哈希）必须逐字节复现，
+                # 否则视为提取漂移硬熔断拦截。
+                if bound_ctx.vlm_ocr_sha256 is not None:
+                    live_vlm_hash = compute_vlm_ocr_audit_sha256(carried_vlm_ocr_audit)
+                    if live_vlm_hash != bound_ctx.vlm_ocr_sha256:
+                        integrity_issues.append(CheckIssue(
+                            severity="ERROR",
+                            code="IR_INTEGRITY_MISMATCH",
+                            category="integrity",
+                            message=(
+                                "实时 VLM+OCR 三方对账审计哈希与裁决上下文绑定的 vlm_ocr_sha256 不匹配"
+                                "（VLM 读数/OCR 原文/渲染图可能已漂移或被篡改），已硬熔断拦截"
+                            ),
+                            subject="VLM_OCR_CONTEXT",
+                            detail=(
+                                f"bound.vlm_ocr_sha256={bound_ctx.vlm_ocr_sha256} vs "
+                                f"live={live_vlm_hash}"
+                            ),
+                        ))
 
             # truth_table 快照校验与无损恢复（deterministic_table / cross_model / ground_truth 无 --truth 续跑）
             if not integrity_issues:
@@ -1350,6 +1539,8 @@ def _run_verified_build(
                     channel_b_mode = sc_ctx.channel_b_mode
                 if isinstance(sidecar_meta.get("manual_epad_fill"), dict):
                     carried_manual_epad_info = sidecar_meta["manual_epad_fill"]
+                if carried_vlm_ocr_audit is None and sidecar_meta.get("vlm_ocr_audit") is not None:
+                    carried_vlm_ocr_audit = extract_vlm_ocr_audit(sidecar_meta.get("vlm_ocr_audit"))
                 if sc_ctx.truth_table_sha256 is not None:
                     if truth:
                         if compute_truth_table_sha256(truth) != sc_ctx.truth_table_sha256:
@@ -1391,6 +1582,21 @@ def _run_verified_build(
                     "但旁车缺失（禁止静默回退 offline_ir），已硬熔断拦截"
                 ),
                 subject="SIDECAR_CONTEXT",
+            ))
+
+    # P2：build-from-ir 复核盘上 vlm_evidence 渲染 PNG 与 IR 内嵌哈希一致（篡改/缺失即 L1 Exit 2）
+    if ir_source_path is not None and not from_live_ingest:
+        png_err = _verify_vlm_evidence_pngs(
+            embedded_audit.vlm_ocr_audit if embedded_audit is not None else None,
+            ir_source_path,
+        )
+        if png_err is not None:
+            integrity_issues.append(CheckIssue(
+                severity="ERROR",
+                code="IR_INTEGRITY_MISMATCH",
+                category="integrity",
+                message=f"vlm_evidence 渲染图复核失败，已硬熔断拦截：{png_err}",
+                subject="VLM_EVIDENCE_PNG",
             ))
 
     # 仅在未触发参数冲突或完整性错误时应用 CLI 覆写
@@ -1519,6 +1725,45 @@ def _run_verified_build(
             subject="VECTOR_PACKAGE_PAGES",
             evidence_page=first_page,
         ))
+    # 矢量页 VLM+OCR 双路提取与三方对账日志留痕（显式区分触发/跳过/自动填入/候选待确认）
+    if carried_vlm_ocr_audit is not None:
+        if not carried_vlm_ocr_audit.triggered:
+            report.add_issue(CheckIssue(
+                severity="INFO",
+                code="VLM_NOT_TRIGGERED",
+                category="package",
+                message=f"VLM 视觉通道未触发：{carried_vlm_ocr_audit.trigger_reason}",
+                subject="VLM_OCR",
+            ))
+        elif carried_vlm_ocr_audit.auto_applied and carried_vlm_ocr_audit.source == "vlm+ocr":
+            short_hashes = ", ".join(
+                img.sha256[:12] for img in carried_vlm_ocr_audit.rendered_images[:2]
+            )
+            report.add_issue(CheckIssue(
+                severity="INFO",
+                code="V4_EPAD_VLM_OCR_AUTO",
+                category="package",
+                message=(
+                    f"EPAD 尺寸由 vlm+ocr 三方对账一致自动填入"
+                    f"（VLM={carried_vlm_ocr_audit.vlm_model}，"
+                    f"OCR={carried_vlm_ocr_audit.ocr_engine}"
+                    f"{'，图哈希=' + short_hashes if short_hashes else ''}）"
+                ),
+                subject="EPAD_DIMS",
+                detail=carried_vlm_ocr_audit.summary_reason,
+            ))
+        elif carried_vlm_ocr_audit.source == "vlm_candidate":
+            report.add_issue(CheckIssue(
+                severity="INFO",
+                code="V4_EPAD_VLM_CANDIDATE_PREFILLED",
+                category="package",
+                message=(
+                    f"VLM+OCR 三方对账未一致，已降级 L2 黄屏并预填「视觉候选·待确认」："
+                    f"{carried_vlm_ocr_audit.summary_reason}"
+                ),
+                subject="EPAD_DIMS",
+                detail=carried_vlm_ocr_audit.summary_reason,
+            ))
     # P2#6：分步裁决携带的 EPAD 人工补填审计信息落入本次校验日志，永不丢失
     if carried_manual_epad_info is not None and not any(
         i.code == "V4_EPAD_DIMS_MISSING" for i in report.issues
@@ -1609,6 +1854,8 @@ def _run_verified_build(
             board_layers=effective_layers,
             ingest_metrics=ingest_metrics,
             manual_epad_info=manual_epad_info,
+            # P2：L1 红牌同样补传 VLM+OCR 三方对账审计（missing_fields 动态来源标注不缺位）
+            vlm_ocr_audit=carried_vlm_ocr_audit,
             project_generated=False,
         )
         typer.echo(json.dumps({
@@ -1622,12 +1869,22 @@ def _run_verified_build(
             "audit_report": str(audit_html).replace("\\", "/"),
             "errors": [i.model_dump() for i in report.issues if i.severity == "ERROR"],
             **({"manual_epad_fill": manual_epad_info} if manual_epad_info else {}),
+            **({"vlm_ocr_summary": {
+                "triggered": carried_vlm_ocr_audit.triggered,
+                "reconcile_status": carried_vlm_ocr_audit.reconcile_status,
+                "source": carried_vlm_ocr_audit.source,
+                "vlm_model": carried_vlm_ocr_audit.vlm_model,
+                "ocr_engine": carried_vlm_ocr_audit.ocr_engine,
+                "auto_applied": carried_vlm_ocr_audit.auto_applied,
+                "image_sha256s": [img.sha256 for img in carried_vlm_ocr_audit.rendered_images],
+            }} if carried_vlm_ocr_audit is not None else {}),
             **({"ingest": ingest_metrics} if ingest_metrics else {}),
         }, ensure_ascii=False, indent=2))
         raise typer.Exit(code=2)
 
     out_ingest_audit = extract_ingest_audit(ingest_metrics)
     out_manual_audit = extract_manual_epad_audit(manual_epad_info)
+    out_vlm_ocr_audit = carried_vlm_ocr_audit
     out_truth_sha256 = compute_truth_table_sha256(truth)
     out_ctx = ResolveContext(
         board_layers=effective_layers,
@@ -1641,9 +1898,11 @@ def _run_verified_build(
             channel_b_mode=channel_b_mode,
             ingest_metrics=ingest_metrics,
             manual_epad_info=manual_epad_info,
+            vlm_ocr_audit=out_vlm_ocr_audit,
         ),
         ingest_metrics_sha256=compute_ingest_audit_sha256(out_ingest_audit),
         manual_epad_fill_sha256=compute_manual_epad_sha256(out_manual_audit),
+        vlm_ocr_sha256=compute_vlm_ocr_audit_sha256(out_vlm_ocr_audit),
     )
     out_audit_anchor = AuditContextIR(
         board_layers=effective_layers,
@@ -1655,6 +1914,7 @@ def _run_verified_build(
         truth_table_sha256=out_truth_sha256,
         ingest_summary=out_ingest_audit,
         manual_epad_fill=out_manual_audit,
+        vlm_ocr_audit=out_vlm_ocr_audit,
     )
 
     # ★ L2 软熔断：Exit Code 3，导出带内嵌审计锚点的 chip_spec_ir.json、pending_review.json、旁车审计与黄牌报告
@@ -1665,6 +1925,8 @@ def _run_verified_build(
         ir_out = out_dir / "chip_spec_ir.json"
         ir_out.write_text(paused_chip.model_dump_json(indent=2), encoding="utf-8", newline="\n")
         resolved_ir_sha256 = compute_chip_ir_sha256(paused_chip)
+        # 复测整改：源目录已验渲染 PNG 同步携带到 out_dir（多步 --resolve 换目录续跑不被证据复核误杀）
+        _sync_vlm_evidence_to_out(ir_source_path, out_dir, out_vlm_ocr_audit)
         _write_ir_sidecar(
             ir_out,
             paused_chip,
@@ -1672,12 +1934,14 @@ def _run_verified_build(
             truth=truth,
             ingest_metrics=ingest_metrics,
             manual_epad_info=manual_epad_info,
+            vlm_ocr_audit=out_vlm_ocr_audit,
         )
         pending_path = _write_pending_review(
             out_dir / "pending_review.json",
             report,
             ir_sha256=resolved_ir_sha256,
             ctx=out_ctx,
+            vlm_ocr_audit=out_vlm_ocr_audit,
         )
         audit_html = write_audit_report_html(
             out_dir / "audit_report.html",
@@ -1690,6 +1954,7 @@ def _run_verified_build(
             board_layers=effective_layers,
             ingest_metrics=ingest_metrics,
             manual_epad_info=manual_epad_info,
+            vlm_ocr_audit=out_vlm_ocr_audit,
             project_generated=False,
         )
         typer.echo(json.dumps({
@@ -1709,6 +1974,15 @@ def _run_verified_build(
                 i.model_dump() for i in report.issues if i.severity == "REVIEW_REQUIRED"
             ],
             **({"manual_epad_fill": manual_epad_info} if manual_epad_info else {}),
+            **({"vlm_ocr_summary": {
+                "triggered": out_vlm_ocr_audit.triggered,
+                "reconcile_status": out_vlm_ocr_audit.reconcile_status,
+                "source": out_vlm_ocr_audit.source,
+                "vlm_model": out_vlm_ocr_audit.vlm_model,
+                "ocr_engine": out_vlm_ocr_audit.ocr_engine,
+                "auto_applied": out_vlm_ocr_audit.auto_applied,
+                "image_sha256s": [img.sha256 for img in out_vlm_ocr_audit.rendered_images],
+            }} if out_vlm_ocr_audit is not None else {}),
             **({"ingest": ingest_metrics} if ingest_metrics else {}),
         }, ensure_ascii=False, indent=2))
         raise typer.Exit(code=3)
@@ -1717,6 +1991,8 @@ def _run_verified_build(
     final_chip = resolved_chip.model_copy(update={"audit_context": out_audit_anchor})
     ir_out = out_dir / "chip_spec_ir.json"
     ir_out.write_text(final_chip.model_dump_json(indent=2), encoding="utf-8", newline="\n")
+    # 复测整改：通过闸门落盘同样同步携带已验渲染 PNG（证据链随 IR 完整迁移）
+    _sync_vlm_evidence_to_out(ir_source_path, out_dir, out_vlm_ocr_audit)
     _write_ir_sidecar(
         ir_out,
         final_chip,
@@ -1724,6 +2000,7 @@ def _run_verified_build(
         truth=truth,
         ingest_metrics=ingest_metrics,
         manual_epad_info=manual_epad_info,
+        vlm_ocr_audit=out_vlm_ocr_audit,
     )
     symbol = build_symbol_layout(final_chip.pin_table, final_chip.part_number)
 
@@ -1739,6 +2016,7 @@ def _run_verified_build(
             board_layers=effective_layers,
             ingest_metrics=ingest_metrics,
             manual_epad_info=manual_epad_info,
+            vlm_ocr_audit=out_vlm_ocr_audit,
             project_generated=False,
             dry_run=True,
         )
@@ -1753,6 +2031,15 @@ def _run_verified_build(
             "ir_path": str(ir_out).replace("\\", "/"),
             "audit_report": str(audit_html).replace("\\", "/"),
             **({"manual_epad_fill": manual_epad_info} if manual_epad_info else {}),
+            **({"vlm_ocr_summary": {
+                "triggered": out_vlm_ocr_audit.triggered,
+                "reconcile_status": out_vlm_ocr_audit.reconcile_status,
+                "source": out_vlm_ocr_audit.source,
+                "vlm_model": out_vlm_ocr_audit.vlm_model,
+                "ocr_engine": out_vlm_ocr_audit.ocr_engine,
+                "auto_applied": out_vlm_ocr_audit.auto_applied,
+                "image_sha256s": [img.sha256 for img in out_vlm_ocr_audit.rendered_images],
+            }} if out_vlm_ocr_audit is not None else {}),
             **({"ingest": ingest_metrics} if ingest_metrics else {}),
         }, ensure_ascii=False, indent=2))
         return
@@ -1784,6 +2071,7 @@ def _run_verified_build(
         board_layers=effective_layers,
         ingest_metrics=ingest_metrics,
         manual_epad_info=manual_epad_info,
+        vlm_ocr_audit=out_vlm_ocr_audit,
         project_generated=not validate_failed,
     )
 
@@ -1810,6 +2098,16 @@ def _run_verified_build(
     }
     if manual_epad_info:
         payload["manual_epad_fill"] = manual_epad_info
+    if out_vlm_ocr_audit is not None:
+        payload["vlm_ocr_summary"] = {
+            "triggered": out_vlm_ocr_audit.triggered,
+            "reconcile_status": out_vlm_ocr_audit.reconcile_status,
+            "source": out_vlm_ocr_audit.source,
+            "vlm_model": out_vlm_ocr_audit.vlm_model,
+            "ocr_engine": out_vlm_ocr_audit.ocr_engine,
+            "auto_applied": out_vlm_ocr_audit.auto_applied,
+            "image_sha256s": [img.sha256 for img in out_vlm_ocr_audit.rendered_images],
+        }
     if ingest_metrics:
         payload["ingest"] = ingest_metrics
     if validate_summary is not None:
@@ -2117,20 +2415,23 @@ def _resolve_project_paths(eprj3_or_dir: Path) -> tuple[Path, Path, Path, Path, 
     return project_dir, eprj3_file, esch2, ecfg, epcb2
 
 
-def _resolve_vlm_config(cfg_a: LLMConfig) -> LLMConfig:
-    """显式传 --use-vlm 时的配置解析：优先 PINSEAL_VLM_*，仅配模型名时复用主 Key，均未配则报错。"""
+def _resolve_vlm_config() -> LLMConfig:
+    """显式传 --use-vlm 时的配置解析（P2 零回退）。
+
+    必须完整配置 ``PINSEAL_VLM_API_KEY`` 与 ``PINSEAL_VLM_MODEL``，缺任一即抛
+    ``MissingApiKeyError``；严禁回退复用文本通道凭据（``PINSEAL_API_KEY`` /
+    ``PINSEAL_BASE_URL``），仅配模型名不再复用主 Key。
+    """
     vlm_key = os.environ.get("PINSEAL_VLM_API_KEY", "").strip()
     vlm_model = os.environ.get("PINSEAL_VLM_MODEL", "").strip()
     vlm_base = os.environ.get("PINSEAL_VLM_BASE_URL", "").strip() or None
-    if not vlm_key and not vlm_model:
+    if not vlm_key or not vlm_model:
         raise MissingApiKeyError(
-            "已指定 --use-vlm，但未配置 PINSEAL_VLM_MODEL 或 PINSEAL_VLM_API_KEY 环境变量"
+            "已指定 --use-vlm，但 PINSEAL_VLM_API_KEY 与 PINSEAL_VLM_MODEL 未完整配置"
+            "（零回退：绝不复用 PINSEAL_* 文本通道凭据，仅配 PINSEAL_VLM_MODEL 也不得复用主 Key）；"
+            "请补齐 VLM 独立凭据后重试"
         )
-    return LLMConfig(
-        api_key=vlm_key or cfg_a.api_key,
-        model=vlm_model or cfg_a.model,
-        base_url=vlm_base or (None if vlm_key else cfg_a.base_url),
-    )
+    return LLMConfig(api_key=vlm_key, model=vlm_model, base_url=vlm_base)
 
 
 # ---------------------------------------------------------------- CLI 子命令
@@ -2230,7 +2531,7 @@ def build(
     try:
         cfg_a = LLMConfig.from_env(prefix="PINSEAL_", required=True)
         assert cfg_a is not None
-        cfg_vlm = _resolve_vlm_config(cfg_a) if use_vlm else None
+        cfg_vlm = _resolve_vlm_config() if use_vlm else None
     except MissingApiKeyError as exc:
         typer.echo(json.dumps({"status": "CONFIG_ERROR", "error": redact_text(str(exc))},
                               ensure_ascii=False, indent=2), err=True)
@@ -2240,6 +2541,10 @@ def build(
     cfg_b = LLMConfig.from_env(prefix="PINSEAL_CHANNEL_B_", required=False)
     client_b = OpenAICompatibleClient(cfg_b) if cfg_b is not None else None
     client_vlm = OpenAICompatibleClient(cfg_vlm) if cfg_vlm is not None else None
+    # 矢量机械页 VLM 提取路：严格仅从 PINSEAL_VLM_* 读取独立凭据（零回退至 PINSEAL_* 文本凭据）
+    cfg_vec_vlm = load_vlm_only_config()
+    client_vec_vlm = OpenAICompatibleClient(cfg_vec_vlm) if cfg_vec_vlm is not None else None
+    vlm_evidence_dir = Path(out) / "vlm_evidence"
 
     try:
         if use_vlm:
@@ -2254,7 +2559,9 @@ def build(
                     truth_path=truth,
                     channel_b_client=client_b,
                     vlm_client=client_vlm,
+                    vector_vlm_client=client_vec_vlm,
                     image_dir=Path(tmp_img_dir),
+                    vlm_evidence_dir=vlm_evidence_dir,
                 )
         else:
             ingest_res = extract_chip_spec_from_pdf(
@@ -2266,7 +2573,9 @@ def build(
                 truth_path=truth,
                 channel_b_client=client_b,
                 vlm_client=None,
+                vector_vlm_client=client_vec_vlm,
                 image_dir=None,
+                vlm_evidence_dir=vlm_evidence_dir,
             )
     except (ValidationError, ValueError, RuntimeError) as exc:
         _emit_validation_halt(
@@ -2288,6 +2597,7 @@ def build(
         channel_b_mode=ingest_res.channel_b_mode,
         ingest_metrics=ingest_res.metrics_summary(),
         vlm_coarse=ingest_res.vlm_coarse,
+        vlm_ocr_audit=ingest_res.vlm_ocr_audit,
         from_live_ingest=True,
     )
 
