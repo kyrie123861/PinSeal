@@ -1,0 +1,8 @@
+node_modules/
+dist/
+release/
+sidecar/build/
+sidecar/dist/
+src-tauri/target/
+src-tauri/resources/sidecar/
+*.log
